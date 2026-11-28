@@ -85,3 +85,55 @@ test('/.well-known is answered by the Worker as JSON and never reaches the asset
     JSON.parse(await result.text());
   }
 });
+
+// `public/_headers` marks `/_expo/static/*` immutable, and the assets binding's
+// SPA fallback answers a hashed name this deploy lacks with `index.html`. The
+// Worker turns that into an uncached 404 so the year-long rule never pins HTML
+// to a script's name; a real hashed file passes through untouched.
+test('a hashed-asset miss is an uncached 404, never the SPA shell', async () => {
+  const worker = (await import(entry)).default;
+  const result = await worker.fetch(
+    new Request('https://allo.you/_expo/static/js/web/entry-0123456789abcdef0123456789abcdef.js'),
+    {
+      ASSETS: {
+        fetch: async () =>
+          new Response('<!doctype html>', {
+            headers: {
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'public, max-age=31536000, immutable',
+            },
+          }),
+      },
+    },
+    { waitUntil: () => {} },
+  );
+  expect(result.status).toBe(404);
+  expect(result.headers.get('Cache-Control')).toBe('no-store');
+  expect(result.headers.get('Content-Type')).toBe('text/plain');
+});
+
+test('a hashed asset that exists is returned untouched', async () => {
+  const worker = (await import(entry)).default;
+  const response = new Response('js', {
+    headers: { 'Content-Type': 'text/javascript; charset=utf-8' },
+  });
+  const result = await worker.fetch(
+    new Request('https://allo.you/_expo/static/js/web/entry-0123456789abcdef0123456789abcdef.js'),
+    { ASSETS: { fetch: async () => response } },
+    { waitUntil: () => {} },
+  );
+  expect(result).toBe(response);
+});
+
+test('an SPA route still gets the shell', async () => {
+  const worker = (await import(entry)).default;
+  const response = new Response('<!doctype html>', {
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+  const result = await worker.fetch(
+    new Request('https://allo.you/chats/abc'),
+    { ASSETS: { fetch: async () => response } },
+    { waitUntil: () => {} },
+  );
+  expect(result).toBe(response);
+});
