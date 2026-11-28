@@ -255,3 +255,12 @@ test('the sitemap lists only the home page and robots.txt names it', () => {
     '/llms.txt\n  Content-Type: text/plain; charset=utf-8\n',
   );
 });
+
+test('hashed assets are immutable for a year, and a missing one is an uncached 404', async () => {
+  expect(publicFile('_headers')).toContain(
+    '/_expo/static/*\n  Cache-Control: public, max-age=31536000, immutable\n',
+  );
+  const { response } = await serve('/_expo/static/js/web/entry-0123456789abcdef.js');
+  expect(response.status).toBe(404);
+  expect(response.headers.get('Cache-Control')).toBe('no-store');
+});
