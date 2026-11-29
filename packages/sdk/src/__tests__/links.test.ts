@@ -29,7 +29,7 @@ describe('links', () => {
   });
 
   it('carries share text as one encoded query value', () => {
-    const text = 'https://mention.earth/p/abc?x=1&y=2#z';
+    const text = 'https://mention.org/p/abc?x=1&y=2#z';
     expect(alloShareLinks(text)?.web).toBe(
       `https://allo.you/share?text=${encodeURIComponent(text)}`,
     );
