@@ -12,14 +12,7 @@ import { pickerModeFromParams } from '@/lib/chat/newConversation';
 import { useUserSearch, type SearchedUser } from '@/hooks/useUserSearch';
 import { logger } from '@/utils/logger';
 
-import {
-  Button as LButton,
-  Group,
-  Header,
-  Loading,
-  Text,
-  VStack,
-} from '@oxy.so/bloom-language';
+import { Button as LButton, Group, Header, Loading, Text, VStack } from '@oxy.so/bloom-language';
 import { ChatSearchField as LChatSearchField } from '@oxy.so/bloom-language/chat';
 import { emptyState } from '@/components/shell/AlloEmptyState';
 import {
