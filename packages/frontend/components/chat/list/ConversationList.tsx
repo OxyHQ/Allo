@@ -35,7 +35,6 @@ import {
   view,
 } from '@oxy.so/bloom-language';
 import {
-  ChatEmptyState as LChatEmptyState,
   ChatFolderTabs as LChatFolderTabs,
   ChatSearchField as LChatSearchField,
   ChatSearchResults as LChatSearchResults,
@@ -298,10 +297,17 @@ export function ConversationList() {
                 .foreground('muted')
             : null,
           searching
-            ? LChatSearchResults(query, results, {
-                onResultPress: open,
-                labels: { chat: t('chat.title'), empty: t('chat.search.empty') },
-              })
+            ? results.length === 0
+              ? emptyState({
+                  art: 'search',
+                  title: t('chat.search.empty'),
+                  description: t('emptyStates.searchChats'),
+                  variant: 'compact',
+                })
+              : LChatSearchResults(query, results, {
+                  onResultPress: open,
+                  labels: { chat: t('chat.title'), empty: t('chat.search.empty') },
+                })
             : LList(
                 chats.map((chat) => ({
                   id: chat.id,
@@ -331,9 +337,25 @@ export function ConversationList() {
                 )
                 .loading(summaries.length === 0 && sync === 'syncing')
                 .emptyState(
-                  LChatEmptyState({
-                    title: t('chat.empty.title'),
-                    description: t('chat.empty.description'),
+                  emptyState({
+                    title: t(
+                      folder === 'unread'
+                        ? 'emptyStates.noUnread'
+                        : folder === 'groups'
+                          ? 'emptyStates.noGroups'
+                          : 'chat.empty.title',
+                    ),
+                    description: t(
+                      folder === 'unread'
+                        ? 'emptyStates.unread'
+                        : folder === 'groups'
+                          ? 'emptyStates.groups'
+                          : 'chat.empty.description',
+                    ),
+                    action:
+                      folder === 'all'
+                        ? { label: t('chat.new.title'), onPress: () => router.push('/new') }
+                        : { label: t('chat.folder.all'), onPress: () => setFolder('all') },
                   }),
                 ),
         )
@@ -364,3 +386,4 @@ const AskAliaButton = view(function AskAliaButton({ label }: { label: string }) 
     .onPress(() => ask())
     .style('outline');
 });
+import { emptyState } from '@/components/shell/AlloEmptyState';

@@ -123,16 +123,24 @@ export default screen(function UpdatesScreen() {
           };
         }),
       },
-    ]).emptyState(Text(t('stories.empty')).textStyle('muted').padding('vertical', 'lg')),
-    Text(
-      authors[0]?.mine
-        ? t('stories.yoursExpire', {
-            remaining: statusRemainingLabel(authors[0].statuses[0].expiresAt, now, t),
-          })
-        : t('stories.expiry'),
-    )
-      .textStyle('muted')
-      .padding('top', 'sm'),
+    ]).emptyState(
+      emptyState({
+        art: 'media',
+        title: t('stories.empty'),
+        description: t('emptyStates.updates'),
+      }),
+    ),
+    authors.length > 0
+      ? Text(
+          authors[0]?.mine
+            ? t('stories.yoursExpire', {
+                remaining: statusRemainingLabel(authors[0].statuses[0].expiresAt, now, t),
+              })
+            : t('stories.expiry'),
+        )
+          .textStyle('muted')
+          .padding('top', 'sm')
+      : null,
   )
     .keyboardTaps('handled')
     .contentView((v) => v.padding('horizontal', 'lg').padding('bottom', '3xl').spacing('lg'))
@@ -143,3 +151,4 @@ export default screen(function UpdatesScreen() {
         .inPage(),
     );
 });
+import { emptyState } from '@/components/shell/AlloEmptyState';

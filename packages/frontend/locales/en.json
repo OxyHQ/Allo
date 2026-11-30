@@ -1,4 +1,22 @@
 {
+  "emptyStates": {
+    "calls": "Your voice and video calls will appear here, including missed calls.",
+    "updates": "Updates from your contacts appear here while they are active.",
+    "searchChats": "Try a different chat name.",
+    "searchMessages": "Try a different word or phrase from this conversation.",
+    "searchPeople": "Search by name or try the exact username.",
+    "noUnread": "You’re all caught up",
+    "unread": "New unread conversations will appear here.",
+    "noGroups": "No group chats yet",
+    "groups": "Group chats will appear here after you create or join one.",
+    "noMessagesMatch": "No messages match",
+    "noMessages": "No messages yet",
+    "tryLater": "Check your connection and try again in a moment.",
+    "media": "Photos and videos shared in this chat will appear here.",
+    "files": "Files shared in this chat will appear here.",
+    "voice": "Voice messages shared in this chat will appear here.",
+    "links": "Links shared in this chat will appear here."
+  },
   "chat": {
     "sticker": {
       "unavailable": "{{label}} is not available"

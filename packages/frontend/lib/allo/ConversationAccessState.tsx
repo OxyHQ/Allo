@@ -1,10 +1,9 @@
-import { RiShieldLine } from '@oxy.so/bloom/icons/RiShieldLine';
 import { useOxy } from '@oxy.so/services/ui/client';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator } from 'react-native';
 
-import { Button, Embed, IconCircle, Text, VStack, toElement } from '@oxy.so/bloom-language';
-import { ChatEmptyState } from '@oxy.so/bloom-language/chat';
+import { VStack, toElement } from '@oxy.so/bloom-language';
+import { emptyState } from '@/components/shell/AlloEmptyState';
 
 export function ConversationAccessState({
   state,
@@ -17,19 +16,21 @@ export function ConversationAccessState({
   const { showBottomSheet } = useOxy();
   const unverified = state === 'session-unverified';
   const view = VStack(
-    ChatEmptyState({
+    emptyState({
+      art: 'unavailable',
       title: t(unverified ? 'session.unverified.title' : `supervision.${state}.title`),
       description: t(unverified ? 'session.unverified.body' : `supervision.${state}.body`),
-      illustration: state === 'checking' ? Embed(<ActivityIndicator />) : IconCircle(RiShieldLine),
+      illustration: state === 'checking' ? <ActivityIndicator /> : undefined,
+      action:
+        state === 'unavailable' && onRetry
+          ? { label: t('error.boundary.retry'), onPress: onRetry }
+          : state === 'blocked'
+            ? {
+                label: t('supervision.review'),
+                onPress: () => showBottomSheet?.({ screen: 'Supervision' }),
+              }
+            : undefined,
     }),
-    state === 'unavailable' && onRetry
-      ? Button(Text(t('error.boundary.retry'))).onPress(onRetry)
-      : null,
-    state === 'blocked'
-      ? Button(Text(t('supervision.review'))).onPress(() =>
-          showBottomSheet?.({ screen: 'Supervision' }),
-        )
-      : null,
   )
     .padding('all', '2xl')
     .align('center')

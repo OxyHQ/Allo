@@ -1,4 +1,22 @@
 {
+  "emptyStates": {
+    "calls": "Qui appariranno le chiamate vocali e video, comprese quelle perse.",
+    "updates": "Qui vedrai gli aggiornamenti dei contatti finché sono attivi.",
+    "searchChats": "Prova con un altro nome di chat.",
+    "searchMessages": "Prova con un’altra parola o frase della conversazione.",
+    "searchPeople": "Cerca per nome o prova il nome utente esatto.",
+    "noUnread": "Hai letto tutto",
+    "unread": "Le nuove conversazioni da leggere appariranno qui.",
+    "noGroups": "Non ci sono ancora chat di gruppo",
+    "groups": "I gruppi appariranno qui quando ne crei uno o vi partecipi.",
+    "noMessagesMatch": "Nessun messaggio corrispondente",
+    "noMessages": "Non ci sono ancora messaggi",
+    "tryLater": "Controlla la connessione e riprova tra poco.",
+    "media": "Qui appariranno le foto e i video condivisi in questa chat.",
+    "files": "Qui appariranno i file condivisi in questa chat.",
+    "voice": "Qui appariranno i messaggi vocali condivisi in questa chat.",
+    "links": "Qui appariranno i link condivisi in questa chat."
+  },
   "chat": {
     "sticker": {
       "unavailable": "{{label}} non è disponibile"

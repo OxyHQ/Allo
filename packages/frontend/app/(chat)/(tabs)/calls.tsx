@@ -10,7 +10,8 @@ import { presenceDot } from '@/lib/presence';
 import { useChatContext } from '@/hooks/useChatContext';
 import { callHistorySections, useCallLog } from '@/lib/calls/history';
 import { reportCallError, useCallSession } from '@/lib/calls/session';
-import { Embed, Header, ScrollView, Text } from '@oxy.so/bloom-language';
+import { Embed, Header, ScrollView } from '@oxy.so/bloom-language';
+import { emptyState } from '@/components/shell/AlloEmptyState';
 import { IncomingCallBanner } from '@oxy.so/bloom-language/call-ui';
 import { SectionedList } from '@oxy.so/bloom-language/list';
 import { screen } from '@oxy.so/bloom-language/router';
@@ -149,7 +150,15 @@ export default screen(function CallsScreen() {
     )
       .testID('call-history')
       .emptyState(
-        Text(t('calls.empty')).textStyle('muted').padding('vertical', '2xl').textAlign('center'),
+        emptyState({
+          art: 'calls',
+          title: t('calls.empty'),
+          description: t('emptyStates.calls'),
+          action: {
+            label: t('calls.new.title'),
+            onPress: () => router.push('/new?call=voice'),
+          },
+        }),
       ),
   )
     .keyboardTaps('handled')

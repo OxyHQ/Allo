@@ -16,10 +16,8 @@ import { shareTextFromParam } from '@/lib/chat/shareText';
 import { logger } from '@/utils/logger';
 
 import { Button as LButton, Group, Header, Loading, Text, VStack } from '@oxy.so/bloom-language';
-import {
-  ChatEmptyState as LChatEmptyState,
-  ChatSearchField as LChatSearchField,
-} from '@oxy.so/bloom-language/chat';
+import { ChatSearchField as LChatSearchField } from '@oxy.so/bloom-language/chat';
+import { emptyState } from '@/components/shell/AlloEmptyState';
 import { SelectedChipsRow as LSelectedChipsRow } from '@oxy.so/bloom-language/chat-people';
 import { SectionedList } from '@oxy.so/bloom-language/list';
 import { MessageBubble as LMessageBubble } from '@oxy.so/bloom-language/message-bubble';
@@ -197,9 +195,7 @@ export default screen(function ShareRoute() {
   const picked = [...selected.values()];
 
   if (text.length === 0)
-    return VStack(
-      LChatEmptyState({ title: t('share.empty.title'), description: t('share.empty.body') }),
-    )
+    return VStack(emptyState({ title: t('share.empty.title'), description: t('share.empty.body') }))
       .padding('all', '2xl')
       .align('center')
       .justify('center')
@@ -240,27 +236,31 @@ export default screen(function ShareRoute() {
       )
       .footerContent(
         search.unavailable
-          ? VStack(
-              LChatEmptyState({ title: t('share.searchFailed') }),
-              LButton(Text(t('error.boundary.retry')))
-                .size('sm')
-                .onPress(search.retry),
-            )
-              .padding('vertical', 'lg')
-              .align('center')
-              .spacing('md')
+          ? emptyState({
+              art: 'unavailable',
+              variant: 'compact',
+              title: t('share.searchFailed'),
+              description: t('emptyStates.tryLater'),
+              action: { label: t('error.boundary.retry'), onPress: search.retry },
+            })
           : undefined,
       )
       .emptyState(
         search.searching
           ? Loading().style('spinner').label(t('chat.new.searching')).padding('vertical', '3xl')
-          : LChatEmptyState({
-              title: search.tooShort
-                ? t('chat.new.tooShort')
-                : search.term
-                  ? t('chat.new.noResults')
-                  : t('chat.new.hint'),
-            }),
+          : search.unavailable
+            ? undefined
+            : emptyState({
+                art: 'search',
+                variant: 'compact',
+                title: search.tooShort
+                  ? t('chat.new.tooShort')
+                  : search.term
+                    ? t('chat.new.noResults')
+                    : t('chat.new.hint'),
+                description:
+                  search.tooShort || !search.term ? undefined : t('emptyStates.searchPeople'),
+              }),
       )
       .frame({ minHeight: 'none' })
       .grow(),
