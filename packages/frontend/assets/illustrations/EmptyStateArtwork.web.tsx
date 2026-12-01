@@ -12,7 +12,10 @@ export function EmptyStateArtwork({ art, size }: ArtworkProps) {
     void fetch(`/illustrations/${art}.svg`, { signal: controller.signal })
       .then((response) => (response.ok ? response.text() : ''))
       .then((xml) => {
-        if (!controller.signal.aborted && /^\s*<svg[\s>]/.test(xml)) setSvg(xml);
+        if (!controller.signal.aborted && /^\s*<svg[\s>]/.test(xml)) {
+          // SvgXml needs concrete fills. The editable asset also carries CSS for standalone use.
+          setSvg(xml.replace(/ style="fill:color-mix\([^"]*\)"/g, ''));
+        }
       })
       .catch(() => {
         // The title and action remain usable if a device is offline.
