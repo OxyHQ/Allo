@@ -1,4 +1,3 @@
-import { ConversationAccessState } from '@/lib/allo/ConversationAccessState';
 import { useCallback, useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -13,19 +12,9 @@ import { pickerModeFromParams } from '@/lib/chat/newConversation';
 import { useUserSearch, type SearchedUser } from '@/hooks/useUserSearch';
 import { logger } from '@/utils/logger';
 
-import {
-  Button as LButton,
-  Embed,
-  Group,
-  Header,
-  Loading,
-  Text,
-  VStack,
-} from '@oxy.so/bloom-language';
-import {
-  ChatEmptyState as LChatEmptyState,
-  ChatSearchField as LChatSearchField,
-} from '@oxy.so/bloom-language/chat';
+import { Button as LButton, Group, Header, Loading, Text, VStack } from '@oxy.so/bloom-language';
+import { ChatSearchField as LChatSearchField } from '@oxy.so/bloom-language/chat';
+import { emptyState } from '@/components/shell/AlloEmptyState';
 import {
   NewGroupForm as LNewGroupForm,
   SelectedChipsRow as LSelectedChipsRow,
@@ -178,9 +167,14 @@ export default screen(function NewConversationRoute() {
       : t('chat.new.start');
 
   if (search.unavailable)
-    return Embed(<ConversationAccessState state="unavailable" onRetry={search.retry} />)
+    return emptyState({
+      art: 'unavailable',
+      title: t('share.searchFailed'),
+      description: t('emptyStates.tryLater'),
+      action: { label: t('error.boundary.retry'), onPress: search.retry },
+    })
       .screenScroll('none')
-      .header(Header(t('chat.new.title')).inPage());
+      .header(Header(callMode ? t('calls.new.title') : t('chat.new.title')).inPage());
 
   return Group(
     VStack(
@@ -225,12 +219,16 @@ export default screen(function NewConversationRoute() {
       .emptyState(
         search.searching
           ? Loading().style('spinner').label(t('chat.new.searching')).padding('vertical', '3xl')
-          : LChatEmptyState({
+          : emptyState({
+              art: 'search',
+              variant: 'compact',
               title: search.tooShort
                 ? t('chat.new.tooShort')
                 : search.term
                   ? t('chat.new.noResults')
                   : t('chat.new.hint'),
+              description:
+                search.tooShort || !search.term ? undefined : t('emptyStates.searchPeople'),
             }),
       )
       .frame({ minHeight: 'none' })

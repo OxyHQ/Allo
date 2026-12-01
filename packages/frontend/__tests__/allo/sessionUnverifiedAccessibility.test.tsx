@@ -22,16 +22,17 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => mockLookup(mockLocale, key) }),
 }));
 jest.mock('@oxy.so/services/ui/client', () => ({ useOxy: () => ({ showBottomSheet: mockOpen }) }));
-jest.mock('@oxy.so/bloom/chat-screen', () => ({
-  ChatEmptyState: ({ title, description }: { title: string; description: string }) => {
+jest.mock('@oxy.so/bloom/empty-state', () => ({
+  EmptyState: ({ title, description }: { title: string; description: string }) => {
     const React = require('react');
     const { Text } = require('react-native');
     return React.createElement(Text, { testID: 'message' }, [title, ' ', description]);
   },
 }));
-jest.mock('@oxy.so/bloom/icon-circle', () => ({ IconCircle: () => null }));
-jest.mock('@oxy.so/bloom/icons/RiShieldLine', () => ({ RiShieldLine: () => null }));
-jest.mock('@oxy.so/bloom/button', () => ({ Button: () => null }));
+jest.mock('@/assets/illustrations/ThemedIllustration', () => ({
+  IllustrationSlot: () => null,
+  lazyIllustration: () => () => null,
+}));
 // The state is drawn in the Bloom language, which reads the theme's paint.
 jest.mock('@oxy.so/bloom/theme', () => {
   const theme = { isDark: false, colors: {} };

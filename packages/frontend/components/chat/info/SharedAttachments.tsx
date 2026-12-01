@@ -8,7 +8,7 @@ import { DocumentGrid, SharedMediaGrid } from '@oxy.so/bloom/message-media';
 import { useMediaUri } from '@/lib/allo/useMediaUri';
 
 import { Embed, VStack, toElement } from '@oxy.so/bloom-language';
-import { ChatEmptyState as LChatEmptyState } from '@oxy.so/bloom-language/chat';
+import { AlloEmptyState } from '@/components/shell/AlloEmptyState';
 import { List as LList } from '@oxy.so/bloom-language/list';
 
 /** How many attachments a tab draws before it stops decrypting thumbnails. */
@@ -98,7 +98,14 @@ export function SharedMedia({ items }: { items: readonly TimelineItemView[] }) {
   }, []);
 
   if (attachments.length === 0)
-    return toElement(LChatEmptyState({ title: t('chat.info.noMedia') }));
+    return (
+      <AlloEmptyState
+        art="media"
+        variant="compact"
+        title={t('chat.info.noMedia')}
+        description={t('emptyStates.media')}
+      />
+    );
 
   return toElement(
     VStack(
@@ -131,7 +138,14 @@ export function SharedFiles({ items }: { items: readonly TimelineItemView[] }) {
   const { t } = useTranslation();
   const attachments = useMemo(() => attachmentsOf(items, ['file']), [items]);
   if (attachments.length === 0)
-    return toElement(LChatEmptyState({ title: t('chat.info.noFiles') }));
+    return (
+      <AlloEmptyState
+        art="media"
+        variant="compact"
+        title={t('chat.info.noFiles')}
+        description={t('emptyStates.files')}
+      />
+    );
   return toElement(
     VStack(
       Embed(
@@ -158,7 +172,14 @@ export function SharedVoice({ items }: { items: readonly TimelineItemView[] }) {
   const { t } = useTranslation();
   const attachments = useMemo(() => attachmentsOf(items, ['voice', 'audio']), [items]);
   if (attachments.length === 0)
-    return toElement(LChatEmptyState({ title: t('chat.info.noVoice') }));
+    return (
+      <AlloEmptyState
+        art="calls"
+        variant="compact"
+        title={t('chat.info.noVoice')}
+        description={t('emptyStates.voice')}
+      />
+    );
   return toElement(
     VStack(
       Embed(
@@ -198,7 +219,15 @@ export function SharedLinks({ items }: { items: readonly TimelineItemView[] }) {
     return found;
   }, [items]);
 
-  if (links.length === 0) return toElement(LChatEmptyState({ title: t('chat.info.noLinks') }));
+  if (links.length === 0)
+    return (
+      <AlloEmptyState
+        art="media"
+        variant="compact"
+        title={t('chat.info.noLinks')}
+        description={t('emptyStates.links')}
+      />
+    );
 
   return toElement(
     VStack(

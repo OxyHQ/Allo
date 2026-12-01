@@ -72,7 +72,6 @@ import {
 } from '@oxy.so/bloom-language';
 import {
   ChatBackground as LChatBackground,
-  ChatEmptyState as LChatEmptyState,
   ChatHeader as LChatHeader,
   ChatSearchField as LChatSearchField,
   PinnedMessageBar as LPinnedMessageBar,
@@ -608,11 +607,17 @@ function AuthorizedConversationScreen({
           {render(
             LChatBackground(
               matches.length === 0 && search !== null
-                ? LChatEmptyState({ title: t('chat.search.empty') })
+                ? emptyState({
+                    art: 'search',
+                    title: t('emptyStates.noMessagesMatch'),
+                    description: t('emptyStates.searchMessages'),
+                    variant: 'compact',
+                  })
                 : items.length === 0 && timeline.reachedStart
-                  ? LChatEmptyState({
+                  ? emptyState({
+                      title: t('emptyStates.noMessages'),
                       description: t('chat.empty.conversation'),
-                      notice: t('chat.e2ee'),
+                      footer: <BloomText variant="caption-1-regular">{t('chat.e2ee')}</BloomText>,
                     })
                   : Embed(
                       <Transcript
@@ -712,3 +717,5 @@ const MENU_ANCHOR = VStack()
 const styles = StyleSheet.create({
   root: { flex: 1, minHeight: 0 },
 });
+import { emptyState } from '@/components/shell/AlloEmptyState';
+import { Text as BloomText } from '@oxy.so/bloom/typography';

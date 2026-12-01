@@ -4,7 +4,6 @@ import { useMessagingSupervision } from '@/lib/allo/MessagingSupervision';
 import { ConversationAccessState } from '@/lib/allo/ConversationAccessState';
 import { useCreateConversation } from '@/hooks/useCreateConversation';
 import { RiMessage2Line } from '@oxy.so/bloom/icons/RiMessage2Line';
-import { RiUserSearchLine } from '@oxy.so/bloom/icons/RiUserSearchLine';
 import { useOxy } from '@oxy.so/services/ui/client';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -19,13 +18,12 @@ import {
   Embed,
   Header,
   Icon,
-  IconCircle as LIconCircle,
   ScrollView,
   Skeleton,
   Text as LText,
   VStack,
 } from '@oxy.so/bloom-language';
-import { ChatEmptyState as LChatEmptyState } from '@oxy.so/bloom-language/chat';
+import { emptyState } from '@/components/shell/AlloEmptyState';
 import { Card as LCard } from '@oxy.so/bloom-language/containers';
 import { screen } from '@oxy.so/bloom-language/router';
 
@@ -121,10 +119,12 @@ const OrdinaryProfile = screen(function OrdinaryProfile({ handle }: { handle: st
           .spacing('md')
           .accessibilityState({ busy: true })
       : profile === null
-        ? LChatEmptyState({
+        ? emptyState({
+            art: notFound ? 'notFound' : 'unavailable',
             title: notFound ? t('profile.notFound') : t('profile.loadFailed'),
-            description: notFound ? t('profile.notFoundSubtitle', { handle }) : undefined,
-            illustration: LIconCircle(RiUserSearchLine),
+            description: notFound
+              ? t('profile.notFoundSubtitle', { handle })
+              : t('emptyStates.tryLater'),
           })
         : Embed(
             <ProfileIdentity
