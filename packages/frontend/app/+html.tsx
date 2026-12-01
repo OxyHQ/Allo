@@ -1,8 +1,8 @@
 import { ScrollViewStyleReset, useServerDocumentContext } from 'expo-router/html';
 import type { PropsWithChildren } from 'react';
 
-const SOCIAL_IMAGE = 'https://allo.you/og-image-editorial.jpg';
-const SOCIAL_IMAGE_ALT = 'Two people lift a large green paper plane in a park.';
+const SOCIAL_IMAGE = 'https://allo.you/og-image-editorial.jpg?v=2';
+const SOCIAL_IMAGE_ALT = 'A person flies the green Allo symbol as a kite above rolling hills.';
 
 // Since SDK 58 the static render hands the page its scripts, stylesheets and
 // React Native Web styles through the server document context; a custom root
