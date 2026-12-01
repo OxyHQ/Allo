@@ -1,7 +1,7 @@
 import { ScrollViewStyleReset, useServerDocumentContext } from 'expo-router/html';
 import type { PropsWithChildren } from 'react';
 
-const SOCIAL_IMAGE = 'https://allo.you/og-image-editorial.jpg?v=2';
+const SOCIAL_IMAGE = 'https://allo.you/og-image-editorial.jpg?v=2b765d6eca';
 const SOCIAL_IMAGE_ALT = 'A child and an older adult lift a large green paper plane at a picnic.';
 
 // Since SDK 58 the static render hands the page its scripts, stylesheets and
