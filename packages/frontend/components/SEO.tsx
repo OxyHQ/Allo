@@ -26,7 +26,6 @@ export function SEO({ title, description, image, url, type = 'website' }: SEOPro
   const pageDescription = description || t('seo.defaultDescription', { defaultValue: '' });
   const origin = typeof window !== 'undefined' ? window.location.origin : ORIGIN;
   const fullUrl = url || `${origin}${pathname}`;
-  const pageImage = image || `${ORIGIN}/og-image.png`;
 
   return (
     <Head>
@@ -36,12 +35,11 @@ export function SEO({ title, description, image, url, type = 'website' }: SEOPro
       <meta property="og:url" content={fullUrl} />
       <meta property="og:title" content={pageTitle} />
       <meta property="og:description" content={pageDescription} />
-      <meta property="og:image" content={pageImage} />
+      {image && <meta property="og:image" content={image} />}
       <meta property="og:site_name" content={siteName} />
-      <meta name="twitter:card" content="summary_large_image" />
       <meta name="twitter:title" content={pageTitle} />
       <meta name="twitter:description" content={pageDescription} />
-      <meta name="twitter:image" content={pageImage} />
+      {image && <meta name="twitter:image" content={image} />}
       <link rel="canonical" href={fullUrl} />
     </Head>
   );
