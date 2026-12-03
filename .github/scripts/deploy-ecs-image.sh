@@ -584,6 +584,9 @@ jq \
                   ))
               + $taskEnvOverrides
             )
+          # No code reads FRONTEND_URL, and the render copies the running
+          # revision, so it has to be dropped here.
+          | .environment |= map(select(.name != "FRONTEND_URL"))
         else . end
       )
   ' \
