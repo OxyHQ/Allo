@@ -20,3 +20,8 @@
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+
+# Production serves `.txt` as bare `text/plain` (`wrangler dev` adds the charset,
+# so only a live request showed it).
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
