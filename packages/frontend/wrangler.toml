@@ -34,29 +34,17 @@ workers_dev = false
 APPLE_TEAM_ID = ""
 ANDROID_EXTRA_SHA256_CERT_FINGERPRINTS = ""
 
-# The Worker runs first so it can answer `/.well-known/*` before the SPA
-# fallback; every other request goes to ASSETS, which retains routing and
-# public/_headers.
+# The Worker runs first and decides what every address is (`worker/site.js`).
+#
+# `not_found_handling = "none"`: `expo export` writes one shell, and the asset
+# server used to answer EVERY miss with it and a 200 (soft 404s, an HTML
+# `/robots.txt`). A miss is now a miss; the Worker serves the shell only for the
+# screens of the app.
 [assets]
 binding = "ASSETS"
 run_worker_first = true
 directory = "./dist"
-
-# `expo export --platform web` emits ONE `index.html` plus hashed assets — a
-# client-routed SPA, not per-route static HTML — so this is what makes a deep
-# link work. It replaces `public/_redirects` (`/*  /index.html  200`), deleted in
-# the same change, and behaves the same way: real assets are matched first, and
-# only a genuine miss gets the shell.
-#
-# One consequence worth knowing: any extensionless file placed under `public/`
-# that a remote system expects as JSON is answered by this fallback with
-# `index.html` and status **200** the moment it is deleted — a success carrying
-# the wrong body. Give such a file a `Content-Type` in `public/_headers`.
-#
-# The other, unchanged wart: a stale hashed bundle is a miss too, so a `.js` URL
-# from a previous deploy is answered with `index.html`. That is what shipped
-# under Pages, and it is what ships here.
-not_found_handling = "single-page-application"
+not_found_handling = "none"
 
 # `public/_headers` survives the move. Workers static assets read it exactly as
 # Pages did: wrangler excludes `_headers` and `_redirects` from the asset

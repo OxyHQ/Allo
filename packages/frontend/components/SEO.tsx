@@ -24,8 +24,8 @@ export function SEO({ title, description, image, url, type = 'website' }: SEOPro
   const siteName = t('seo.siteName', { defaultValue: 'Allo' });
   const pageTitle = title || t('seo.defaultTitle', { defaultValue: siteName });
   const pageDescription = description || t('seo.defaultDescription', { defaultValue: '' });
-  const origin = typeof window !== 'undefined' ? window.location.origin : ORIGIN;
-  const fullUrl = url || `${origin}${pathname}`;
+  // Always the public origin, never the one the page happens to be served from.
+  const fullUrl = url || `${ORIGIN}${pathname}`;
 
   return (
     <Head>

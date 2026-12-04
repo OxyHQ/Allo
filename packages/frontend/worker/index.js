@@ -1,13 +1,13 @@
 import { handleWellKnown } from './appAssociation.js';
+import { serveSite } from './site.js';
 
 /**
- * `/.well-known/*` is answered here (App Links and Universal Links documents, a
- * JSON 404 for anything else) and never reaches the assets binding, whose
- * single-page-application fallback would answer it with `index.html` and 200.
- * Every other request goes to the assets binding untouched.
+ * `/.well-known/*` is answered by `appAssociation.js` (App Links and Universal
+ * Links documents, a JSON 404 for anything else) and never reaches the assets
+ * binding. Every other request is `site.js`'s: pages, files and 404s.
  */
 export default {
   fetch(request, env) {
-    return handleWellKnown(request, env) ?? env.ASSETS.fetch(request);
+    return handleWellKnown(request, env) ?? serveSite(request, env);
   },
 };

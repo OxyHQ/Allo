@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 // The allo-frontend Worker (`packages/frontend/worker/index.js`), composed as it
 // is deployed. `__tests__/appAssociation.test.ts` covers the `/.well-known`
@@ -53,8 +55,7 @@ test('an asset failure propagates the original error', async () => {
 });
 
 // `/.well-known/*` is answered by the Worker itself (`worker/appAssociation.js`)
-// and must never reach the assets binding, whose single-page-application
-// fallback would answer it with `index.html` and 200. The Matrix delegation
+// and must never reach the assets binding. The Matrix delegation
 // documents that used to be served from there were deleted with the Matrix stack
 // (docs/adr/0001-clean-break-platform.md), so `/.well-known/matrix/*` is now a
 // JSON 404 like every other unclaimed `/.well-known` path.
@@ -84,4 +85,146 @@ test('/.well-known is answered by the Worker as JSON and never reaches the asset
     expect(result.headers.get('Content-Type')).toContain('application/json');
     JSON.parse(await result.text());
   }
+});
+
+// Pages, files and 404s (`worker/site.js`, `worker/home.js`).
+
+const SHELL =
+  '<!DOCTYPE html><html lang="en"><head><title>Allo</title><meta property="og:type" content="website"/><meta property="og:title" content="Allo"/></head><body><div id="root"><div>splash</div></div><script defer src="/entry.js"></script><script>globalThis.__EXPO_ROUTER_HYDRATE__=true;</script></body></html>';
+
+const frontend = join(import.meta.dir, '../packages/frontend');
+const publicFile = (name: string) => readFileSync(join(frontend, 'public', name), 'utf8');
+
+/** The assets binding with `not_found_handling = "none"`: `/` is the shell, a miss is a 404. */
+async function serve(path: string, files: Record<string, string> = {}, method = 'GET') {
+  const worker = (await import(entry)).default;
+  const all: Record<string, string> = { '/': SHELL, ...files };
+  const response: Response = await worker.fetch(
+    new Request(`https://allo.you${path}`, { method }),
+    {
+      ASSETS: {
+        fetch: async (request: Request) => {
+          const { pathname } = new URL(request.url);
+          const body = all[pathname];
+          if (body === undefined) return new Response(null, { status: 404 });
+          const type = body.startsWith('<!') ? 'text/html; charset=utf-8' : 'text/plain';
+          return new Response(body, { headers: { 'Content-Type': type, ETag: '"shell"' } });
+        },
+      },
+    },
+  );
+  return { response, body: await response.text() };
+}
+
+test('the home page has its head, one h1, readable text and a canonical https URL', async () => {
+  const { response, body } = await serve('/');
+  expect(response.status).toBe(200);
+  expect(response.headers.get('X-Robots-Tag')).toBeNull();
+  expect(response.headers.get('ETag')).toBeNull();
+  expect(body.match(/<h1>/g)).toHaveLength(1);
+  expect(body.match(/<title>/g)).toHaveLength(1);
+  expect(body).toContain('<title>Allo - Chat</title>');
+  expect(body).toContain('<link data-rh="true" rel="canonical" href="https://allo.you/">');
+  expect(body).not.toContain('http://allo.you');
+  for (const name of ['description', 'twitter:title', 'twitter:description']) {
+    expect(body.split(`name="${name}"`)).toHaveLength(2);
+  }
+  for (const property of ['og:type', 'og:title', 'og:url', 'og:description', 'og:site_name']) {
+    expect(body.split(`property="${property}"`)).toHaveLength(2);
+  }
+  const text = (body.match(/<main[\s\S]*<\/main>/)?.[0] ?? '')
+    .replace(/<style>[\s\S]*?<\/style>/g, ' ')
+    .replace(/<[^>]+>/g, ' ');
+  expect(text.split(/\s+/).filter(Boolean).length).toBeGreaterThanOrEqual(150);
+  const jsonLd = body.match(/<script type="application\/ld\+json">(.*?)<\/script>/)?.[1] ?? '';
+  expect(JSON.parse(jsonLd)['@graph'].map((node: Record<string, string>) => node['@type'])).toEqual(
+    ['Organization', 'WebSite', 'SoftwareApplication'],
+  );
+  // React must render over the text, not try to hydrate it.
+  expect(body.lastIndexOf('__EXPO_ROUTER_HYDRATE__=false')).toBeGreaterThan(
+    body.lastIndexOf('__EXPO_ROUTER_HYDRATE__=true'),
+  );
+});
+
+test('a screen of the app is the untouched shell, kept out of the index', async () => {
+  for (const path of [
+    '/new',
+    '/settings/privacy/blocked',
+    '/c/abc',
+    '/c/abc/call?incomingCallId=1',
+    '/dm/alice',
+    '/@alice',
+    '/%40alice',
+    '/calls/',
+  ]) {
+    const { response, body } = await serve(path);
+    expect([path, response.status]).toEqual([path, 200]);
+    expect(response.headers.get('X-Robots-Tag')).toBe('noindex');
+    expect(body).toBe(SHELL);
+  }
+});
+
+test('every screen file under app/ is a page, and robots.txt disallows it', async () => {
+  const { isAppRoute } = await import('../packages/frontend/worker/site.js');
+  const disallowed = [
+    ...publicFile('robots.txt')
+      .split('# Model')[0]
+      .matchAll(/Disallow: (\S+)/g),
+  ].map((match) => match[1]);
+  const screens = (readdirSync(join(frontend, 'app'), { recursive: true }) as string[]).filter(
+    (file) => file.endsWith('.tsx') && !/(^|\/)(_layout|\+[\w-]+)\.tsx$/.test(file),
+  );
+  expect(screens.length).toBeGreaterThan(0);
+  for (const file of screens) {
+    const path =
+      `/${file}`
+        .replace(/\.tsx$/, '')
+        .replace('[username]', file.includes('dm/') ? 'alice' : '@alice')
+        .replace(/\[\w+\]/g, 'sample')
+        .replace(/\/\([^/]+\)/g, '')
+        .replace(/\/index$/, '') || '/';
+    if (path === '/') continue;
+    expect([file, isAppRoute(path)]).toEqual([file, true]);
+    expect([file, disallowed.some((prefix) => path.startsWith(prefix))]).toEqual([file, true]);
+  }
+});
+
+test('anything else is a 404 that is not the app', async () => {
+  const files = { '/_sitemap': SHELL, '/+not-found': SHELL };
+  for (const path of [
+    '/nope',
+    '/@',
+    '/c',
+    '/c/abc/nope',
+    '/settings/nope',
+    '/sitemap_index.xml',
+    '/_expo/static/js/web/entry-old.js',
+    '/_sitemap',
+    '/+not-found',
+    '/%E0%A4%A',
+  ]) {
+    const { response, body } = await serve(path, files);
+    expect([path, response.status]).toEqual([path, 404]);
+    expect(response.headers.get('X-Robots-Tag')).toBe('noindex');
+    expect(body).not.toContain('<script');
+  }
+});
+
+test('HEAD answers like GET without a body', async () => {
+  for (const [path, status] of [
+    ['/', 200],
+    ['/new', 200],
+    ['/nope', 404],
+  ] as const) {
+    const { response, body } = await serve(path, {}, 'HEAD');
+    expect(response.status).toBe(status);
+    expect(body).toBe('');
+  }
+});
+
+test('the sitemap lists only the home page and robots.txt names it', () => {
+  const locations = [...publicFile('sitemap.xml').matchAll(/<loc>(.*?)<\/loc>/g)];
+  expect(locations.map((match) => match[1])).toEqual(['https://allo.you/']);
+  expect(publicFile('robots.txt')).toContain('Sitemap: https://allo.you/sitemap.xml');
+  expect(publicFile('llms.txt')).toStartWith('# Allo\n\n> ');
 });
