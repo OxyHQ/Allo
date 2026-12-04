@@ -227,4 +227,7 @@ test('the sitemap lists only the home page and robots.txt names it', () => {
   expect(locations.map((match) => match[1])).toEqual(['https://allo.you/']);
   expect(publicFile('robots.txt')).toContain('Sitemap: https://allo.you/sitemap.xml');
   expect(publicFile('llms.txt')).toStartWith('# Allo\n\n> ');
+  expect(publicFile('_headers')).toContain(
+    '/llms.txt\n  Content-Type: text/plain; charset=utf-8\n',
+  );
 });
