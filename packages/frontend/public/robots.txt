@@ -1,0 +1,26 @@
+# Everything but `/` is a screen behind sign-in.
+
+User-agent: *
+Allow: /
+Disallow: /@
+Disallow: /c/
+Disallow: /calls
+Disallow: /dm/
+Disallow: /homiio-team
+Disallow: /new
+Disallow: /settings
+Disallow: /share
+Disallow: /u/
+Disallow: /updates
+
+# Model-training crawlers.
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: CCBot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: Bytespider
+User-agent: meta-externalagent
+Disallow: /
+
+Sitemap: https://allo.you/sitemap.xml
