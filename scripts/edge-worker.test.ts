@@ -146,6 +146,30 @@ test('the home page has its head, one h1, readable text and a canonical https UR
   );
 });
 
+test('SEO prerender is hidden by default via seo-prerender-hide style in <head>', async () => {
+  const { body } = await serve('/');
+
+  // The prerender element carries the attribute so the style can target it.
+  expect(body).toContain('data-seo-prerender');
+
+  // The hide style is injected into <head> before <body> with an id for easy
+  // auditing, uses display:none on the prerender selector, and has a noscript
+  // override so crawlers rendering without JS still see the content.
+  const headTagIndex = body.indexOf('<head');
+  const bodyTagIndex = body.indexOf('<body');
+  const hideStyleIndex = body.indexOf('id="seo-prerender-hide"');
+  const noscriptIndex = body.indexOf('<noscript>');
+
+  expect(hideStyleIndex).toBeGreaterThanOrEqual(headTagIndex);
+  expect(hideStyleIndex).toBeLessThan(bodyTagIndex);
+  expect(noscriptIndex).toBeGreaterThanOrEqual(headTagIndex);
+  expect(noscriptIndex).toBeLessThan(bodyTagIndex);
+
+  // The style targets the same selector used on the prerender root.
+  expect(body).toContain('[data-seo-prerender]{display:none!important}');
+  expect(body).toContain('[data-seo-prerender]{display:flex!important}');
+});
+
 test('a screen of the app is the untouched shell, kept out of the index', async () => {
   for (const path of [
     '/new',
