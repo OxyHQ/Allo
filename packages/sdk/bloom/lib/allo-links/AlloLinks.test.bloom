@@ -1,0 +1,89 @@
+import AlloLinks
+
+test("a direct conversation: the account's path, the text a draft in the query, the same URLs as the TypeScript SDK") {
+  #expect(alloDirectMessageLinks("u1") == AlloLinks(app: "allo://c/u1", web: "https://allo.you/c/u1"))
+  let draft = alloDirectMessageLinks(" 0190f3a1-7c2b-7d4e-9f00-aa11bb22cc33 ", text: "look https://mention.org/p/p1")
+  #expect(draft?.web == "https://allo.you/c/0190f3a1-7c2b-7d4e-9f00-aa11bb22cc33?text=look%20https%3A%2F%2Fmention.org%2Fp%2Fp1")
+  #expect(draft?.app == "allo://c/0190f3a1-7c2b-7d4e-9f00-aa11bb22cc33?text=look%20https%3A%2F%2Fmention.org%2Fp%2Fp1")
+  #expect(alloDirectMessageLinks("u1", text: "   ")?.web == "https://allo.you/c/u1")
+}
+
+test("an id that could leave its segment yields no link") {
+  #expect(alloDirectMessageLinks(none) == none)
+  #expect(alloDirectMessageLinks("") == none)
+  #expect(alloDirectMessageLinks("a/b") == none)
+  #expect(alloDirectMessageLinks("a?b") == none)
+  #expect(alloDirectMessageLinks("a%2F") == none)
+  #expect(alloDirectMessageLinks("a b") == none)
+}
+
+test("the share picker: the text, then the people chosen, valid and once each") {
+  #expect(alloShareLinks("https://mention.org/p/p1")?.web == "https://allo.you/share?text=https%3A%2F%2Fmention.org%2Fp%2Fp1")
+  let chosen = alloShareLinks("hi", to: ["u1", "u2", "u1", "bad/id", " u3 "])
+  #expect(chosen?.web == "https://allo.you/share?text=hi&to=u1,u2,u3")
+  #expect(chosen?.app == "allo://share?text=hi&to=u1,u2,u3")
+  #expect(alloShareLinks("  ") == none)
+  #expect(alloShareLinks(none, to: ["u1"]) == none)
+}
+
+test("a share names at most twenty people") {
+  var many: [String] = []
+  for i in 0..<30 { many.append("u\(i)") }
+  let web = alloShareLinks("hi", to: many)?.web ?? ""
+  #expect(web.contains("u19"))
+  #expect(!web.contains("u20"))
+}
+
+test("sending: one person is their conversation with a draft, several the picker with them chosen") {
+  #expect(alloSendLinks("hi", to: []) == none)
+  #expect(alloSendLinks("hi", to: ["u1"])?.web == "https://allo.you/c/u1?text=hi")
+  #expect(alloSendLinks("hi", to: ["u1", "u2"])?.web == "https://allo.you/share?text=hi&to=u1,u2")
+}
+
+test("what a share says: the words, then the link on its own line") {
+  #expect(alloShareText("  look at this ", link: "https://mention.org/p/p1") == "look at this\nhttps://mention.org/p/p1")
+  #expect(alloShareText("", link: "https://mention.org/p/p1") == "https://mention.org/p/p1")
+  #expect(alloShareText("hello", link: "") == "hello")
+}
+
+test("a store listing is only ever https") {
+  #expect(alloStoreURL("https://play.google.com/store/apps/details?id=you.allo.app") != none)
+  #expect(alloStoreURL("market://details?id=you.allo.app") == none)
+  #expect(alloStoreURL(none) == none)
+}
+
+final class Opened {
+  var urls: [String] = []
+  var outcome: AlloOpenOutcome? = none
+}
+
+test("the web opens Allo's web app; native the app, else the web app") {
+  let links = alloDirectMessageLinks("u1")
+  let web = Opened()
+  openInAllo(links, opensApp: false, open: { url, accepted in web.urls.append(url.absoluteString); accepted(true) }, done: { web.outcome = $0 })
+  #expect(web.urls == ["https://allo.you/c/u1"])
+  #expect(web.outcome == AlloOpenOutcome.web)
+
+  let installed = Opened()
+  openInAllo(links, opensApp: true, open: { url, accepted in installed.urls.append(url.absoluteString); accepted(true) }, done: { installed.outcome = $0 })
+  #expect(installed.urls == ["allo://c/u1"])
+  #expect(installed.outcome == AlloOpenOutcome.app)
+
+  let missing = Opened()
+  openInAllo(
+    links,
+    opensApp: true,
+    open: { url, accepted in
+      missing.urls.append(url.absoluteString)
+      accepted(url.scheme != "allo")
+    },
+    done: { missing.outcome = $0 },
+  )
+  #expect(missing.urls == ["allo://c/u1", "https://allo.you/c/u1"])
+  #expect(missing.outcome == AlloOpenOutcome.browser)
+
+  let nowhere = Opened()
+  openInAllo(none, opensApp: true, open: { url, _ in nowhere.urls.append(url.absoluteString) }, done: { nowhere.outcome = $0 })
+  #expect(nowhere.urls == [])
+  #expect(nowhere.outcome == AlloOpenOutcome.invalid)
+}

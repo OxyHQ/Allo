@@ -1,0 +1,160 @@
+import AlloLinks
+import AlloShare
+
+let followingJSON = "{\"data\":[{\"id\":\"u1\",\"username\":\"ana\",\"name\":{\"displayName\":\"Ana\"},\"avatar\":\"f1\"},{\"id\":\"me\",\"username\":\"me\"},{\"id\":\"fed\",\"username\":\"bob@mastodon.social\",\"isFederated\":true},{\"id\":\"bot\",\"username\":\"bot\",\"type\":\"agent\"},{\"_id\":\"u2\",\"username\":\"@carl\"},{\"id\":\"u1\",\"username\":\"ana\"}],\"pagination\":{\"total\":6,\"hasMore\":false}}"
+
+test("the requests: Oxy's directory search and the reader's follows") {
+  #expect(alloSearchRequest("  ana ") == AlloPeopleRequest(path: "/profiles/search", query: ["query": "ana", "limit": "30"]))
+  #expect(alloFollowingRequest("me 1") == AlloPeopleRequest(path: "/users/me%201/following", query: ["limit": "30"]))
+}
+
+test("who a share can go to: local accounts, once each, never the reader, in the directory's order") {
+  let people = alloRecipients(try JSON.parse(followingJSON), excluding: "me")
+  #expect(people.map { $0.id } == ["u1", "u2"])
+  #expect(people[0] == AlloRecipient(id: "u1", name: "Ana", handle: "ana", avatar: "f1"))
+  #expect(people[1].name == "carl")
+  #expect(people[1].handle == "carl")
+  #expect(people[1].avatar == none)
+  #expect(alloRecipients(try JSON.parse("[{\"id\":\"x\",\"type\":\"local\",\"displayName\":\"X\"}]")).map { $0.name } == ["X"])
+  #expect(alloRecipients(none) == [])
+}
+
+test("lately: the newest share first, each once, at most twelve") {
+  let a = AlloRecipient(id: "a", name: "A")
+  let b = AlloRecipient(id: "b", name: "B")
+  let c = AlloRecipient(id: "c", name: "C")
+  #expect(alloRecentsAfter([a, b], sent: [c, a]).map { $0.id } == ["c", "a", "b"])
+  var many: [AlloRecipient] = []
+  for i in 0..<20 { many.append(AlloRecipient(id: "p\(i)", name: "P")) }
+  #expect(alloRecentsAfter(many, sent: [a]).count == 12)
+}
+
+/// Oxy as the test plays it: what was asked, and what it answers.
+final class OxyWire {
+  var asked: [AlloPeopleRequest] = []
+  var answers: [String: String] = [:]
+  var refuse = false
+}
+
+struct OxyRefused: Error {}
+
+func host(_ wire: OxyWire, reader: String? = "me") -> AlloPeople {
+  AlloPeople(
+    readerId: reader,
+    fetch: { request in
+      wire.asked.append(request)
+      if wire.refuse { throw OxyRefused() }
+      guard let text = wire.answers[request.path] else { return none }
+      return try JSON.parse(text)
+    },
+    picture: { avatar in avatar ?? "" },
+  )
+}
+
+@MainActor
+func model(_ name: String) -> AlloSendModel {
+  let store = KeyValueStore(name: name)
+  store.clear()
+  return AlloSendModel(recents: AlloRecents(store: store))
+}
+
+@MainActor
+func firstRead() async -> [String] {
+  let wire = OxyWire()
+  wire.answers["/users/me/following"] = followingJSON
+  let recents = AlloRecents(store: KeyValueStore(name: "test.allo.first"))
+  recents.forget("me")
+  recents.remember("me", [AlloRecipient(id: "u2", name: "carl", handle: "carl"), AlloRecipient(id: "z", name: "Zoe")])
+  let send = AlloSendModel(recents: recents)
+  await send.load(host(wire))
+  let asked = wire.asked == [alloFollowingRequest("me")] ? "asked follows" : "asked \(wire.asked.count)"
+  return [asked, send.phase.rawValue] + send.people.map { $0.id }
+}
+
+test("the grid's first read: the reader's follows, after the people sent to lately") {
+  #expect(await firstRead() == ["asked follows", "ready", "u2", "z", "u1"])
+}
+
+@MainActor
+func signedOutAndRefused() async -> [String] {
+  let wire = OxyWire()
+  let send = model("test.allo.out")
+  await send.load(host(wire, reader: none))
+  let refused = OxyWire()
+  refused.refuse = true
+  let failing = model("test.allo.refused")
+  await failing.load(host(refused))
+  return ["\(wire.asked.count)", "\(send.people.count)", send.phase.rawValue, failing.phase.rawValue]
+}
+
+test("signed out the grid asks nobody; a failed read with nobody lately is a failure") {
+  #expect(await signedOutAndRefused() == ["0", "0", "ready", "failed"])
+}
+
+@MainActor
+func searching() async -> [[String]] {
+  let wire = OxyWire()
+  wire.answers["/users/me/following"] = followingJSON
+  wire.answers["/profiles/search"] = "{\"data\":[{\"id\":\"s1\",\"username\":\"sam\"},{\"id\":\"me\",\"username\":\"me\"}]}"
+  let send = model("test.allo.search")
+  await send.load(host(wire))
+  await send.search(host(wire), " sam ")
+  let found = send.people.map { $0.id }
+  let asked = wire.asked.last.map { $0.query["query"] ?? "" } ?? ""
+  await send.search(host(wire), "  ")
+  return [found, [asked], send.people.map { $0.id }]
+}
+
+test("a search shows the directory's answer, an empty one the suggestions again") {
+  #expect(await searching() == [["s1"], ["sam"], ["u1", "u2"]])
+}
+
+@MainActor
+func choosingAndSending() async -> [String] {
+  let wire = OxyWire()
+  let send = model("test.allo.send")
+  let ana = AlloRecipient(id: "u1", name: "Ana")
+  let carl = AlloRecipient(id: "u2", name: "Carl")
+  var out: [String] = []
+  out.append(send.links("https://mention.org/p/p1")?.web ?? "none")
+  send.toggle(ana)
+  send.message = "look"
+  out.append(send.links("https://mention.org/p/p1")?.web ?? "none")
+  send.toggle(carl)
+  out.append(send.links("https://mention.org/p/p1")?.app ?? "none")
+  send.toggle(ana)
+  out.append(send.chosen.map { $0.id }.joined(separator: ","))
+  send.sent(host(wire))
+  out.append("\(send.chosen.count)|\(send.message)")
+  out.append(AlloRecents(store: KeyValueStore(name: "test.allo.send")).people("me").map { $0.id }.joined(separator: ","))
+  return out
+}
+
+test("choosing and sending: one person their conversation, several the picker, then they are the newest") {
+  #expect(
+    await choosingAndSending() == [
+      "none",
+      "https://allo.you/c/u1?text=look%0Ahttps%3A%2F%2Fmention.org%2Fp%2Fp1",
+      "allo://share?text=look%0Ahttps%3A%2F%2Fmention.org%2Fp%2Fp1&to=u1,u2",
+      "u2",
+      "0|",
+      "u2",
+    ],
+  )
+}
+
+@MainActor
+func emptySearchDuringLoad() async -> [String] {
+  let wire = OxyWire()
+  wire.answers["/users/me/following"] = followingJSON
+  let send = model("test.allo.race")
+  // The sheet's search task answers an empty query while the first read may still be out: the suggestions stay the first read's.
+  await send.search(host(wire), "")
+  await send.load(host(wire))
+  await send.search(host(wire), "")
+  return [send.phase.rawValue] + send.people.map { $0.id }
+}
+
+test("an empty search never drops the first read") {
+  #expect(await emptySearchDuringLoad() == ["ready", "u1", "u2"])
+}

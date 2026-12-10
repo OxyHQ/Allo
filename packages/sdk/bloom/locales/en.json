@@ -1,0 +1,14 @@
+{
+  "allo": {
+    "send": {
+      "search": "Search",
+      "failed": "Couldn't load people",
+      "retry": "Try again",
+      "nobody": "Search for someone to send this to",
+      "noResults": "No one found",
+      "message": "Write a message…",
+      "send": "Send",
+      "sendSeparately": "Send separately"
+    }
+  }
+}

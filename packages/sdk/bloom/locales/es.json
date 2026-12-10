@@ -1,0 +1,14 @@
+{
+  "allo": {
+    "send": {
+      "search": "Buscar",
+      "failed": "No se pudo cargar a nadie",
+      "retry": "Reintentar",
+      "nobody": "Busca a alguien a quien enviárselo",
+      "noResults": "No se encontró a nadie",
+      "message": "Escribe un mensaje…",
+      "send": "Enviar",
+      "sendSeparately": "Enviar por separado"
+    }
+  }
+}
