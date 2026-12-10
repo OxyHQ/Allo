@@ -1,25 +1,27 @@
 //! The MLS engine: one instance's identity and its groups, on OpenMLS (ADR 0003, section 2).
 //!
-//! It speaks the same MLS as `@allo/core`'s `CryptoEngine` (`packages/core/src/crypto/engine.ts`), so a
-//! group continues across the two engines:
-//! - ciphersuite 1, `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`;
+//! The wire format of the new system (no compatibility with the retired `@allo/core` groups, which are
+//! deleted at the switch):
+//! - RFC 9420 MLS, ciphersuite 1, `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (the one every MLS stack
+//!   ships and the smallest; a post-quantum suite is a later, per-group choice);
 //! - a basic credential whose identity is `accountId:instanceId` (UTF-8), signed by the instance's
-//!   long-lived Ed25519 key, which every key package and leaf of the instance reuses;
-//! - commits and application messages as `PrivateMessage`, external commits as `PublicMessage`;
+//!   long-lived Ed25519 key, which every key package and leaf of the instance reuses; the server binds that
+//!   key to the instance, and the account identity key (ADR 0003, 3.1) approves the instance;
+//! - commits and application messages as `PrivateMessage` (the server sees an epoch, never a proposal),
+//!   external commits as `PublicMessage`;
 //! - every commit carries the ratchet tree in its Welcome and publishes a GroupInfo with `external_pub`
 //!   and the ratchet tree, so a device with no leaf joins by external commit;
-//! - application messages padded (to a multiple of 256 bytes here; `@allo/core` pads to at least 256).
+//! - application messages padded to a multiple of 256 bytes.
 //!
-//! The invariants of `crypto.md` section 11 that `@allo/core` keeps by convention are kept here as code:
+//! The engine's rules, as code:
 //! 1. epoch gating: a message from a future epoch is [`EngineError::FutureEpoch`], the group untouched;
 //! 2. pending commit: [`Engine::commit`] and [`Engine::join_external`] leave the commit pending until the
 //!    host says the server accepted it ([`Engine::merge_pending`]) or refused it ([`Engine::clear_pending`]);
-//! 5. every commit publishes its epoch's GroupInfo;
-//! 6. admission before processing: an external commit is merged only when its joiner is an instance of
+//! 3. every commit publishes its epoch's GroupInfo;
+//! 4. admission before processing: an external commit is merged only when its joiner is an instance of
 //!    the account's verified chain carrying that signing key, and it removes nothing but the joiner's own
-//!    former leaf (a resync). OpenMLS's `StagedCommit` shows the joiner before the merge, so the check
-//!    runs on the parsed commit rather than on a wire peek;
-//! 7. a resync that replaces our own leaf reports `removed_self`.
+//!    former leaf (a resync). OpenMLS's `StagedCommit` shows the joiner before the merge;
+//! 5. a resync that replaces our own leaf reports `removed_self`.
 //!
 //! The engine is sans-I/O: it opens no socket, file or URL. Its whole state (the identity and OpenMLS's
 //! storage) is [`Engine::export_state`] / [`Engine::import_state`], which the host keeps encrypted.
@@ -31,14 +33,13 @@ use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
 
-/// Ciphersuite 1, the one Allo uses (`CIPHERSUITE_ID` in `@allo/core`).
+/// Ciphersuite 1, the one every group uses.
 pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
 
-/// Application messages are padded to a multiple of this (`DEFAULT_PAD_UNTIL_LENGTH` in `@allo/core`).
+/// Application messages are padded to a multiple of this, so a short message's length says little.
 pub const PADDING: usize = 256;
 
-/// Past epochs whose application keys are kept, so a message sent just before a commit still opens
-/// (`retainKeysForEpochs` in ts-mls's default retention).
+/// Past epochs whose application keys are kept, so a message sent just before a commit still opens.
 pub const MAX_PAST_EPOCHS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,11 +48,11 @@ pub enum EngineError {
     NoIdentity,
     /// The group is not in this engine.
     UnknownGroup,
-    /// A message from an epoch this group has not reached: queue it (invariant 1).
+    /// A message from an epoch this group has not reached: queue it (rule 1).
     FutureEpoch { message: u64, state: u64 },
     /// A handshake message from an epoch this group has left.
     StaleEpoch { message: u64, state: u64 },
-    /// An external commit whose joiner is not admitted (invariant 6). The group is untouched.
+    /// An external commit whose joiner is not admitted (rule 4). The group is untouched.
     JoinRefused(String),
     /// A message, key package, Welcome or GroupInfo that does not decode or that OpenMLS refuses.
     Decrypt(String),
@@ -155,7 +156,7 @@ pub struct Leaf {
 pub struct CommitOut {
     pub commit: Vec<u8>,
     pub welcome: Option<Vec<u8>>,
-    /// The GroupInfo of the epoch the commit creates (invariant 5).
+    /// The GroupInfo of the epoch the commit creates (rule 3).
     pub group_info: Vec<u8>,
     /// The epoch the commit is posted at; it creates `epoch + 1`.
     pub epoch: u64,
@@ -351,7 +352,7 @@ impl Engine {
     }
 
     /// One commit adding `add_key_packages` (wire) and removing `remove_leaves`. The commit stays
-    /// pending until [`Engine::merge_pending`] (invariant 2); its Welcome goes out with it (invariant 3).
+    /// pending until [`Engine::merge_pending`] (rule 2); its Welcome goes out with it (rule 2).
     pub fn commit(
         &mut self,
         group_id: &[u8],
@@ -487,7 +488,7 @@ impl Engine {
     /// Joins the group a stored GroupInfo describes by external commit (RFC 9420 section 12.4.3.2).
     /// `resync` is for an instance that lost its group state but kept its signing key: the commit
     /// removes the former leaf carrying that key. A plain join is refused when such a leaf exists, and a
-    /// resync when none does, because every member would refuse the commit (invariant 6). The join stays
+    /// resync when none does, because every member would refuse the commit (rule 4). The join stays
     /// pending until [`Engine::merge_pending`]. Returns the group id and the commit.
     pub fn join_external(&mut self, group_info: &[u8], resync: bool) -> Result<(Vec<u8>, CommitOut), EngineError> {
         let me = self.identity.as_ref().ok_or(EngineError::NoIdentity)?;
@@ -501,7 +502,7 @@ impl Engine {
         let epoch = info.epoch().as_u64();
         // The tree as it is, verified against the GroupInfo, on a scratch storage. OpenMLS removes a
         // leaf carrying our signature key by itself (a resync); a leaf of our instance id under another
-        // key is one no member would let us replace (invariant 6).
+        // key is one no member would let us replace (rule 4).
         let before: Vec<Leaf> = {
             let scratch = OpenMlsRustCrypto::default();
             let tree = info
@@ -592,7 +593,7 @@ impl Engine {
         (message.epoch().as_u64(), message.content_type())
     }
 
-    /// Processes one handshake or application message of a group (invariants 1, 6 and 7).
+    /// Processes one handshake or application message of a group (rules 1, 4 and 5).
     pub fn process(
         &mut self,
         group_id: &[u8],
@@ -824,7 +825,7 @@ fn leaf_of(leaf_index: u32, credential: &Credential, signature_key: &[u8]) -> Op
     })
 }
 
-/// Invariant 6: an external joiner must be an instance of its account's verified chain carrying the
+/// Rule 4: an external joiner must be an instance of its account's verified chain carrying the
 /// enrolled key, hold no other active leaf, and remove nothing but its own former leaf.
 fn admit(group: &MlsGroup, joiner: &Leaf, removed: &[u32], admission: Option<&Admission>) -> Result<(), EngineError> {
     let admission =

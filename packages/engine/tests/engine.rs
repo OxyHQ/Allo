@@ -1,6 +1,5 @@
-//! The engine against itself: the scenarios of `@allo/core`'s crypto tests that the skeleton covers
-//! (Welcome join, both directions, external join with admission, resync, epoch gating, pending
-//! commits, state export). The cross-engine run with `@allo/core` is `interop/interop.test.ts`.
+//! The engine's scenarios: Welcome join, both directions, external join with admission, resync, epoch
+//! gating, pending commits, removal, state export.
 
 use allo_engine::engine::{Admission, Engine, EngineError, Processed};
 

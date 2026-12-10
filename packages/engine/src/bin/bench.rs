@@ -1,5 +1,5 @@
 //! `allo-engine-bench`: the phase-0 numbers on a device (ADR 0003, 2.3). The same scenario as
-//! `interop/bench.ts` runs in a browser engine: a 1:1 group, 100 messages each way, the state saved
+//! `bench/wasm.ts` runs in a browser engine: a 1:1 group, 100 messages each way, the state saved
 //! and reopened, then a 20-member group made by one commit. Run on Android with
 //! `adb push … /data/local/tmp && adb shell /data/local/tmp/allo-engine-bench`.
 

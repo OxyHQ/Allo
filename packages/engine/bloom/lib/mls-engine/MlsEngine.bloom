@@ -11,7 +11,7 @@
 //     let sealed = try await engine.encrypt(groupId, text: "hello")
 //     let opened = try await engine.process(groupId, message: sealed)   // .kind "application", .text
 //
-// The rules of `@allo/core`'s engine hold as code: a message from a future epoch fails with `future_epoch` and leaves
+// The engine's rules hold as code: a message from a future epoch fails with `future_epoch` and leaves
 // the group as it was (queue it); a commit stays pending until `mergePending` or `clearPending`; an external joiner is
 // admitted only when `trusted` lists it with its enrolled key. `exportState` is the whole state in the clear, for the
 // host to keep encrypted (in a `SecretVault`-wrapped store).

@@ -1,8 +1,8 @@
-# allo-engine (packages/engine, ADR 0003): the Rust engine on OpenMLS, its interop with
-# @allo/core's ts-mls, its Bloom wrapper, and its three platform builds held to the budgets of
+# allo-engine (packages/engine, ADR 0003): the Rust engine on OpenMLS, its Bloom wrapper, and its
+# three platform builds held to the budgets of
 # ADR 0003 section 2.3 (wasm <= 1.2 MB gzip, Android .so <= 3 MB per ABI).
 #
-#   engine   cargo test + clippy, the wasm build, the interop suite (bun), the Bloom package's
+#   engine   cargo test + clippy, the wasm build and its bench (bun), the Bloom package's
 #            `bloom check` and `bloom test` (the compiler built from OxyHQ/Bloom's `bloom`)
 #   android  liballo_engine.so for arm64-v8a, armeabi-v7a, x86_64 with the runner's NDK
 #   ios      the xcframework (device + simulator) on macOS: iOS is compiled only here
@@ -12,7 +12,6 @@ on:
   pull_request:
     paths: &paths
       - 'packages/engine/**'
-      - 'packages/core/**'
       - 'bun.lock'
       - '.github/workflows/engine.yml'
   push:
@@ -33,7 +32,7 @@ env:
 
 jobs:
   engine:
-    name: Engine tests, wasm, interop, Bloom wrapper
+    name: Engine tests, wasm, Bloom wrapper
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -77,12 +76,9 @@ jobs:
       - name: Install
         working-directory: Allo
         run: bun install --frozen-lockfile
-      - name: Interop with @allo/core (ts-mls)
-        working-directory: Allo/packages/engine
-        run: bun run test:interop
       - name: Web bench (bun)
         working-directory: Allo/packages/engine
-        run: bun interop/bench.ts | tee -a "$GITHUB_STEP_SUMMARY"
+        run: bun bench/wasm.ts | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build the Bloom compiler
         working-directory: Bloom
         run: |

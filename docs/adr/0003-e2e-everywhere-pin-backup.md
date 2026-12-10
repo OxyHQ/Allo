@@ -1,7 +1,8 @@
 # ADR 0003: Every chat end to end, in every first-party app, keys backed up under a PIN
 
 Status: Accepted by the owner 2026-12-10 (the choices in the [decision log](#12-decision-log)); phase 0 done and
-phase 1 started 2026-12-11. Breaking changes B1–B6 still wait for the owner, one by one. Branch `bloom`.
+phase 1 started 2026-12-11. Clean cut and B1–B6 approved 2026-12-11 (applied at the switch). The paid realms
+(3.3) are stopped by the owner (no extra cost); their replacement is open. Branch `bloom`.
 Decided by the owner (the model): Allo works "like X Chat". Every chat is end-to-end encrypted (MLS, as today); the
 person's keys are backed up under a PIN the server cannot open, so that each of their first-party apps (Allo's own app,
 Mention, later other Oxy apps) becomes one of their devices after Oxy sign-in plus the PIN; and optional secret chats,
@@ -9,7 +10,7 @@ Telegram-style, live only on the device that started them. Chat works inside Men
 recent chats, possibly a DM inbox) and in Allo's own Bloom app (built on the Gemies app and chat base,
 `docs/bloom-migration.md`). Clean cut from the old Expo frontend, which never launched.
 
-Open for the owner: the breaking changes B1–B6 and the questions the decision log does not answer.
+Open for the owner: how the account key is backed up at no extra cost (3.3), and the questions the decision log does not answer.
 Breaking changes are listed apart in [7.2](#72-breaking-changes-the-owner-approves-each) and wait for approval.
 
 ## Resumen para el dueño
@@ -31,7 +32,7 @@ Breaking changes are listed apart in [7.2](#72-breaking-changes-the-owner-approv
 
 | Area | Today (`main`) | With this ADR |
 | --- | --- | --- |
-| Encryption of chats | MLS (RFC 9420) per conversation, `ts-mls` in TypeScript (`@allo/core`) | MLS unchanged on the wire (same ciphersuite, credential, GroupInfo, external commits); the engine becomes Rust (OpenMLS) for every platform |
+| Encryption of chats | MLS (RFC 9420) per conversation, `ts-mls` in TypeScript (`@allo/core`) | A new engine in Rust (OpenMLS) for every platform, with its own wire choices (2.2); no compatibility with the old groups, which are deleted at the switch (2.4) |
 | Who can be a device | Any client posting `appId` it chooses; one Allo app | Any **first-party** Oxy app, its identity proved to Allo's backend by an Oxy app assertion (oxy ADR 0045) |
 | Root of trust of an account | The first instance, active at once (TOFU) | An **account chat identity key**, kept in the PIN vault; instances are approved by it or by another active instance |
 | Backup | Opt-in archive under a 12-word phrase (BIP39), whole archive rewritten every 20 events | A **history key** in the PIN vault; an append-only encrypted history log; on by default |
@@ -85,8 +86,7 @@ a key, for every app. It is the X Chat "XDK" shape: one core, compiled per platf
 - **The views** are the ones `@allo/core` already computes (`ConversationView`, `TimelineItemView`, `joinState`,
   `integrity`, `holdReason`), serialised as JSON at the boundary, so the Bloom screens port from `lib/chat/model.ts`.
 
-`@allo/core` stays as the reference implementation until the switch: the conformance suite (8, phase 1) runs the same
-scenarios (`join.test.ts`, `phase3.test.ts`, the e2e set) against both engines and against each other.
+The engine is designed for the new system only: nothing in it reads or writes the old `@allo/core` groups.
 
 ### 2.3 Bindings, one per platform
 
@@ -101,20 +101,12 @@ ABI and a `.wasm` asset with its loader; asynchronous `extern` calls off the mai
 recomputed on every reconnect (the handshake signature carries a timestamp); `SecretVault` (6); app integrity on
 Android (Play Integrity) for the app assertion (4.1).
 
-### 2.4 Existing groups and data
+### 2.4 No migration: a clean cut
 
-MLS is a wire standard and the engine keeps ciphersuite 1, the `accountId:instanceId` basic credential, the ratchet
-tree extension and the stored GroupInfo. So **existing conversations can continue**: a Bloom device is a new instance
-that joins each conversation by its own external commit, exactly as a new device does today (`crypto.md` §5). Phase 1
-proves it with a cross-implementation test in CI (a `ts-mls` member and an OpenMLS member in one group, both
-directions, external join and resync included) plus RFC 9420 test vectors.
-
-What does not carry over: `ts-mls`'s serialised group state (private to that library) and the Expo app's local store.
-The old app is retired, not migrated, so its instances are revoked at the cutover and their leaves removed by the
-elector. History of the internal testers (production holds about 150 events, `threat-model.md` §8) is either moved
-once by the existing transfer (the archive format v1 is plain JSON under AES-GCM, and the Rust side reads it) or
-dropped. **Recommended: drop it** and start the identity model of 3 cleanly; the transfer reader is a week of work for
-a handful of test messages. The chain rule changes (3.1), so every account re-enrols once at the cutover either way.
+Decided by the owner (2026-12-11): the existing chats are his own tests. At the switch, with his approval at that
+moment, every old MLS group, key package, instance, GroupInfo, message, backup and transfer is deleted, and every
+account starts in the new system (3.1). There is no migration, no re-key and no cross-engine compatibility code; the
+Expo app and `@allo/core`'s engine retire with their data.
 
 ## 3. The account chat identity and the PIN vault
 
@@ -382,18 +374,19 @@ gets a `bloom check` warning for `SecureStore` holding key-shaped values on the 
 - The Juicebox realms: new services, not part of the Allo backend (their own ECS services and accounts; nothing is
   created without the owner's approval and oxy-infra's runbook).
 
-### 7.2 Breaking changes (the owner approves each)
+### 7.2 The new contract (B1–B6 approved 2026-12-11, applied at the switch)
 
-| # | Change | Who breaks | Why it is worth it |
-| --- | --- | --- | --- |
-| B1 | No bootstrap: every new instance starts `pending`; activation needs the ACI or an active instance | Any client of today's contract (only the retired Expo app) | Closes the TOFU root of `threat-model.md` §4 |
-| B2 | The chain's root is the account's ACI; an instance with no chain to it is refused | Every existing instance: all re-enrol once at the cutover | The new trust model itself |
-| B3 | Retire the phrase backup (`account_backups`, `keyCheck`, BIP39): routes removed after the cutover, table dropped in a `post` migration | The Expo app's backup screens | Replaced by the vault and the history log |
-| B4 | `reclaimAccount` becomes the identity reset (new ACI, history log deleted, contacts notified) | The Expo app's "Use this device instead" | One recovery story, loud by design |
-| B5 | Instances' `appId` is `allo` for every first-party app; AppSpace/ConversationBinding apply to third parties only (doc change in `concepts.md` §2–3; no data exists to migrate) | Nothing deployed; a design commitment changes | The owner's "one inbox in every app" |
-| B6 | Registration requires a verified app assertion of a listed first-party application | Clients without one (tests, scripts, the Node `platform`) | Binds devices to the app, so the list can say "Mention on Android" truthfully and strangers' apps cannot enrol |
+With the clean cut nothing breaks for a user: each line is simply how the new backend works from day one, and the old
+routes, tables and rows go at the switch.
 
-B1, B2 and B6 ship together at the cutover, after which the old app stops working (it never launched).
+| # | The new system | What goes at the switch |
+| --- | --- | --- |
+| B1 | No bootstrap: every new instance starts `pending`; activation needs the account key or an active instance | The TOFU first-instance rule |
+| B2 | The chain's root is the account key (ACI); an instance with no chain to it is refused | Every old instance (deleted, not re-enrolled) |
+| B3 | No phrase backup: the account key's backup (3.3) and the history log replace it | `account_backups`, `keyCheck`, BIP39 routes; the table in a `post` migration |
+| B4 | The last-resort recovery is the identity reset (new ACI, history log deleted, contacts notified) | `reclaimAccount` as it is |
+| B5 | Every first-party app's instances are in the `allo` space: one inbox, many apps; AppSpace and bindings only for third parties | A design commitment in `concepts.md` §2–3 (no data) |
+| B6 | Registration needs a verified app assertion of a listed first-party app | Unasserted clients: tests, scripts and the Node `platform` get a test assertion path |
 
 ### 7.3 Realtime
 
@@ -443,8 +436,8 @@ Estimates are person-weeks for one engineer who knows the area; calendar assumes
 
 | Phase | Deliverables | Verification | Estimate |
 | --- | --- | --- | --- |
-| 0. Decide and spike | Owner answers (10); OpenMLS vs mls-rs on a mid-range Android and in Chrome/Safari (size, speed, memory) against the 2.3 budgets; Juicebox client on Android/WASM, realm software requirements, HSM realm maturity; a ts-mls ↔ OpenMLS interop test | A written measurement in `spikes/engine/RESULTS.md`; the interop test green | 3–4 |
-| 1. Engine | `packages/engine` (Rust): MLS wrapper with the §11 invariants as types, signing and chain, HPKE, at-rest, archive, sans-I/O sync/outbox/electors; the conformance suite run against `@allo/core`'s fake server and against the real backend in CI; RFC 9420 test vectors; fuzzing of every decoder | The ported `join`, `phase3` and e2e scenarios pass on both engines and across them; `cargo fuzz` corpus in CI | 10–14 |
+| 0. Decide and spike | Owner answers (10); OpenMLS size and speed on Android, the web and iOS against the 2.3 budgets; Juicebox's readiness | The measurements in the decision log (12) | done |
+| 1. Engine | `packages/engine` (Rust): MLS wrapper with the §11 invariants as types, signing and chain, HPKE, at-rest, archive, sans-I/O sync/outbox/electors; the engine's scenario suite against a fake server and the real backend in CI; RFC 9420 test vectors; fuzzing of every decoder | The join, multi-device and e2e scenarios pass against the new backend; `cargo fuzz` corpus in CI | 10–14 |
 | 2. Bloom plumbing | Native module with prebuilt `.so`/`.wasm`, async externs, `SecretVault` on Android, web and iOS, signed `SocketIOClient` handshake, Play Integrity for app assertions; AlloSDK's `AlloEngine` module | Bloom conformance tests; APK purity allowlist entry; a vault test proving no secret in `localStorage` or Android backup | 4–6 |
 | 3. Identity and vault | ACI, the new chain (B1, B2), approval by ACI, reset, contacts' change notices; realms R1–R3 deployed with oxy-infra; PIN screens in AlloSDK; history log (server + engine) replacing the phrase backup (B3, B4) | Real-database tests for every new route; a recovery drill: wipe every device, restore from PIN on another app, history back; guess-limit test burns a share | 6–8 |
 | 4. Allo's Bloom app messaging | The app of `bloom-migration.md` phases 1–2 on the engine: list, thread, composer, media, receipts, typing, devices, PIN, history progress; app assertion (B6) | Side-by-side with the Expo screens where they exist; `bloom check`, `bloom test`; the acceptance tests of `roadmap.md` re-run on the new stack | 8–10 |
@@ -453,22 +446,19 @@ Estimates are person-weeks for one engineer who knows the area; calendar assumes
 | 7. Push previews | Android background decrypt, iOS NSE, web push generic | No content in any server log or push payload (existing test extended); preview off by default for secret chats | 3–4 |
 | 8. Hardening and audit | **External security review** of the engine, the vault deployment, the web isolation and the backend's new routes; fixes; CSP and Trusted Types on every origin hosting an engine; threat model and `encryption.mdx` rewritten from the code | Audit report with every high and medium finding fixed or accepted in writing by the owner before launch | 4–6 calendar for the audit, 2–4 for fixes |
 
-Total about 45–65 person-weeks: **6–9 months with two people**, the audit included. Phases 1 and 2 run in parallel;
-4 can start on `@allo/core` through a web bridge (option C of `bloom-migration.md`) while 1 finishes, if the owner
-wants the web app earlier.
+Total about 45–65 person-weeks: **6–9 months with two people**, the audit included. Phases 1 and 2 run in parallel.
 
 ## 9. Risks
 
 | Risk | Effect | Mitigation |
 | --- | --- | --- |
 | All realms operated by Oxy (X's criticism) | "We cannot open it" is not fully true | Two hardware realms from launch; an independent R3 operator as a goal; honest product text |
-| Juicebox's HSM realm not production-ready | The hardware guarantee slips | Phase 0 checks it; Nitro-attested realm as the alternative for R2/R3 |
+| No paid realms (owner, 2026-12-11) | The PIN vault of 3.3 cannot run as designed | A zero-cost backup of the account key, under study (12) |
 | PIN too weak or reused | Guessable within 10 tries | 6-digit minimum, blocklist of common PINs (123456, birthdays), passphrase option |
 | Fake ACI or forged reset by a compromised server | Silent reader added for one contact | Per-contact pinning and change notices; key transparency next |
 | Web origin script compromise | That device's keys | Engine in an isolated `allo.you` worker/iframe, CSP, Trusted Types; stated as not fully defended |
 | WASM or `.so` over budget | Slow first open, APK size | Measured in phase 0; mls-rs fallback; lazy loading of the engine only when chat opens |
 | iOS NSE memory | No previews on iOS | Previews optional; generic text fallback |
-| Cross-implementation MLS bugs during the overlap | Refused commits, closed conversations | Interop test in CI from phase 0; the old app retired at the cutover, so the overlap is short |
 | Bloom native-module work blocks the app | Delay | Bloom changes are their own commits in Bloom, scheduled in phase 2 first |
 | Backup removes forward secrecy for history | PIN + account reads everything backed up | The owner's accepted trade-off; secret chats; optional per-chat exclusion |
 | Lawful access requests | Pressure on realm operators | The data map in the threat model; an independent R3 helps |
@@ -480,7 +470,7 @@ wants the web app earlier.
 2. **Vault**: the Juicebox protocol with three realms, threshold two, two hardware-backed — approved? Is an independent
    operator for the third realm wanted, and who (a partner, a foundation)?
 3. **PIN**: 6 digits minimum and 10 tries (recommended), or X's 4 digits?
-4. **Breaking changes B1–B6** (7.2): approve each; the old Expo app stops at the cutover.
+4. ~~Breaking changes B1–B6~~: approved 2026-12-11 (7.2).
 5. **Old data**: drop the internal testers' history and re-enrol everyone at the cutover (recommended), or move it once
    with a transfer reader?
 6. **Secret chats**: only in Allo's Android and iOS app (recommended), or also web and Mention? Groups later or never?
@@ -516,7 +506,7 @@ wants the web app earlier.
 - **Mention**: a full inbox (send, recent chats, messages) as its own Allo device; **calls only in Allo** (question 7).
 - **Secret chats**: only in Allo's mobile app (question 6).
 - Clean cut from the old Expo frontend.
-- Still open: B1–B6 (each), questions 8–13.
+- Still open: questions 8–13.
 
 ### 2026-12-11: phase 0 (verification)
 
@@ -530,31 +520,11 @@ wants the web app earlier.
 | Audit | No public audit of the protocol, SDK or realms | Phase 8 covers the realms we run |
 | X's deployment | All realms X's; timing suggests software HSMs (Matthew Green, 2025-06) | Our product text names who runs each realm |
 
-**Plan adjusted (fallback: Nitro enclaves).** The protocol stays Juicebox's; the realms are ours, one Rust realm on
-the SDK's MIT crates, built for **R1 and R2 in AWS Nitro Enclaves** (two new AWS accounts, eu-west-1 and
-eu-central-1, three enclaves each holding the records' Merkle root in memory against rollback) and **R3 as a
-Cloudflare Worker** (software; platform and operator diversity). Threshold 2 of 3, so every recovery includes a Nitro
-realm. Design, sizing, cost and the owner's list: [`docs/platform/vault-realms.md`](../platform/vault-realms.md);
-drafts: `infra/vault-realms/` (nothing created).
-
-**OpenMLS ↔ `@allo/core` interop (2.4).** `packages/engine/interop/interop.test.ts` runs OpenMLS (0.9.2, as the web
-runs it: wasm) and ts-mls 1.6.4 (`@allo/core`'s `CryptoEngine`) in the same groups, in CI (`.github/workflows/engine.yml`).
-Green, both directions: Welcome joins (the KeyPackageRef each side computes is the same bytes), application messages,
-add and remove commits, a removed member's `removedSelf`, epoch gating (each holds the other's future-epoch message),
-a restored OpenMLS state, and **an existing ts-mls group of three accounts continuing on OpenMLS**: a new OpenMLS device
-added by a ts-mls commit, then commits and messages crossing every way, until the ts-mls device leaves.
-
-One gap: **ts-mls 1.6.4 writes the GroupInfo `external_pub` extension as the bare 32-byte key**; RFC 9420 §12.4.3.2
-makes it `HPKEPublicKey<V>` (length + key, 33 bytes), as OpenMLS writes it and ts-mls 2.0.0 (2026-11-30) now does.
-Neither engine reads the other's GroupInfo, so **external joins and resyncs cannot cross engines** while `@allo/core`
-pins 1.6.4 (a known-gap test pins it and fails the day the encodings agree). With the clean cut decided above
-(testers' history deleted, everyone re-enrols at the switch) production never needs a cross-engine external join, so
-2.4's "a Bloom device joins each existing conversation by its own external commit" is **dropped**: there are no
-existing conversations to join. Moving `@allo/core` to ts-mls 2.x would close it for the conformance suite; that touches
-MLS in the shipped SDK, so it waits for the owner (not done).
+**Plan adjusted, then stopped.** Without a production HSM realm the fallback was realms of our own (AWS Nitro
+Enclaves and Cloudflare, about USD 800 a month). The owner stopped it the same day: no extra cost (below).
 
 **Web (2.3).** `allo_engine_bg.wasm` (OpenMLS + RustCrypto provider, `opt-level = "z"`, LTO): **1.58 MB, 502 KB
-gzip** (budget 1.2 MB gzip; 503 KB on CI's Linux build). Same scenario, same machine (M-series Mac), wasm against ts-mls:
+gzip** (budget 1.2 MB gzip; 503 KB on CI's Linux build). Same scenario, same machine (M-series Mac), against the old TypeScript engine for scale:
 
 | | OpenMLS wasm, JavaScriptCore (bun) | OpenMLS wasm, V8 (node) | ts-mls, JavaScriptCore | ts-mls, V8 |
 | --- | --- | --- | --- | --- |
@@ -593,10 +563,10 @@ packages (about 2 KB each), which dominate its size.
 
 ### 2026-12-11: phase 1 (foundations), started
 
-- **`allo-engine`** (`packages/engine`, Rust, OpenMLS 0.9.2): identity (the instance's Ed25519 key, given or new), key
+- **`allo-engine`** (`packages/engine`, Rust, OpenMLS 0.9.2), for the new system only: identity (the instance's Ed25519 key, given or new), key
   packages, create group, commit (add/remove) with pending/merge/clear, Welcome join, external join and resync,
-  encrypt, process with epoch gating and admission, members, state export/import; invariants 1, 2, 5, 6 and 7 as
-  code. Tests: `cargo test` (9 scenarios) and the interop suite (8, against `@allo/core`).
+  encrypt, process with epoch gating and admission, members, state export/import, its rules as code. Tests:
+  `cargo test` (9 scenarios); `bench/wasm.ts` measures the web build.
 - **Bindings**: web (`pkg/` via `scripts/build-wasm.sh`, `@allo/engine`'s `web/index.js`), Android
   (`scripts/build-android.sh`, three ABIs), iOS (`scripts/build-ios.sh`, xcframework, C header `include/allo_engine.h`).
 - **`AlloEngine`**, a Bloom library (`packages/engine/bloom`): `MlsEngine` with the minimal API, over the native module
@@ -610,5 +580,15 @@ packages (about 2 KB each), which dominate its size.
 - **Bloom gaps found (phase 2, in Bloom):** an Android native module cannot ship a prebuilt `.so` yet (no `jniLibs`
   from `modules/<Name>/android`), `bloom build ios` does not link a prebuilt static library, and the DOM build does not
   ship a `.wasm` asset with its loader. Until then the wrapper is checked and tested, not run inside an app.
-- Next in phase 1: the conformance suite against `@allo/core`'s fake server and the real backend, RFC 9420 test vectors,
+- Next in phase 1: the scenario suite against a fake server and the new backend, RFC 9420 test vectors,
   `cargo fuzz` over every decoder, the sans-I/O sync/outbox/electors, and the engine's encrypted store over `SecretVault`.
+
+### 2026-12-11: clean cut, B1–B6, no extra cost
+
+- **Clean cut** (owner): existing chats do not matter. At the switch, with his approval then, every old group, key
+  package, instance and message is deleted. The `@allo/core` ↔ OpenMLS interop suite and every migration or re-key
+  plan are dropped (the interop suite, green except one ts-mls encoding gap, is removed from the repository).
+- **B1–B6 approved**, applied at the switch (7.2).
+- **No extra cost**: no new AWS accounts, Nitro Enclaves or Cloudflare realms. The realm design and its drafts are
+  removed; 3.3's backup of the account key is open again, to be redesigned at zero cost (Allo's existing Postgres
+  and the platforms' own synced credentials), and B1–B4's "PIN" becomes whatever that design unlocks the key with.
