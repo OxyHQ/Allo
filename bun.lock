@@ -93,6 +93,14 @@
         "typescript": "^5.9.3",
       },
     },
+    "packages/engine": {
+      "name": "@allo/engine",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@allo/core": "workspace:*",
+        "bun-types": "1.4.3",
+      },
+    },
     "packages/frontend": {
       "name": "@allo/frontend",
       "version": "2.2.0",
@@ -264,6 +272,8 @@
     "@allo/backend": ["@allo/backend@workspace:packages/backend"],
 
     "@allo/core": ["@allo/core@workspace:packages/core"],
+
+    "@allo/engine": ["@allo/engine@workspace:packages/engine"],
 
     "@allo/frontend": ["@allo/frontend@workspace:packages/frontend"],
 

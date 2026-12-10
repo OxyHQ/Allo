@@ -1,0 +1,26 @@
+{
+  "name": "@allo/engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Allo's end-to-end encryption engine in Rust (OpenMLS), its web build and the interop suite against @allo/core (ADR 0003)",
+  "type": "module",
+  "scripts": {
+    "build:wasm": "./scripts/build-wasm.sh",
+    "test:interop": "bun test --timeout 60000 ./interop",
+    "bench:wasm": "bun interop/bench.ts"
+  },
+  "devDependencies": {
+    "@allo/core": "workspace:*",
+    "bun-types": "1.4.3"
+  },
+  "exports": {
+    ".": {
+      "types": "./web/index.d.ts",
+      "default": "./web/index.js"
+    }
+  },
+  "files": [
+    "web",
+    "pkg"
+  ]
+}

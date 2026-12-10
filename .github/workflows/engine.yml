@@ -1,0 +1,165 @@
+# allo-engine (packages/engine, ADR 0003): the Rust engine on OpenMLS, its interop with
+# @allo/core's ts-mls, its Bloom wrapper, and its three platform builds held to the budgets of
+# ADR 0003 section 2.3 (wasm <= 1.2 MB gzip, Android .so <= 3 MB per ABI).
+#
+#   engine   cargo test + clippy, the wasm build, the interop suite (bun), the Bloom package's
+#            `bloom check` and `bloom test` (the compiler built from OxyHQ/Bloom's `bloom`)
+#   android  liballo_engine.so for arm64-v8a, armeabi-v7a, x86_64 with the runner's NDK
+#   ios      the xcframework (device + simulator) on macOS: iOS is compiled only here
+name: Engine
+
+on:
+  pull_request:
+    paths: &paths
+      - 'packages/engine/**'
+      - 'packages/core/**'
+      - 'bun.lock'
+      - '.github/workflows/engine.yml'
+  push:
+    branches: [main, bloom]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  RUST_TOOLCHAIN: 1.100.1
+  CARGO_TERM_COLOR: always
+
+jobs:
+  engine:
+    name: Engine tests, wasm, interop, Bloom wrapper
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: Allo
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: OxyHQ/Bloom
+          ref: bloom
+          path: Bloom
+          persist-credentials: false
+      - name: Expose Allo's bun pin to setup-bun
+        run: ln -s Allo/package.json package.json
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Format and lint
+        working-directory: Allo/packages/engine
+        run: |
+          cargo fmt --check
+          cargo clippy -p allo-engine --all-targets --features capi --locked -- -D warnings
+      - name: Engine tests
+        working-directory: Allo/packages/engine
+        run: cargo test -p allo-engine --locked
+      - name: Native bench (CI runner, for the record)
+        working-directory: Allo/packages/engine
+        run: cargo run --release --locked --features capi --bin allo-engine-bench | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build the wasm
+        working-directory: Allo/packages/engine
+        run: |
+          ./scripts/build-wasm.sh | tee wasm-size.txt
+          gz=$(gzip -9 -c pkg/allo_engine_bg.wasm | wc -c)
+          echo "wasm: $(cat wasm-size.txt | tail -n1)" >> "$GITHUB_STEP_SUMMARY"
+          [ "$gz" -le 1258291 ] || { echo "the wasm is $gz bytes gzip, over the 1.2 MB budget"; exit 1; }
+      - name: Install
+        working-directory: Allo
+        run: bun install --frozen-lockfile
+      - name: Interop with @allo/core (ts-mls)
+        working-directory: Allo/packages/engine
+        run: bun run test:interop
+      - name: Web bench (bun)
+        working-directory: Allo/packages/engine
+        run: bun interop/bench.ts | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build the Bloom compiler
+        working-directory: Bloom
+        run: |
+          cargo build -p bloomc --bins --locked --release
+          echo "$PWD/target/release" >> "$GITHUB_PATH"
+      - name: Bloom wrapper (check and test)
+        working-directory: Allo/packages/engine/bloom
+        run: |
+          bloom check
+          bloom test
+
+  android:
+    name: Android .so (three ABIs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Build
+        working-directory: packages/engine
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          ./scripts/build-android.sh --bench | tee android-size.txt
+          grep 'liballo_engine.so' android-size.txt >> "$GITHUB_STEP_SUMMARY"
+          for so in android-libs/*/liballo_engine.so; do
+            size=$(wc -c < "$so")
+            [ "$size" -le 3145728 ] || { echo "$so is $size bytes, over the 3 MB budget"; exit 1; }
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: allo-engine-android
+          path: packages/engine/android-libs
+          retention-days: 7
+
+  ios:
+    name: iOS xcframework
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Build
+        working-directory: packages/engine
+        run: ./scripts/build-ios.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: The Swift module compiles against the library
+        working-directory: packages/engine
+        run: |
+          # The protocol the Bloom backend generates from `extern native "AlloEngine"`, so swiftc checks the module.
+          cat > /tmp/AlloEngineNative.swift <<'SWIFT'
+          protocol AlloEngineNative: Sendable {
+            func engineCreate() async throws -> Int
+            func engineFromState(_ state: String) async throws -> Int
+            func engineHandle(_ handle: Int, _ request: String) async throws -> String
+            func engineFree(_ handle: Int) async throws -> Bool
+          }
+          @main struct Probe {
+            static func main() async throws {
+              let m = AlloEngineModule()
+              let h = try await m.engineCreate()
+              let reply = try await m.engineHandle(h, #"{"op":"createIdentity","accountId":"a","instanceId":"1"}"#)
+              precondition(reply.contains("signingPublicKey"), reply)
+              _ = try await m.engineFree(h)
+              print("Swift over the C ABI: ok")
+            }
+          }
+          SWIFT
+          cargo rustc --release --features capi --lib --crate-type staticlib
+          xcrun swiftc -parse-as-library -O bloom/modules/AlloEngine/ios/AlloEngine.swift /tmp/AlloEngineNative.swift \
+            -L target/release -lallo_engine -o /tmp/allo-engine-swift-probe
+          /tmp/allo-engine-swift-probe

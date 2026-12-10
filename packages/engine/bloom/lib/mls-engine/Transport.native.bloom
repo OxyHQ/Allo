@@ -1,0 +1,8 @@
+// Android and iOS: the engine's native library through the native module `AlloEngine`.
+
+import AlloEngine
+
+func transportCreate() async throws -> Int { try await engineCreate() }
+func transportFromState(_ state: String) async throws -> Int { try await engineFromState(state) }
+func transportHandle(_ handle: Int, _ request: String) async throws -> String { try await engineHandle(handle, request) }
+func transportFree(_ handle: Int) async throws -> Bool { try await engineFree(handle) }

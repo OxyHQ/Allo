@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Build steps of allo-engine that need a tool: wasm-bindgen as a library, pinned to the engine's wasm-bindgen, so nothing is installed globally"
+
+[dependencies]
+# Must equal the engine's `wasm-bindgen` version: the glue and the module are made together.
+wasm-bindgen-cli-support = "=0.2.130"

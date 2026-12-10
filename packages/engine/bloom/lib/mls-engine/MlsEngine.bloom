@@ -1,0 +1,343 @@
+// `MlsEngine`: one Allo instance's end-to-end encryption, on the Rust engine (OpenMLS, ADR 0003). Bytes cross as
+// base64 strings (key packages, Welcomes, GroupInfos, commits, ciphertexts, group ids, the saved state); a message's
+// text may cross as text.
+//
+//     let engine = try await MlsEngine.create()
+//     let me = try await engine.createIdentity(accountId: account, instanceId: instance)
+//     let packages = try await engine.keyPackages(10)                 // upload `wire`, index by `ref`
+//     try await engine.createGroup(groupId)
+//     let commit = try await engine.commit(groupId, add: [theirPackage]) // post commit + welcome + groupInfo
+//     let epoch = try await engine.mergePending(groupId)                // the server accepted it
+//     let sealed = try await engine.encrypt(groupId, text: "hello")
+//     let opened = try await engine.process(groupId, message: sealed)   // .kind "application", .text
+//
+// The rules of `@allo/core`'s engine hold as code: a message from a future epoch fails with `future_epoch` and leaves
+// the group as it was (queue it); a commit stays pending until `mergePending` or `clearPending`; an external joiner is
+// admitted only when `trusted` lists it with its enrolled key. `exportState` is the whole state in the clear, for the
+// host to keep encrypted (in a `SecretVault`-wrapped store).
+
+/// A failure the engine reported: `code` is `no_identity`, `unknown_group`, `future_epoch`, `stale_epoch`,
+/// `join_refused`, `decrypt` or `invalid_state`.
+public struct MlsEngineError: Equatable {
+  public let code: String
+  public let message: String
+}
+
+struct EngineFault: Codable {
+  let code: String
+  let message: String
+}
+
+public struct MlsIdentity: Codable, Equatable {
+  public let accountId: String
+  public let instanceId: String
+  /// The instance's Ed25519 public key (base64): what the server enrolls.
+  public let signingPublicKey: String
+}
+
+public struct MlsKeyPackage: Codable, Equatable {
+  /// The KeyPackageRef (base64): what the server indexes and a Welcome addresses.
+  public let ref: String
+  /// The key package on the wire (base64): what is uploaded.
+  public let wire: String
+}
+
+public struct MlsCommit: Codable, Equatable {
+  public let commit: String
+  public let welcome: String?
+  /// The GroupInfo of the epoch the commit creates, uploaded with it.
+  public let groupInfo: String
+  /// The epoch the commit is posted at.
+  public let epoch: Int
+}
+
+public struct MlsExternalJoin: Codable, Equatable {
+  public let groupId: String
+  public let commit: String
+  public let groupInfo: String
+  public let epoch: Int
+}
+
+public struct MlsSender: Codable, Equatable {
+  public let leafIndex: Int
+  public let accountId: String
+  public let instanceId: String
+}
+
+/// What `process` made of a message: `kind` is `application` (then `plaintext`, `text` when it is UTF-8, `sender`),
+/// `commit` (then `removedSelf`) or `proposal`.
+public struct MlsIncoming: Codable, Equatable {
+  public let kind: String
+  public let epoch: Int
+  public let plaintext: String?
+  public let text: String?
+  public let sender: MlsSender?
+  public let removedSelf: Bool?
+}
+
+public struct MlsMember: Codable, Equatable {
+  public let leafIndex: Int
+  public let accountId: String
+  public let instanceId: String
+  public let signaturePublicKey: String
+}
+
+/// An instance the account's verified chain holds: what admits an external joiner.
+public struct MlsTrustedInstance: Codable, Equatable {
+  public let id: String
+  public let signingPublicKey: String
+}
+
+struct IdentityReply: Codable {
+  let ok: MlsIdentity?
+  let error: EngineFault?
+}
+
+struct KeyPackagesReply: Codable {
+  let ok: [MlsKeyPackage]?
+  let error: EngineFault?
+}
+
+struct CommitReply: Codable {
+  let ok: MlsCommit?
+  let error: EngineFault?
+}
+
+struct ExternalJoinReply: Codable {
+  let ok: MlsExternalJoin?
+  let error: EngineFault?
+}
+
+struct IncomingReply: Codable {
+  let ok: MlsIncoming?
+  let error: EngineFault?
+}
+
+struct MembersReply: Codable {
+  let ok: [MlsMember]?
+  let error: EngineFault?
+}
+
+struct TextReply: Codable {
+  let ok: String?
+  let error: EngineFault?
+}
+
+struct NumberReply: Codable {
+  let ok: Int?
+  let error: EngineFault?
+}
+
+struct EmptyReply: Codable {
+  let error: EngineFault?
+}
+
+struct IdentityRequest: Codable {
+  let op: String
+  let accountId: String
+  let instanceId: String
+  let signingPrivateKey: String?
+  let signingPublicKey: String?
+}
+
+struct CountRequest: Codable {
+  let op: String
+  let count: Int
+}
+
+struct GroupRequest: Codable {
+  let op: String
+  let groupId: String
+}
+
+struct CommitRequest: Codable {
+  let op: String
+  let groupId: String
+  let add: [String]
+  let remove: [Int]
+}
+
+struct WelcomeRequest: Codable {
+  let op: String
+  let welcome: String
+}
+
+struct ExternalJoinRequest: Codable {
+  let op: String
+  let groupInfo: String
+  let resync: Bool
+}
+
+struct EncryptRequest: Codable {
+  let op: String
+  let groupId: String
+  let plaintext: String?
+  let text: String?
+}
+
+struct ProcessRequest: Codable {
+  let op: String
+  let groupId: String
+  let message: String
+  let trusted: [String: [MlsTrustedInstance]]?
+}
+
+struct OpRequest: Codable {
+  let op: String
+}
+
+func failed(_ fault: EngineFault?) -> MlsEngineError {
+  MlsEngineError(code: fault?.code ?? "invalid_state", message: fault?.message ?? "the engine gave no answer")
+}
+
+/// One instance's engine. Free it with `close()` when the account signs out.
+public struct MlsEngine: Equatable {
+  let handle: Int
+
+  /// A new engine with no identity.
+  public static func create() async throws -> MlsEngine {
+    MlsEngine(handle: try await transportCreate())
+  }
+
+  /// An engine from the state `exportState` returned.
+  public static func restore(_ state: String) async throws -> MlsEngine {
+    MlsEngine(handle: try await transportFromState(state))
+  }
+
+  func call(_ request: String) async throws -> String {
+    try await transportHandle(self.handle, request)
+  }
+
+  /// Makes this engine the instance `accountId:instanceId`. `signingKey` is the instance's Ed25519 key pair (base64:
+  /// the 32-byte secret, the 32-byte public key) when the host holds the key the server enrolled; else a new one.
+  public func createIdentity(accountId: String, instanceId: String, signingKey: (String, String)? = none) async throws -> MlsIdentity {
+    let request = IdentityRequest(
+      op: "createIdentity",
+      accountId: accountId,
+      instanceId: instanceId,
+      signingPrivateKey: signingKey.map { $0.0 },
+      signingPublicKey: signingKey.map { $0.1 },
+    )
+    let reply = try JSON.decode(IdentityReply.self, from: try await self.call(JSON.encode(IdentityRequest.self, request)))
+    guard let ok = reply.ok else { throw failed(reply.error) }
+    return ok
+  }
+
+  /// `count` key packages (1 to 1000) signed by the instance's key; their private halves stay in the engine.
+  public func keyPackages(_ count: Int) async throws -> [MlsKeyPackage] {
+    let text = try await self.call(JSON.encode(CountRequest.self, CountRequest(op: "keyPackages", count: count)))
+    let reply = try JSON.decode(KeyPackagesReply.self, from: text)
+    guard let ok = reply.ok else { throw failed(reply.error) }
+    return ok
+  }
+
+  func groupCall(_ op: String, _ groupId: String) async throws -> String {
+    try await self.call(JSON.encode(GroupRequest.self, GroupRequest(op: op, groupId: groupId)))
+  }
+
+  func empty(_ text: String) throws {
+    let reply = try JSON.decode(EmptyReply.self, from: text)
+    if let error = reply.error { throw failed(error) }
+  }
+
+  /// A new group with this instance its only member.
+  public func createGroup(_ groupId: String) async throws {
+    try self.empty(try await self.groupCall("createGroup", groupId))
+  }
+
+  /// One commit adding `add` (key package wires) and removing the leaves `remove`. It stays pending until
+  /// `mergePending` (the server accepted it) or `clearPending` (refused).
+  public func commit(_ groupId: String, add: [String] = [], remove: [Int] = []) async throws -> MlsCommit {
+    let request = CommitRequest(op: "commit", groupId: groupId, add: add, remove: remove)
+    let reply = try JSON.decode(CommitReply.self, from: try await self.call(JSON.encode(CommitRequest.self, request)))
+    guard let ok = reply.ok else { throw failed(reply.error) }
+    return ok
+  }
+
+  /// The server accepted the pending commit or external join: the group's new epoch.
+  public func mergePending(_ groupId: String) async throws -> Int {
+    let reply = try JSON.decode(NumberReply.self, from: try await self.groupCall("mergePending", groupId))
+    guard let ok = reply.ok else { throw failed(reply.error) }
+    return ok
+  }
+
+  /// The server refused the pending commit: it is dropped (a refused external join drops its group).
+  public func clearPending(_ groupId: String) async throws {
+    try self.empty(try await self.groupCall("clearPending", groupId))
+  }
+
+  /// The GroupInfo of the group's current epoch (`external_pub` and the ratchet tree).
+  public func groupInfo(_ groupId: String) async throws -> String {
+    let reply = try JSON.decode(TextReply.self, from: try await self.groupCall("groupInfo", groupId))
+    guard let ok = reply.ok else { throw failed(reply.error) }
+    return ok
+  }
+
+  /// Joins from a Welcome addressed to one of this engine's key packages: the group id.
+  public func joinWelcome(_ welcome: String) async throws -> String {
+    let text = try await self.call(JSON.encode(WelcomeRequest.self, WelcomeRequest(op: "joinWelcome", welcome: welcome)))
+    let reply = try JSON.decode(TextReply.self, from: text)
+    guard let ok = reply.ok else { throw failed(reply.error) }
+    return ok
+  }
+
+  /// Joins by external commit from a stored GroupInfo (`resync`: replace this instance's former leaf). Pending until
+  /// `mergePending`.
+  public func joinExternal(_ groupInfo: String, resync: Bool = false) async throws -> MlsExternalJoin {
+    let request = ExternalJoinRequest(op: "joinExternal", groupInfo: groupInfo, resync: resync)
+    let text = try await self.call(JSON.encode(ExternalJoinRequest.self, request))
+    let reply = try JSON.decode(ExternalJoinReply.self, from: text)
+    guard let ok = reply.ok else { throw failed(reply.error) }
+    return ok
+  }
+
+  /// Encrypts `text` (UTF-8) as an application message: the ciphertext.
+  public func encrypt(_ groupId: String, text: String) async throws -> String {
+    let request = EncryptRequest(op: "encrypt", groupId: groupId, plaintext: none, text: text)
+    let reply = try JSON.decode(TextReply.self, from: try await self.call(JSON.encode(EncryptRequest.self, request)))
+    guard let ok = reply.ok else { throw failed(reply.error) }
+    return ok
+  }
+
+  /// Encrypts `plaintext` (base64 bytes) as an application message: the ciphertext.
+  public func encrypt(_ groupId: String, plaintext: String) async throws -> String {
+    let request = EncryptRequest(op: "encrypt", groupId: groupId, plaintext: plaintext, text: none)
+    let reply = try JSON.decode(TextReply.self, from: try await self.call(JSON.encode(EncryptRequest.self, request)))
+    guard let ok = reply.ok else { throw failed(reply.error) }
+    return ok
+  }
+
+  /// Processes one message of the group. `trusted` (account id → its verified instances) admits external joiners.
+  public func process(_ groupId: String, message: String, trusted: [String: [MlsTrustedInstance]]? = none) async throws -> MlsIncoming {
+    let request = ProcessRequest(op: "process", groupId: groupId, message: message, trusted: trusted)
+    let reply = try JSON.decode(IncomingReply.self, from: try await self.call(JSON.encode(ProcessRequest.self, request)))
+    guard let ok = reply.ok else { throw failed(reply.error) }
+    return ok
+  }
+
+  /// The group's members, by leaf.
+  public func members(_ groupId: String) async throws -> [MlsMember] {
+    let reply = try JSON.decode(MembersReply.self, from: try await self.groupCall("members", groupId))
+    guard let ok = reply.ok else { throw failed(reply.error) }
+    return ok
+  }
+
+  /// The group's epoch.
+  public func epoch(_ groupId: String) async throws -> Int {
+    let reply = try JSON.decode(NumberReply.self, from: try await self.groupCall("epoch", groupId))
+    guard let ok = reply.ok else { throw failed(reply.error) }
+    return ok
+  }
+
+  /// The whole state (base64), in the clear: keep it encrypted.
+  public func exportState() async throws -> String {
+    let reply = try JSON.decode(TextReply.self, from: try await self.call(JSON.encode(OpRequest.self, OpRequest(op: "exportState"))))
+    guard let ok = reply.ok else { throw failed(reply.error) }
+    return ok
+  }
+
+  /// Frees the engine.
+  public func close() async throws {
+    let _ = try await transportFree(self.handle)
+  }
+}

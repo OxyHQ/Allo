@@ -1,0 +1,265 @@
+//! The engine's one boundary: a JSON request in, a JSON reply out, bytes as standard base64.
+//!
+//! Every host calls this and nothing else (WASM on the web, JNI on Android, the C ABI on iOS), so the
+//! three bindings are one function each and a Bloom `extern native` interface carries plain strings.
+//!
+//! A request is `{"op": "<name>", ...}`; a reply is `{"ok": <value>}` or
+//! `{"error": {"code": "<code>", "message": "..."}}` with the codes of [`EngineError::code`]. The ops:
+//!
+//! | op | request | `ok` |
+//! | --- | --- | --- |
+//! | `createIdentity` | `accountId`, `instanceId`, optional `signingPrivateKey` + `signingPublicKey` | `{accountId, instanceId, signingPublicKey}` |
+//! | `identity` | | the same, or `null` |
+//! | `keyPackages` | `count` | `[{ref, wire}]` |
+//! | `createGroup` | `groupId` | `null` |
+//! | `commit` | `groupId`, `add` (key package wires), `remove` (leaf indexes) | `{commit, welcome?, groupInfo, epoch}` |
+//! | `mergePending` / `clearPending` | `groupId` | the new epoch / `null` |
+//! | `groupInfo` | `groupId` | base64 |
+//! | `welcomeRefs` | `welcome` | `[base64]` |
+//! | `joinWelcome` | `welcome` | the group id |
+//! | `joinExternal` | `groupInfo`, `resync` | `{groupId, commit, groupInfo, epoch}` |
+//! | `encrypt` | `groupId`, `plaintext` (base64) or `text` (UTF-8) | base64 |
+//! | `process` | `groupId`, `message`, optional `trusted` (`{accountId: [{id, signingPublicKey}]}`) | `{kind, epoch, plaintext?, text?, sender?, removedSelf?}` |
+//! | `deleteGroup` | `groupId` | `null` |
+//! | `members` | `groupId` | `[{leafIndex, accountId, instanceId, signaturePublicKey}]` |
+//! | `epoch` / `ownLeafIndex` / `isActive` | `groupId` | number / number / bool |
+//! | `groups` | | `[base64]` |
+//! | `exportState` | | base64 |
+//!
+//! A new engine with a saved state is [`Session::from_state`] (the hosts' `importState`).
+
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use serde_json::{json, Map, Value};
+
+use crate::engine::{Admission, Engine, EngineError, IdentityInfo, Leaf, Processed};
+
+/// An engine behind the JSON boundary.
+pub struct Session {
+    pub engine: Engine,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn bad(what: &str) -> EngineError {
+    EngineError::InvalidState(format!("bad request: {what}"))
+}
+
+fn field<'a>(req: &'a Map<String, Value>, name: &str) -> Result<&'a Value, EngineError> {
+    req.get(name).ok_or_else(|| bad(&format!("missing `{name}`")))
+}
+
+fn text<'a>(req: &'a Map<String, Value>, name: &str) -> Result<&'a str, EngineError> {
+    field(req, name)?
+        .as_str()
+        .ok_or_else(|| bad(&format!("`{name}` is not a string")))
+}
+
+fn bytes(req: &Map<String, Value>, name: &str) -> Result<Vec<u8>, EngineError> {
+    B64.decode(text(req, name)?)
+        .map_err(|_| bad(&format!("`{name}` is not base64")))
+}
+
+fn bytes_list(req: &Map<String, Value>, name: &str) -> Result<Vec<Vec<u8>>, EngineError> {
+    match req.get(name) {
+        None | Some(Value::Null) => Ok(vec![]),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .and_then(|s| B64.decode(s).ok())
+                    .ok_or_else(|| bad(&format!("`{name}` holds a value that is not base64")))
+            })
+            .collect(),
+        Some(_) => Err(bad(&format!("`{name}` is not a list"))),
+    }
+}
+
+fn b64(bytes: &[u8]) -> Value {
+    Value::String(B64.encode(bytes))
+}
+
+fn identity_json(i: &IdentityInfo) -> Value {
+    json!({
+        "accountId": i.account_id,
+        "instanceId": i.instance_id,
+        "signingPublicKey": B64.encode(&i.signing_public_key),
+    })
+}
+
+fn leaf_json(l: &Leaf) -> Value {
+    json!({
+        "leafIndex": l.leaf_index,
+        "accountId": l.account_id,
+        "instanceId": l.instance_id,
+        "signaturePublicKey": B64.encode(&l.signature_public_key),
+    })
+}
+
+fn admission(req: &Map<String, Value>) -> Result<Option<Admission>, EngineError> {
+    let Some(trusted) = req.get("trusted") else {
+        return Ok(None);
+    };
+    if trusted.is_null() {
+        return Ok(None);
+    }
+    let accounts = trusted.as_object().ok_or_else(|| bad("`trusted` is not an object"))?;
+    let mut out = Admission::default();
+    for (account, instances) in accounts {
+        let list = instances.as_array().ok_or_else(|| bad("`trusted` lists are arrays"))?;
+        let mut parsed = Vec::with_capacity(list.len());
+        for item in list {
+            let item = item.as_object().ok_or_else(|| bad("a trusted instance is an object"))?;
+            parsed.push((text(item, "id")?.to_string(), bytes(item, "signingPublicKey")?));
+        }
+        out.trusted.insert(account.clone(), parsed);
+    }
+    Ok(Some(out))
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Self { engine: Engine::new() }
+    }
+
+    /// A session over a state from `exportState`.
+    pub fn from_state(state: &[u8]) -> Result<Self, EngineError> {
+        Ok(Self {
+            engine: Engine::import_state(state)?,
+        })
+    }
+
+    /// One request, one reply (never panics on bad input; a reply always comes back).
+    pub fn handle(&mut self, request: &str) -> String {
+        let reply = match serde_json::from_str::<Value>(request) {
+            Ok(Value::Object(req)) => self.dispatch(&req),
+            _ => Err(bad("not a JSON object")),
+        };
+        match reply {
+            Ok(value) => json!({ "ok": value }).to_string(),
+            Err(e) => json!({ "error": { "code": e.code(), "message": e.to_string() } }).to_string(),
+        }
+    }
+
+    fn dispatch(&mut self, req: &Map<String, Value>) -> Result<Value, EngineError> {
+        let e = &mut self.engine;
+        match text(req, "op")? {
+            "createIdentity" => {
+                let key = match (req.get("signingPrivateKey"), req.get("signingPublicKey")) {
+                    (Some(Value::String(_)), Some(Value::String(_))) => {
+                        Some((bytes(req, "signingPrivateKey")?, bytes(req, "signingPublicKey")?))
+                    }
+                    _ => None,
+                };
+                let info = e.create_identity(text(req, "accountId")?, text(req, "instanceId")?, key)?;
+                Ok(identity_json(&info))
+            }
+            "identity" => Ok(e.identity().map(|i| identity_json(&i)).unwrap_or(Value::Null)),
+            "keyPackages" => {
+                let count = field(req, "count")?
+                    .as_u64()
+                    .ok_or_else(|| bad("`count` is not a number"))?;
+                if count == 0 || count > 1000 {
+                    return Err(bad("`count` is 1 to 1000"));
+                }
+                let out = e.key_packages(count as usize)?;
+                Ok(Value::Array(
+                    out.iter()
+                        .map(|k| json!({ "ref": B64.encode(&k.key_package_ref), "wire": B64.encode(&k.wire) }))
+                        .collect(),
+                ))
+            }
+            "createGroup" => {
+                e.create_group(&bytes(req, "groupId")?)?;
+                Ok(Value::Null)
+            }
+            "commit" => {
+                let remove = match req.get("remove") {
+                    None | Some(Value::Null) => vec![],
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .map(|v| {
+                            v.as_u64()
+                                .map(|n| n as u32)
+                                .ok_or_else(|| bad("`remove` holds leaf indexes"))
+                        })
+                        .collect::<Result<_, _>>()?,
+                    Some(_) => return Err(bad("`remove` is not a list")),
+                };
+                let out = e.commit(&bytes(req, "groupId")?, &bytes_list(req, "add")?, &remove)?;
+                Ok(json!({
+                    "commit": B64.encode(&out.commit),
+                    "welcome": out.welcome.as_deref().map(|w| B64.encode(w)),
+                    "groupInfo": B64.encode(&out.group_info),
+                    "epoch": out.epoch,
+                }))
+            }
+            "mergePending" => Ok(json!(e.merge_pending(&bytes(req, "groupId")?)?)),
+            "clearPending" => {
+                e.clear_pending(&bytes(req, "groupId")?)?;
+                Ok(Value::Null)
+            }
+            "groupInfo" => Ok(b64(&e.group_info(&bytes(req, "groupId")?)?)),
+            "welcomeRefs" => {
+                let refs = e.welcome_refs(&bytes(req, "welcome")?)?;
+                Ok(Value::Array(refs.iter().map(|r| b64(r)).collect()))
+            }
+            "joinWelcome" => Ok(b64(&e.join_welcome(&bytes(req, "welcome")?)?)),
+            "joinExternal" => {
+                let resync = req.get("resync").and_then(Value::as_bool).unwrap_or(false);
+                let (group_id, out) = e.join_external(&bytes(req, "groupInfo")?, resync)?;
+                Ok(json!({
+                    "groupId": B64.encode(&group_id),
+                    "commit": B64.encode(&out.commit),
+                    "groupInfo": B64.encode(&out.group_info),
+                    "epoch": out.epoch,
+                }))
+            }
+            "encrypt" => {
+                // `text` (UTF-8) or `plaintext` (base64 bytes).
+                let plaintext = match req.get("text") {
+                    Some(Value::String(t)) => t.as_bytes().to_vec(),
+                    _ => bytes(req, "plaintext")?,
+                };
+                Ok(b64(&e.encrypt(&bytes(req, "groupId")?, &plaintext)?))
+            }
+            "process" => {
+                let admission = admission(req)?;
+                let out = e.process(&bytes(req, "groupId")?, &bytes(req, "message")?, admission.as_ref())?;
+                Ok(match out {
+                    Processed::Application {
+                        plaintext,
+                        epoch,
+                        sender,
+                    } => json!({
+                        "kind": "application",
+                        "epoch": epoch,
+                        "plaintext": B64.encode(&plaintext),
+                        "text": std::str::from_utf8(&plaintext).ok(),
+                        "sender": sender.as_ref().map(leaf_json),
+                    }),
+                    Processed::Commit { epoch, removed_self } => {
+                        json!({ "kind": "commit", "epoch": epoch, "removedSelf": removed_self })
+                    }
+                    Processed::Proposal { epoch } => json!({ "kind": "proposal", "epoch": epoch }),
+                })
+            }
+            "deleteGroup" => {
+                e.delete_group(&bytes(req, "groupId")?)?;
+                Ok(Value::Null)
+            }
+            "members" => Ok(Value::Array(
+                e.members(&bytes(req, "groupId")?)?.iter().map(leaf_json).collect(),
+            )),
+            "epoch" => Ok(json!(e.epoch(&bytes(req, "groupId")?)?)),
+            "ownLeafIndex" => Ok(json!(e.own_leaf_index(&bytes(req, "groupId")?)?)),
+            "isActive" => Ok(json!(e.is_active(&bytes(req, "groupId")?)?)),
+            "groups" => Ok(Value::Array(e.group_ids().iter().map(|g| b64(g)).collect())),
+            "exportState" => Ok(b64(&e.export_state())),
+            other => Err(bad(&format!("unknown op `{other}`"))),
+        }
+    }
+}
