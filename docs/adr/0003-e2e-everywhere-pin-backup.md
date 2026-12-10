@@ -1,6 +1,7 @@
 # ADR 0003: Every chat end to end, in every first-party app, keys backed up under a PIN
 
-Status: Proposed (plan only; nothing here is built), 2026-12-10. Branch `bloom`.
+Status: Accepted by the owner 2026-12-10 (the choices in the [decision log](#12-decision-log)); phase 0 done and
+phase 1 started 2026-12-11. Breaking changes B1–B6 still wait for the owner, one by one. Branch `bloom`.
 Decided by the owner (the model): Allo works "like X Chat". Every chat is end-to-end encrypted (MLS, as today); the
 person's keys are backed up under a PIN the server cannot open, so that each of their first-party apps (Allo's own app,
 Mention, later other Oxy apps) becomes one of their devices after Oxy sign-in plus the PIN; and optional secret chats,
@@ -8,7 +9,7 @@ Telegram-style, live only on the device that started them. Chat works inside Men
 recent chats, possibly a DM inbox) and in Allo's own Bloom app (built on the Gemies app and chat base,
 `docs/bloom-migration.md`). Clean cut from the old Expo frontend, which never launched.
 
-Open for the owner: every choice below marked **(recommended)** and the [questions](#10-questions-for-the-owner).
+Open for the owner: the breaking changes B1–B6 and the questions the decision log does not answer.
 Breaking changes are listed apart in [7.2](#72-breaking-changes-the-owner-approves-each) and wait for approval.
 
 ## Resumen para el dueño
@@ -502,3 +503,112 @@ wants the web app earlier.
 - `docs/bloom-migration.md` questions 1–3 (answered by this plan if the owner accepts it).
 - `docs/agent-rules/the-allo-platform.md` (enrollment, reclaim and backup paragraphs) when the Bloom app replaces the
   Expo one.
+
+## 12. Decision log
+
+### 2026-12-10: the owner's decisions
+
+- Like X Chat. **OpenMLS** is the one engine, in Rust, for every app (question 1).
+- **PIN backup, Juicebox-style**: three realms, two needed. Proposal: two AWS Nitro-enclave realms in different
+  regions and one on Cloudflare; an independent operator later (question 2).
+- **PIN**: 6 digits, 10 tries (question 3).
+- **Old data**: the internal testers' history (about 150 events) is deleted at the switch, not moved (question 5).
+- **Mention**: a full inbox (send, recent chats, messages) as its own Allo device; **calls only in Allo** (question 7).
+- **Secret chats**: only in Allo's mobile app (question 6).
+- Clean cut from the old Expo frontend.
+- Still open: B1–B6 (each), questions 8–13.
+
+### 2026-12-11: phase 0 (verification)
+
+**Juicebox (3.3).** Checked against its repositories and registries:
+
+| Piece | Found | Consequence |
+| --- | --- | --- |
+| `juicebox-sdk` (MIT) | Tag 0.3.7 (2026-08-01), only Android crash fixes since 2025; bindings Kotlin/JNI (Maven, `.aar` 12 MB, arm64 `.so` 10.5 MB), Swift over C (CocoaPod stale at 0.3.2), WASM (npm); custom realm lists supported; PIN hashing Argon2id m=16 MiB, t=32 | Usable, but unmaintained (Juicebox Systems shut down in 2024) and far over our size budget as a separate library. **We take its MIT protocol crates into `allo-engine`** (sans-I/O, one `.so`), not its binaries |
+| Software realm (Go, **AGPL-3.0**) | Last commit 2024-08-14; DynamoDB/Bigtable/Mongo | Not run |
+| HSM realm (Rust, **AGPL-3.0**) | Last commit 2024-08-15; maintainer: "no active work" (2025-12-25); needs at least 5 Entrust nShield Solo XC with CodeSafe, a key ceremony, GCP Bigtable and Pub/Sub; no Nitro, SGX or Cloudflare variant exists anywhere | **Not production-ready for us**: the fallback applies |
+| Audit | No public audit of the protocol, SDK or realms | Phase 8 covers the realms we run |
+| X's deployment | All realms X's; timing suggests software HSMs (Matthew Green, 2025-06) | Our product text names who runs each realm |
+
+**Plan adjusted (fallback: Nitro enclaves).** The protocol stays Juicebox's; the realms are ours, one Rust realm on
+the SDK's MIT crates, built for **R1 and R2 in AWS Nitro Enclaves** (two new AWS accounts, eu-west-1 and
+eu-central-1, three enclaves each holding the records' Merkle root in memory against rollback) and **R3 as a
+Cloudflare Worker** (software; platform and operator diversity). Threshold 2 of 3, so every recovery includes a Nitro
+realm. Design, sizing, cost and the owner's list: [`docs/platform/vault-realms.md`](../platform/vault-realms.md);
+drafts: `infra/vault-realms/` (nothing created).
+
+**OpenMLS ↔ `@allo/core` interop (2.4).** `packages/engine/interop/interop.test.ts` runs OpenMLS (0.9.2, as the web
+runs it: wasm) and ts-mls 1.6.4 (`@allo/core`'s `CryptoEngine`) in the same groups, in CI (`.github/workflows/engine.yml`).
+Green, both directions: Welcome joins (the KeyPackageRef each side computes is the same bytes), application messages,
+add and remove commits, a removed member's `removedSelf`, epoch gating (each holds the other's future-epoch message),
+a restored OpenMLS state, and **an existing ts-mls group of three accounts continuing on OpenMLS**: a new OpenMLS device
+added by a ts-mls commit, then commits and messages crossing every way, until the ts-mls device leaves.
+
+One gap: **ts-mls 1.6.4 writes the GroupInfo `external_pub` extension as the bare 32-byte key**; RFC 9420 §12.4.3.2
+makes it `HPKEPublicKey<V>` (length + key, 33 bytes), as OpenMLS writes it and ts-mls 2.0.0 (2026-11-30) now does.
+Neither engine reads the other's GroupInfo, so **external joins and resyncs cannot cross engines** while `@allo/core`
+pins 1.6.4 (a known-gap test pins it and fails the day the encodings agree). With the clean cut decided above
+(testers' history deleted, everyone re-enrols at the switch) production never needs a cross-engine external join, so
+2.4's "a Bloom device joins each existing conversation by its own external commit" is **dropped**: there are no
+existing conversations to join. Moving `@allo/core` to ts-mls 2.x would close it for the conformance suite; that touches
+MLS in the shipped SDK, so it waits for the owner (not done).
+
+**Web (2.3).** `allo_engine_bg.wasm` (OpenMLS + RustCrypto provider, `opt-level = "z"`, LTO): **1.58 MB, 502 KB
+gzip** (budget 1.2 MB gzip; 503 KB on CI's Linux build). Same scenario, same machine (M-series Mac), wasm against ts-mls:
+
+| | OpenMLS wasm, JavaScriptCore (bun) | OpenMLS wasm, V8 (node) | ts-mls, JavaScriptCore | ts-mls, V8 |
+| --- | --- | --- | --- | --- |
+| load + instantiate the `.wasm` | 3.9 ms | 3.1 ms | — | — |
+| 100 key packages | 43 ms | 34 ms | 87 ms | 271 ms |
+| encrypt 100 messages | 18 ms | 16 ms | 28 ms | 47 ms |
+| open the saved state + decrypt 100 | 24 ms (first decrypt 3.6 ms) | 30 ms (first 11 ms) | 33 ms | 89 ms |
+
+First decrypt after load is far under the 400 ms budget. A browser on a mid-range phone is slower than this desktop;
+Chrome on the Pixel is the next measurement (with the Worker loader, phase 2).
+
+**Android (2.3).** `liballo_engine.so` with NDK r27 (API 26): **arm64-v8a 1.45 MB, armeabi-v7a 1.12 MB, x86_64
+1.77 MB** (budget 3 MB each; about 0.75–0.84 MB deflated in the APK). On the owner's Pixel 10 Pro (Tensor G5), native
+bench, three runs: 100 key packages 63–81 ms; encrypt 100 messages 17 ms; **open the saved state + decrypt 100: 15 ms**
+(budget 150 ms; the Pixel is high-end, so a mid-range phone has roughly a 3–4× margin to spare); a 20-member group in
+one commit 11 ms, a Welcome join 2.5 ms. The bench binary was run from `/data/local/tmp` over adb and deleted; no app
+was touched.
+
+**iOS (2.3).** The engine builds as a static library for `aarch64-apple-ios` and `aarch64-apple-ios-sim` into
+`AlloEngine.xcframework` (`scripts/build-ios.sh`), and the Swift module (`bloom/modules/AlloEngine/ios`) is compiled
+against it and run over the C ABI, in CI only (macOS runner; nothing iOS is built on the owner's Mac). First run
+green (Engine workflow, 2026-12-11): static library 8.7 MB per slice before the app's link strips it; the Swift probe
+created an identity through the C ABI. The Notification
+Service Extension memory budget is measured with the extension in phase 7.
+
+**Bindings.** One JSON request/reply function per platform (`src/api.rs`): wasm-bindgen for the web (run as a pinned
+library crate, `xtask`, so nothing is installed), hand-written JNI for Android, a C ABI for iOS. Not uniffi: the
+surface is three functions, uniffi's Kotlin needs JNA (another native library), and a Bloom `extern native` carries
+strings anyway.
+
+**OpenMLS details that shaped the engine.** Its `StagedCommit` shows an external joiner's leaf before the merge, so
+the admission rule (invariant 6) runs on the parsed commit. It merges an external commit as it builds it, so the
+engine tracks a pending external join itself (refused → the group is dropped). It removes a leaf carrying the
+joiner's own signature key by itself, which is exactly Allo's resync. A saved state holds the engine's unused key
+packages (about 2 KB each), which dominate its size.
+
+### 2026-12-11: phase 1 (foundations), started
+
+- **`allo-engine`** (`packages/engine`, Rust, OpenMLS 0.9.2): identity (the instance's Ed25519 key, given or new), key
+  packages, create group, commit (add/remove) with pending/merge/clear, Welcome join, external join and resync,
+  encrypt, process with epoch gating and admission, members, state export/import; invariants 1, 2, 5, 6 and 7 as
+  code. Tests: `cargo test` (9 scenarios) and the interop suite (8, against `@allo/core`).
+- **Bindings**: web (`pkg/` via `scripts/build-wasm.sh`, `@allo/engine`'s `web/index.js`), Android
+  (`scripts/build-android.sh`, three ABIs), iOS (`scripts/build-ios.sh`, xcframework, C header `include/allo_engine.h`).
+- **`AlloEngine`**, a Bloom library (`packages/engine/bloom`): `MlsEngine` with the minimal API, over the native module
+  `AlloEngine` (Kotlin over JNI; Swift over the C ABI) on Android and iOS and the binding module `AlloEngineWeb` (the
+  wasm) on the web and in tests. `bloom check` passes for web, Android and iOS; `bloom test` runs 4 scenarios on the
+  wasm. Kept apart from AlloSDK so Mention's build does not need the native library until phase 5.
+- **Bloom `SecretVault`** (Bloom `c44a431107` on `bloom`): bytes, async, beside `SecureStore`. Web: IndexedDB with a
+  non-extractable AES-GCM wrapping key per vault (never `localStorage`); Android: a Keystore AES-GCM key per vault,
+  values in `noBackupFilesDir`; iOS: Keychain, after-first-unlock, this device only. Web and Android tested; its Swift
+  tests wait for CI's `native-swiftui.yml`, which stops earlier on an unrelated iOS island test.
+- **Bloom gaps found (phase 2, in Bloom):** an Android native module cannot ship a prebuilt `.so` yet (no `jniLibs`
+  from `modules/<Name>/android`), `bloom build ios` does not link a prebuilt static library, and the DOM build does not
+  ship a `.wasm` asset with its loader. Until then the wrapper is checked and tested, not run inside an app.
+- Next in phase 1: the conformance suite against `@allo/core`'s fake server and the real backend, RFC 9420 test vectors,
+  `cargo fuzz` over every decoder, the sans-I/O sync/outbox/electors, and the engine's encrypted store over `SecretVault`.

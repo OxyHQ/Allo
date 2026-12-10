@@ -1,0 +1,27 @@
+# DRAFT, NOT DEPLOYED (named .draft so no `wrangler deploy` picks it up). Realm R3 on Cloudflare:
+# a software realm (no hardware protection) that adds a different operator platform and account,
+# so a full compromise of Oxy's AWS does not reach it. One Durable Object per record holds that
+# record's share and guess counter with atomic, single-writer updates. Its code is the same Rust
+# realm as the Nitro realms, compiled to wasm for Workers. Needs the owner's approval, a Cloudflare
+# account separate from Oxy's production one, and the DNS name below.
+name = "allo-vault-r3"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = false
+routes = [{ pattern = "r3.vault.REPLACE-DOMAIN", custom_domain = true }]
+
+[build]
+command = "cargo install -q worker-build && worker-build --release"
+
+[[durable_objects.bindings]]
+name = "RECORDS"
+class_name = "RealmRecord"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RealmRecord"]
+
+[vars]
+REALM_ID = "REPLACE-r3-realm-id"
+# The tenant's token-verifying PUBLIC key (EdDSA) is a secret binding set by the owner:
+#   wrangler secret put TENANT_ALLO_PUBLIC_KEY
