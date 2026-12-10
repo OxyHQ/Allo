@@ -44,7 +44,6 @@ struct AlloPersonTile: View {
         Text(person.name).font(.caption1).weight(chosen ? .semibold : .regular).lines(2).textAlign(.center)
       }
       .frame(width: .full)
-      .padding(.vertical, .xs)
     }
     .style(.plain)
     .frame(width: .full)
