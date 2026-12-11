@@ -18,12 +18,15 @@ cd "$root/packages/frontend"
 ${BLOOM_CMD:-bloom} build web --renderer dom --release
 
 dist="$root/packages/frontend/.bloom/dist/web"
-for file in index.html entry.js bloom.css robots.txt .well-known/assetlinks.json; do
+for file in index.html entry.js bloom.css .well-known/assetlinks.json; do
   [ -f "$dist/$file" ] || { echo "build.sh: $dist/$file was not written" >&2; exit 1; }
 done
 worker="$root/packages/frontend/.bloom/dist/web-worker/index.js"
 [ -f "$worker" ] || { echo "build.sh: $worker was not written" >&2; exit 1; }
 grep -a -q 'https://api.allo.you' "$dist"/*.js || { echo "build.sh: the page does not read https://api.allo.you" >&2; exit 1; }
+# The Worker asks Allo's API for each page (bloom.json's `web.documents`: the channels' pages, the home, robots.txt, the sitemap).
+grep -q 'https://api.allo.you' "$worker" || { echo "build.sh: the Worker does not ask https://api.allo.you for the pages" >&2; exit 1; }
+[ ! -f "$dist/robots.txt" ] || { echo "build.sh: a robots.txt in the build would hide the API's" >&2; exit 1; }
 # The engine is a chunk of its own, never the entry's (AlloSDK's README, rule 5).
 grep -l -a -F '__wbg_alloengine_free' "$dist"/chunk-*.js >/dev/null || { echo "build.sh: no chunk holds the engine" >&2; exit 1; }
 if grep -a -q -F '__wbg_alloengine_free' "$dist/entry.js"; then

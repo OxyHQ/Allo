@@ -6,7 +6,7 @@
   //
   // The folders are the app (Bloom ADR 0012, the shape of Gemies' app): app/ its screens (file routes), components/ lib/ state/ its
   // modules (components/shell is `import Shell`), each test beside its module, assets/ the pictures, locales/ the strings, public/
-  // the files the web serves as they are (App Links' assetlinks.json, robots.txt).
+  // the files the web serves as they are (App Links' assetlinks.json).
   "name": "Allo",
   "app": {
     // The same id and signing key as the Expo app it replaces (`you.allo.app`, released up to 2.2.0, versionCode 2002000): the Bloom
@@ -44,6 +44,14 @@
       { "provider": "so.oxy.accounts.dev.devicesession" },
     ],
     "platforms": { "android": 26, "ios": 17, "web": true },
+  },
+  // The web's documents (Bloom ADR 0013): `bloom build web` writes the Worker that asks Allo's API for every address that is no
+  // file of the build (`X-Bloom-Document: parts`) and merges its answer into the build's page: a public channel's page
+  // (`/ch/<handle>`, `/ch/<handle>/<postId>`: title, description, canonical, Open Graph, JSON-LD, its posts in the HTML; 404 for a
+  // private or missing channel, 410 for a deleted one), the home, robots.txt and the sitemap (the backend's
+  // `routes/webDocuments.ts`). Every other screen is behind sign-in and `noindex`.
+  "web": {
+    "documents": { "origin": "https://api.allo.you", "host": "allo.you" },
   },
   "dependencies": {
     "Bloom": "3.0.0",

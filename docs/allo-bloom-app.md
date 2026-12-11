@@ -31,7 +31,7 @@ Siguen la arquitectura de la app Expo donde tiene sentido:
 | `/` | Chats: `AlloInboxScreen` (raíz, con el menú) | `(tabs)/index` |
 | `/c/<id>` | Una conversación: `AlloConversationScreen` | `c/[id]` |
 | `/channels` | Canales: `AlloChannelsScreen` (raíz), crear con `AlloChannelCreateForm` | `(tabs)/updates` |
-| `/ch/<handle>` | Un canal: `AlloChannelScreen` | `/ch/<handle>` (página pública del Worker) |
+| `/ch/<handle>`, `/ch/<handle>/<postId>` | Un canal y un post: `AlloChannelScreen`; para buscadores y lectores sin JavaScript, la página del servidor | `/ch/<handle>` (página pública del Worker) |
 | `/settings`, `/settings/<page>` | Ajustes: General (cuenta, cerrar sesión), Dispositivos, Privacidad, Bloqueados | `settings/*` |
 
 ## Fases
@@ -49,6 +49,16 @@ Siguen la arquitectura de la app Expo donde tiene sentido:
    llamadas hasta entonces.
 5. **Lo demás de la app Expo**: perfil `/@handle`, estados, copia de seguridad, compartir (`/share?text=&to=`), la tarjeta de un
    enlace de mention.org. Cada uno, cuando el motor o el SDK lo tengan.
+
+## SEO de los canales públicos
+
+El Worker que escribe `bloom build web` pide a la API (`web.documents`: `https://api.allo.you`, host `allo.you`) cada dirección que no
+es un archivo del build, con `X-Bloom-Document: parts` (ADR 0013 de Bloom), y mezcla la respuesta en la página. La API
+(`routes/webDocuments.ts`, `services/web/edgeDocuments.ts`) responde lo que respondía el Worker de la app Expo: un canal estándar y
+cada post con título, descripción, canónica, Open Graph, Twitter, JSON-LD y su contenido en el HTML (oculto a quien ejecuta la app);
+404 `noindex` para un canal privado o inexistente, 410 para uno borrado; la portada; `robots.txt` y el sitemap (la portada y cada
+canal estándar vivo). El resto de pantallas son de la app, `noindex`. Solo responde a peticiones con esa cabecera, antes de la sesión
+y los límites: por allo.you no se llega a ninguna ruta de la API.
 
 ## Despliegue
 

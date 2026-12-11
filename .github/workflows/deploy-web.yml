@@ -177,6 +177,15 @@ jobs:
             sleep 10
           done
           curl --silent --fail --max-time 20 "https://$host/.well-known/assetlinks.json" | grep -q 'you.allo.app'
+          # The pages come from Allo's API (bloom.json's `web.documents`): the home's canonical, robots.txt and its sitemap, and a
+          # channel that does not exist answers 404. Before the API serves them the Worker keeps the build's page: a warning, not
+          # a failure, so the web never waits on the backend's release.
+          curl --silent --max-time 20 "https://$host/" | grep -q 'rel="canonical" href="https://allo.you/"' ||
+            echo "::warning::https://$host/ has no server head yet (is the API's document route deployed?)"
+          curl --silent --max-time 20 "https://$host/robots.txt" | grep -q 'Sitemap: https://allo.you/sitemap.xml' ||
+            echo "::warning::https://$host/robots.txt is not the API's yet"
+          code="$(curl --silent --max-time 20 --output /dev/null --write-out '%{http_code}' "https://$host/ch/no_such_channel_smoke")"
+          [[ "$code" == 404 ]] || echo "::warning::a missing channel answered $code"
           missing="$(curl --silent --max-time 20 --output /dev/null --write-out '%{http_code}' "https://$host/chunk-notthere.js")"
           [[ "$missing" == 404 ]] || { echo "::error::a missing chunk answered $missing"; exit 1; }
           echo "Deployed to https://$host" >>"$GITHUB_STEP_SUMMARY"
