@@ -87,6 +87,17 @@ fn err<E: std::fmt::Debug>(what: &str) -> impl FnOnce(E) -> String + '_ {
     move |e| format!("{what}: {e:?}")
 }
 
+/// The reply for an account the log has never published (no device list yet): `not_found`, which the backend answers
+/// as a 404 and a client reads as "no device yet". Any other failure keeps what it was.
+pub const NOT_FOUND: &str = "not_found";
+
+fn absent_or(what: &str) -> impl FnOnce(akd::errors::AkdError) -> String + '_ {
+    move |e| match e {
+        akd::errors::AkdError::Storage(akd::errors::StorageError::NotFound(_)) => NOT_FOUND.to_string(),
+        other => format!("{what}: {other:?}"),
+    }
+}
+
 impl Kt {
     /// A directory over the VRF key (32-byte Ed25519 seed) and the log's signing key (32-byte Ed25519 seed).
     pub async fn new(vrf_key: &[u8], signing_key: &[u8]) -> Result<Kt, String> {
@@ -146,7 +157,11 @@ impl Kt {
 
     /// The account's current device list with its lookup proof (protobuf), at the latest epoch.
     pub async fn lookup(&self, account: &str) -> Result<(Vec<u8>, SignedEpoch), String> {
-        let (proof, EpochHash(epoch, root)) = self.dir.lookup(AkdLabel::from(account)).await.map_err(err("lookup"))?;
+        let (proof, EpochHash(epoch, root)) = self
+            .dir
+            .lookup(AkdLabel::from(account))
+            .await
+            .map_err(absent_or("lookup"))?;
         let bytes = akd_core::proto::specs::types::LookupProof::from(&proof)
             .write_to_bytes()
             .map_err(err("encode"))?;
@@ -159,7 +174,7 @@ impl Kt {
             .dir
             .key_history(&AkdLabel::from(account), HistoryParams::default())
             .await
-            .map_err(err("history"))?;
+            .map_err(absent_or("history"))?;
         let bytes = akd_core::proto::specs::types::HistoryProof::from(&proof)
             .write_to_bytes()
             .map_err(err("encode"))?;

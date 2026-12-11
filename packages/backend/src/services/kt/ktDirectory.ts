@@ -16,7 +16,7 @@ import { deviceDirectoryUpdates, ktEpochs } from '../../db/schema/deviceDirector
 import { getRealtime } from '../../runtime/realtime';
 import { logger } from '../../utils/logger';
 import { AlloHttpError } from '../../utils/httpErrors';
-import { KtProcess } from './ktProcess';
+import { KtProcess, KtProcessError } from './ktProcess';
 
 export interface KtKeys {
   vrfKey: string;
@@ -203,13 +203,13 @@ export class KtDirectory {
 
   lookup(accountId: string): Promise<KtProof> {
     return this.serial(async () =>
-      (await this.catchUp()).call<KtProof>({ op: 'lookup', account: accountId }),
+      absentIsNotFound((await this.catchUp()).call<KtProof>({ op: 'lookup', account: accountId })),
     );
   }
 
   history(accountId: string): Promise<KtProof> {
     return this.serial(async () =>
-      (await this.catchUp()).call<KtProof>({ op: 'history', account: accountId }),
+      absentIsNotFound((await this.catchUp()).call<KtProof>({ op: 'history', account: accountId })),
     );
   }
 
@@ -226,6 +226,21 @@ export class KtDirectory {
 
   async close(): Promise<void> {
     await this.reset();
+  }
+}
+
+/**
+ * An account the log has never published (no device list yet, or nothing published at all) is `not_found` (404), which a
+ * client reads as "no device yet" and answers with a link into Allo; it was a 500, which broke a first chat.
+ */
+async function absentIsNotFound<T>(call: Promise<T>): Promise<T> {
+  try {
+    return await call;
+  } catch (error) {
+    if (error instanceof KtProcessError && error.message === 'not_found') {
+      throw new AlloHttpError('not_found', 'The log lists no device for this account');
+    }
+    throw error;
   }
 }
 
