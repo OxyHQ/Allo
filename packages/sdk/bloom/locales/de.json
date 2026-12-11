@@ -1,0 +1,87 @@
+{
+  "allo": {
+    "send": {
+      "search": "Suchen",
+      "failed": "Personen konnten nicht geladen werden",
+      "retry": "Erneut versuchen",
+      "nobody": "Suche jemanden, an den du das senden möchtest",
+      "noResults": "Niemand gefunden",
+      "message": "Nachricht schreiben…",
+      "send": "Senden",
+      "sendSeparately": "Einzeln senden",
+      "notSent": "Senden fehlgeschlagen. Versuche es erneut."
+    },
+    "inbox": {
+      "you": "Du",
+      "newDevice": "Ein neues Gerät nutzt jetzt deine Chats",
+      "empty": "Noch keine Nachrichten",
+      "emptyHint": "Nachrichten, die du sendest und empfängst, erscheinen hier, Ende-zu-Ende-verschlüsselt.",
+      "title": "Nachrichten",
+      "new": "Neue Nachricht"
+    },
+    "chats": {
+      "unavailable": "Chats sind noch nicht verfügbar",
+      "unavailableHint": "Allo konnte deine Chats hier nicht starten. Versuche es gleich noch einmal."
+    },
+    "get": {
+      "title": "Allo holen",
+      "hint": "Deine Chats, Anrufe und mehr in der Allo-App."
+    },
+    "conversation": {
+      "missing": "Dieser Chat ist nicht hier",
+      "missingHint": "Er wurde vielleicht gelöscht oder gehört zu einem anderen Konto."
+    },
+    "new": {
+      "nobody": "Suche jemanden, dem du schreiben möchtest",
+      "noDevice": "{name} ist noch nicht bei Allo."
+    },
+    "web": {
+      "title": "Deine Chats öffnen sich in Allo",
+      "hint": "Chats sind Ende-zu-Ende-verschlüsselt. Im Web öffnen sie sich vorerst in Allo; bald sind sie direkt hier.",
+      "open": "Allo öffnen"
+    },
+    "handoff": {
+      "title": "Deine Chats sind in Allo",
+      "hint": "Allo ist auf diesem Telefon, deshalb öffnen sich deine Chats dort."
+    },
+    "channels": {
+      "title": "Kanäle",
+      "tabFollowing": "Gefolgt",
+      "tabDiscover": "Entdecken",
+      "search": "Kanäle suchen",
+      "loadFailed": "Kanäle konnten nicht geladen werden",
+      "discoverEmpty": "Noch keine Kanäle",
+      "noResults": "Keine Kanäle gefunden",
+      "followingEmpty": "Du folgst noch keinem Kanal",
+      "followingEmptyDesc": "Kanäle, denen du folgst, erscheinen hier. Finde welche unter Entdecken.",
+      "followers_one": "{{count}} Follower",
+      "followers_other": "{{count}} Follower",
+      "follow": "Folgen",
+      "following": "Gefolgt",
+      "requested": "Angefragt",
+      "request": "Folgen anfragen",
+      "mute": "Stummschalten",
+      "unmute": "Stummschaltung aufheben",
+      "muted": "Stummgeschaltet",
+      "react": "Reagieren",
+      "edited": "Bearbeitet",
+      "video": "Video",
+      "file": "Datei",
+      "photo": "Foto",
+      "compose": "Neuer Beitrag",
+      "composePlaceholder": "Schreib deinen Followern…",
+      "editPlaceholder": "Beitrag bearbeiten",
+      "addMedia": "Fotos oder Videos hinzufügen",
+      "publish": "Veröffentlichen",
+      "failed": "Etwas ist schiefgelaufen. Versuche es erneut.",
+      "deleted": "Dieser Kanal wurde gelöscht",
+      "privateTitle": "Dieser Kanal ist privat",
+      "privateDesc": "Seine Beiträge sind Ende-zu-Ende-verschlüsselt. Frag an, ihm zu folgen, und ein Admin bestätigt es.",
+      "requestedDesc": "Deine Anfrage wurde gesendet. Du siehst die Beiträge, sobald ein Admin sie bestätigt.",
+      "feedFailed": "Beiträge konnten nicht geladen werden",
+      "noPosts": "Noch keine Beiträge",
+      "notFound": "Kanal nicht gefunden",
+      "notFoundDesc": "Er ist vielleicht privat, oder der Link ist falsch."
+    }
+  }
+}

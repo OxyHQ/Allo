@@ -1,0 +1,87 @@
+{
+  "allo": {
+    "send": {
+      "search": "Cerca",
+      "failed": "Impossibile caricare le persone",
+      "retry": "Riprova",
+      "nobody": "Cerca qualcuno a cui inviarlo",
+      "noResults": "Nessuno trovato",
+      "message": "Scrivi un messaggio…",
+      "send": "Invia",
+      "sendSeparately": "Invia separatamente",
+      "notSent": "Invio non riuscito. Riprova."
+    },
+    "inbox": {
+      "you": "Tu",
+      "newDevice": "Un nuovo dispositivo ha iniziato a usare le tue chat",
+      "empty": "Ancora nessun messaggio",
+      "emptyHint": "I messaggi che invii e ricevi compaiono qui, crittografati end-to-end.",
+      "title": "Messaggi",
+      "new": "Nuovo messaggio"
+    },
+    "chats": {
+      "unavailable": "Le chat non sono ancora disponibili",
+      "unavailableHint": "Allo non è riuscito ad avviare le tue chat qui. Riprova tra poco."
+    },
+    "get": {
+      "title": "Scarica Allo",
+      "hint": "Le tue chat, chiamate e altro, nell'app di Allo."
+    },
+    "conversation": {
+      "missing": "Questa chat non è qui",
+      "missingHint": "Potrebbe essere stata eliminata o appartenere a un altro account."
+    },
+    "new": {
+      "nobody": "Cerca qualcuno a cui scrivere",
+      "noDevice": "{name} non è ancora su Allo."
+    },
+    "web": {
+      "title": "Le tue chat si aprono in Allo",
+      "hint": "Le chat sono crittografate end-to-end. Sul web per ora si aprono in Allo; presto saranno qui.",
+      "open": "Apri Allo"
+    },
+    "handoff": {
+      "title": "Le tue chat sono in Allo",
+      "hint": "Allo è su questo telefono, quindi le tue chat si aprono lì."
+    },
+    "channels": {
+      "title": "Canali",
+      "tabFollowing": "Seguiti",
+      "tabDiscover": "Scopri",
+      "search": "Cerca canali",
+      "loadFailed": "Impossibile caricare i canali",
+      "discoverEmpty": "Ancora nessun canale",
+      "noResults": "Nessun canale trovato",
+      "followingEmpty": "Non segui ancora nessun canale",
+      "followingEmptyDesc": "I canali che segui compaiono qui. Trovane alcuni in Scopri.",
+      "followers_one": "{{count}} follower",
+      "followers_other": "{{count}} follower",
+      "follow": "Segui",
+      "following": "Segui già",
+      "requested": "Richiesto",
+      "request": "Chiedi di seguire",
+      "mute": "Silenzia",
+      "unmute": "Riattiva",
+      "muted": "Silenziato",
+      "react": "Reagisci",
+      "edited": "Modificato",
+      "video": "Video",
+      "file": "File",
+      "photo": "Foto",
+      "compose": "Nuovo post",
+      "composePlaceholder": "Scrivi ai tuoi follower…",
+      "editPlaceholder": "Modifica il post",
+      "addMedia": "Aggiungi foto o video",
+      "publish": "Pubblica",
+      "failed": "Qualcosa è andato storto. Riprova.",
+      "deleted": "Questo canale è stato eliminato",
+      "privateTitle": "Questo canale è privato",
+      "privateDesc": "I suoi post sono crittografati end-to-end. Chiedi di seguirlo e un amministratore approverà.",
+      "requestedDesc": "La tua richiesta è stata inviata. Vedrai i post quando un amministratore l'approverà.",
+      "feedFailed": "Impossibile caricare i post",
+      "noPosts": "Ancora nessun post",
+      "notFound": "Canale non trovato",
+      "notFoundDesc": "Potrebbe essere privato o il link potrebbe essere errato."
+    }
+  }
+}

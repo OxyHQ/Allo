@@ -1,0 +1,87 @@
+{
+  "allo": {
+    "send": {
+      "search": "Rechercher",
+      "failed": "Impossible de charger les personnes",
+      "retry": "Réessayer",
+      "nobody": "Recherchez quelqu'un à qui l'envoyer",
+      "noResults": "Personne trouvé",
+      "message": "Écrire un message…",
+      "send": "Envoyer",
+      "sendSeparately": "Envoyer séparément",
+      "notSent": "Envoi impossible. Réessayez."
+    },
+    "inbox": {
+      "you": "Vous",
+      "newDevice": "Un nouvel appareil utilise désormais vos discussions",
+      "empty": "Aucun message pour l'instant",
+      "emptyHint": "Les messages que vous envoyez et recevez s'affichent ici, chiffrés de bout en bout.",
+      "title": "Messages",
+      "new": "Nouveau message"
+    },
+    "chats": {
+      "unavailable": "Les discussions ne sont pas encore disponibles",
+      "unavailableHint": "Allo n'a pas pu démarrer vos discussions ici. Réessayez dans un instant."
+    },
+    "get": {
+      "title": "Obtenir Allo",
+      "hint": "Vos discussions, appels et plus encore, dans l'app Allo."
+    },
+    "conversation": {
+      "missing": "Cette discussion n'est pas ici",
+      "missingHint": "Elle a peut-être été supprimée, ou elle appartient à un autre compte."
+    },
+    "new": {
+      "nobody": "Recherchez quelqu'un à qui écrire",
+      "noDevice": "{name} n'est pas encore sur Allo."
+    },
+    "web": {
+      "title": "Vos discussions s'ouvrent dans Allo",
+      "hint": "Les discussions sont chiffrées de bout en bout. Sur le web, elles s'ouvrent dans Allo pour l'instant ; bientôt, elles seront ici.",
+      "open": "Ouvrir Allo"
+    },
+    "handoff": {
+      "title": "Vos discussions sont dans Allo",
+      "hint": "Allo est installé sur ce téléphone : vos discussions s'y ouvrent."
+    },
+    "channels": {
+      "title": "Chaînes",
+      "tabFollowing": "Abonnements",
+      "tabDiscover": "Découvrir",
+      "search": "Rechercher des chaînes",
+      "loadFailed": "Impossible de charger les chaînes",
+      "discoverEmpty": "Aucune chaîne pour l'instant",
+      "noResults": "Aucune chaîne trouvée",
+      "followingEmpty": "Vous ne suivez encore aucune chaîne",
+      "followingEmptyDesc": "Les chaînes que vous suivez s'affichent ici. Trouvez-en dans Découvrir.",
+      "followers_one": "{{count}} abonné",
+      "followers_other": "{{count}} abonnés",
+      "follow": "Suivre",
+      "following": "Abonné",
+      "requested": "Demandé",
+      "request": "Demander à suivre",
+      "mute": "Masquer",
+      "unmute": "Réactiver",
+      "muted": "Masquée",
+      "react": "Réagir",
+      "edited": "Modifié",
+      "video": "Vidéo",
+      "file": "Fichier",
+      "photo": "Photo",
+      "compose": "Nouvelle publication",
+      "composePlaceholder": "Écrivez à vos abonnés…",
+      "editPlaceholder": "Modifier la publication",
+      "addMedia": "Ajouter des photos ou des vidéos",
+      "publish": "Publier",
+      "failed": "Un problème est survenu. Réessayez.",
+      "deleted": "Cette chaîne a été supprimée",
+      "privateTitle": "Cette chaîne est privée",
+      "privateDesc": "Ses publications sont chiffrées de bout en bout. Demandez à la suivre et un administrateur approuvera.",
+      "requestedDesc": "Votre demande a été envoyée. Vous verrez ses publications une fois approuvée par un administrateur.",
+      "feedFailed": "Impossible de charger les publications",
+      "noPosts": "Aucune publication pour l'instant",
+      "notFound": "Chaîne introuvable",
+      "notFoundDesc": "Elle est peut-être privée, ou son lien est erroné."
+    }
+  }
+}

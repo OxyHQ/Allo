@@ -1,0 +1,87 @@
+{
+  "allo": {
+    "send": {
+      "search": "Cari",
+      "failed": "Tidak dapat memuat orang",
+      "retry": "Coba lagi",
+      "nobody": "Cari seseorang untuk dikirimi ini",
+      "noResults": "Tidak ada yang ditemukan",
+      "message": "Tulis pesan…",
+      "send": "Kirim",
+      "sendSeparately": "Kirim terpisah",
+      "notSent": "Tidak dapat mengirim. Coba lagi."
+    },
+    "inbox": {
+      "you": "Anda",
+      "newDevice": "Perangkat baru mulai menggunakan chat Anda",
+      "empty": "Belum ada pesan",
+      "emptyHint": "Pesan yang Anda kirim dan terima muncul di sini, terenkripsi end-to-end.",
+      "title": "Pesan",
+      "new": "Pesan baru"
+    },
+    "chats": {
+      "unavailable": "Chat belum tersedia",
+      "unavailableHint": "Allo tidak dapat memulai chat Anda di sini. Coba lagi sebentar lagi."
+    },
+    "get": {
+      "title": "Dapatkan Allo",
+      "hint": "Chat, panggilan, dan lainnya, di aplikasi Allo."
+    },
+    "conversation": {
+      "missing": "Chat ini tidak ada di sini",
+      "missingHint": "Mungkin sudah dihapus, atau milik akun lain."
+    },
+    "new": {
+      "nobody": "Cari seseorang untuk dikirimi pesan",
+      "noDevice": "{name} belum ada di Allo."
+    },
+    "web": {
+      "title": "Chat Anda terbuka di Allo",
+      "hint": "Chat terenkripsi end-to-end. Di web, untuk sementara chat terbuka di Allo; segera akan ada di sini.",
+      "open": "Buka Allo"
+    },
+    "handoff": {
+      "title": "Chat Anda ada di Allo",
+      "hint": "Allo ada di ponsel ini, jadi chat Anda terbuka di sana."
+    },
+    "channels": {
+      "title": "Saluran",
+      "tabFollowing": "Diikuti",
+      "tabDiscover": "Jelajahi",
+      "search": "Cari saluran",
+      "loadFailed": "Tidak dapat memuat saluran",
+      "discoverEmpty": "Belum ada saluran",
+      "noResults": "Tidak ada saluran ditemukan",
+      "followingEmpty": "Anda belum mengikuti saluran apa pun",
+      "followingEmptyDesc": "Saluran yang Anda ikuti muncul di sini. Temukan di Jelajahi.",
+      "followers_one": "{{count}} pengikut",
+      "followers_other": "{{count}} pengikut",
+      "follow": "Ikuti",
+      "following": "Mengikuti",
+      "requested": "Diminta",
+      "request": "Minta ikuti",
+      "mute": "Bisukan",
+      "unmute": "Bunyikan",
+      "muted": "Dibisukan",
+      "react": "Beri reaksi",
+      "edited": "Diedit",
+      "video": "Video",
+      "file": "File",
+      "photo": "Foto",
+      "compose": "Postingan baru",
+      "composePlaceholder": "Tulis untuk pengikut Anda…",
+      "editPlaceholder": "Edit postingan",
+      "addMedia": "Tambahkan foto atau video",
+      "publish": "Terbitkan",
+      "failed": "Terjadi kesalahan. Coba lagi.",
+      "deleted": "Saluran ini telah dihapus",
+      "privateTitle": "Saluran ini privat",
+      "privateDesc": "Postingannya terenkripsi end-to-end. Minta ikuti, lalu admin akan menyetujui.",
+      "requestedDesc": "Permintaan Anda terkirim. Anda akan melihat postingannya setelah admin menyetujui.",
+      "feedFailed": "Tidak dapat memuat postingan",
+      "noPosts": "Belum ada postingan",
+      "notFound": "Saluran tidak ditemukan",
+      "notFoundDesc": "Mungkin saluran ini privat, atau tautannya salah."
+    }
+  }
+}

@@ -55,6 +55,10 @@ public struct AlloChatHost {
   public let authorization: () async -> String?
   /// This app's Oxy app assertion (`X-Oxy-App-Assertion`), none when the app cannot prove itself.
   public let appAssertion: () async -> String?
+  /// Whether this device takes the person's chat notifications (ADR 0003, 5.2's `notify`): an app beside an installed Allo says
+  /// false (`alloChatNotifiesHere()`), so they come only from Allo. No device registers for chat push yet; the push registration
+  /// reads this when it lands.
+  public var notify: Bool = true
 }
 
 /// One request to Allo's API: its method, path, query, the headers it carries and its JSON body.

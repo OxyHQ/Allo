@@ -1,0 +1,25 @@
+import AlloPlace
+
+test("the web shows the chats in the page: the frame once served, the card until then") {
+  #expect(alloChatPlace(web: true, alloInstalled: false, frameLive: true) == AlloChatPlace.frame)
+  #expect(alloChatPlace(web: true, alloInstalled: false, frameLive: false) == AlloChatPlace.notYet)
+  #expect(alloChatPlace(web: true, alloInstalled: true, frameLive: false) == AlloChatPlace.notYet)
+}
+
+test("a phone with Allo hands the chats to Allo; without it they run in the app") {
+  #expect(alloChatPlace(web: false, alloInstalled: true, frameLive: false) == AlloChatPlace.allo)
+  #expect(alloChatPlace(web: false, alloInstalled: true, frameLive: true) == AlloChatPlace.allo)
+  #expect(alloChatPlace(web: false, alloInstalled: false, frameLive: true) == AlloChatPlace.inApp)
+}
+
+test("the app's device notifies only while Allo is not installed beside it") {
+  #expect(alloChatNotifies(web: false, alloInstalled: true) == false)
+  #expect(alloChatNotifies(web: false, alloInstalled: false) == true)
+  #expect(alloChatNotifies(web: true, alloInstalled: false) == true)
+}
+
+test("on the web nothing is installed and the frame is not served yet: the card") {
+  #expect(alloInstalledHere() == false)
+  #expect(alloChatPlaceHere() == AlloChatPlace.notYet)
+  #expect(alloChatNotifiesHere() == true)
+}

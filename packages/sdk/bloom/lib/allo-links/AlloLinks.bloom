@@ -81,6 +81,26 @@ public func alloSendLinks(_ text: String, to people: [String]) -> AlloLinks? {
   return alloShareLinks(text, to: people)
 }
 
+/// The links that open Allo's chats (its inbox).
+public func alloInboxLinks() -> AlloLinks {
+  alloLinksTo("")
+}
+
+/// The links that open one conversation in Allo (`/c/:id` takes a conversation's id as well as an account's), the inbox
+/// when the id cannot address one.
+public func alloConversationLinks(_ conversationId: String?) -> AlloLinks {
+  let id = (conversationId ?? "").trimmingStart().trimmingEnd()
+  return alloAccountIdValid(id) ? alloLinksTo("c/\(id)") : alloInboxLinks()
+}
+
+/// Allo's Android application id: what an app lists in its `<queries>` to see whether Allo is installed.
+public let ALLO_ANDROID_PACKAGE = "you.allo.app"
+
+/// Where a person gets Allo: Google Play on Android, Allo's site elsewhere (it links the stores).
+public func alloGetURL() -> String {
+  ALLO_DEVICE_PLATFORM == "android" ? "https://play.google.com/store/apps/details?id=\(ALLO_ANDROID_PACKAGE)" : ALLO_WEB_ORIGIN
+}
+
 /// What a share sends: the reader's words, then the link on its own line (Allo draws the link as its card), or the link
 /// alone with no words.
 public func alloShareText(_ message: String, link: String) -> String {

@@ -88,6 +88,14 @@ test("the web opens Allo's web app; native the app, else the web app") {
   #expect(nowhere.outcome == AlloOpenOutcome.invalid)
 }
 
+test("the inbox and a conversation open at the same place in Allo; an id that cannot address one opens the inbox") {
+  #expect(alloInboxLinks() == AlloLinks(app: "allo://", web: "https://allo.you/"))
+  #expect(alloConversationLinks("c1") == AlloLinks(app: "allo://c/c1", web: "https://allo.you/c/c1"))
+  #expect(alloConversationLinks("a/b") == alloInboxLinks())
+  #expect(alloConversationLinks(none) == alloInboxLinks())
+  #expect(alloGetURL() == "https://allo.you")
+}
+
 test("a device is named by its app and platform") {
   #expect(alloDeviceName(app: "Mention") == "Mention (Web)")
 }

@@ -6,6 +6,11 @@
 //     app → frame   {type: "allo:init", accountId, token}                   the reader and their Oxy session (the bearer)
 //     app → frame   {type: "allo:send", id, text, to}                       one text to one person (their Oxy account id)
 //     frame → app   {type: "allo:sent", id, outcome, reason?}               what it did: sent, noDevice, unavailable, failed
+//     frame → app   {type: "allo:open", conversationId}                     the chats frame moved to a conversation ("" the list)
+//
+// The chats frame (`ALLO_FRAME_CHAT_URL`, `/chat` or `/chat/<id>`) is the same device drawing the chats (AlloSDK's screens) inside
+// the app's page: the app hands it the reader with `allo:init` once it says `allo:ready`, and it says where it went with `allo:open`
+// so the app's address follows. The messages themselves never leave the frame.
 //
 // Only the text and the person cross; the frame answers only the outcome. The Oxy bearer is the reader's own session, which the
 // frame uses for Allo's API and for Oxy's assertion that this origin is Allo's.
@@ -19,6 +24,17 @@ public let ALLO_FRAME_LIVE = false
 /// Where the frame is served (Allo's web origin, never the app's).
 public let ALLO_FRAME_URL = "https://allo.you/frame"
 public let ALLO_FRAME_ORIGIN = "https://allo.you"
+/// Where the chats frame is served: `/chat` is the list, `/chat/<id>` one conversation.
+public let ALLO_FRAME_CHAT_URL = "https://allo.you/frame/chat"
+
+/// The chats frame's address for `conversationId` (the list for none or an id that cannot stand in a path).
+public func alloFrameChatURL(_ conversationId: String?) -> String {
+  let id = conversationId ?? ""
+  if id.isEmpty || id.contains("/") || id.contains("?") || id.contains("#") || id.contains("%") || id.contains(" ") {
+    return ALLO_FRAME_CHAT_URL
+  }
+  return "\(ALLO_FRAME_CHAT_URL)/\(id)"
+}
 /// The pages allowed to frame it and drive it: Mention's web origins.
 public let ALLO_FRAME_PARENTS: [String] = ["https://mention.org", "https://beta.mention.org"]
 
@@ -28,6 +44,7 @@ public enum AlloFrameMessage: Equatable {
   case initialize(accountId: String, token: String)
   case send(id: String, text: String, to: String)
   case sent(id: String, outcome: AlloSendOutcome)
+  case open(conversationId: String)
   case unknown
 }
 
@@ -51,6 +68,9 @@ public func alloFrameRead(_ data: JSONValue) -> AlloFrameMessage {
     let text = frameText(data, "text")
     let to = frameText(data, "to")
     return id.isEmpty || text.isEmpty || to.isEmpty ? AlloFrameMessage.unknown : AlloFrameMessage.send(id: id, text: text, to: to)
+  }
+  if type == "allo:open" {
+    return AlloFrameMessage.open(conversationId: frameText(data, "conversationId"))
   }
   if type == "allo:sent" {
     let id = frameText(data, "id")
@@ -89,6 +109,8 @@ public func alloFrameJSON(_ message: AlloFrameMessage) -> JSONValue {
       fields["reason"] = String.encode(reason)
     }
     return jsonObject(fields)
+  case .open(let conversationId):
+    return jsonObject(["type": String.encode("allo:open"), "conversationId": String.encode(conversationId)])
   case .unknown:
     return jsonObject(["type": String.encode("allo:unknown")])
   }

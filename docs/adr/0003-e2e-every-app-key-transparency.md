@@ -656,3 +656,28 @@ Mention can only send in place once it is a device that encrypts, so the milesto
 - **Mention** (web): the share sheet mounts `MentionAlloFrame` while open and sends through the frame. Both stay off
   until Allo serves the frame (`ALLO_FRAME_LIVE`, at the switch: Allo deploys from `main`, and the frame's hosting with a
   `frame-ancestors` CSP for Mention's origins is part of that deploy); until then the web keeps the link.
+
+### 2026-12-11: milestone 3, step 5b: the chat screens in AlloSDK, and where the chats live
+
+- **The owner's call** (2026-12-11): Mention gets a Messages destination (`/chat`, `/chat/<id>`). On the web the chats
+  are always inside Mention's page (Allo's frame once served). On Android and iOS, with the Allo app installed, `/chat`
+  hands off to Allo at the same place and Mention's device takes no chat notifications; without Allo, AlloSDK's screens
+  run inside Mention with a quiet "Get Allo". The share sheet always sends directly from Mention. The decision is one
+  helper, `alloChatPlaceHere()` (`components/allo-place`), over Bloom's `InstalledApps.isInstalled(android:ios:)`
+  (Allo's package `you.allo.app` in the host's `<queries>`, the `allo` scheme in its `LSApplicationQueriesSchemes`).
+- **The screens are AlloSDK's, whole** (`components/allo-inbox`): `AlloInboxScreen` (the TopToolbar's "Messages" and New
+  message, the device notices, the chats, the skeleton while the device starts, "Chats aren't available yet" with Try
+  again, the empty chats) and `AlloConversationScreen` (the other person in the toolbar, the bubbles in a `VirtualList`
+  opened at the newest, Bloom's Composer as the screen's bottom toolbar, "This chat isn't here"). New message is a sheet
+  of the inbox: a person already in a conversation opens it, anyone else gets a first message there (`.noDevice`: "isn't
+  on Allo yet"). The earlier pieces (`AlloRecentChats`, `AlloConversationThread`) became the screens' internals. Hosts
+  write thin route wrappers. The design rules are in `packages/sdk/README.md`.
+- **The web's chats frame**: `allo.you/frame/chat` and `/frame/chat/<id>` (`packages/sdk/frame`, `AlloFrameInboxPage`)
+  are the same frame device drawing these screens on Allo's origin; the line gains `allo:open {conversationId}` (where
+  the frame went, so the host's address follows in place), and the app's side introduces the reader as soon as a frame
+  says `allo:ready`. `AlloFrameInboxScreen` is the host's screen: the visible frame, or, while `ALLO_FRAME_LIVE` is false
+  (today), `AlloChatsInAlloScreen`'s card ("Your chats open in Allo", Open Allo). Nothing on the web imports `AlloChat`.
+- **`notify`**: `AlloChatHost.notify` carries the rule (`alloChatNotifiesHere()`). No device registers for chat push yet
+  (the API has no push registration for `/v1` devices); the registration reads it when it lands.
+- **Not yet**: a list and a conversation side by side on wide windows. Bloom's shell has a context column on the web
+  (where Mention's web shows the card today) but no two-pane split for one screen on Android; it belongs in Bloom first.

@@ -1,0 +1,87 @@
+{
+  "allo": {
+    "send": {
+      "search": "Ara",
+      "failed": "Kişiler yüklenemedi",
+      "retry": "Tekrar dene",
+      "nobody": "Bunu göndereceğin birini ara",
+      "noResults": "Kimse bulunamadı",
+      "message": "Bir mesaj yaz…",
+      "send": "Gönder",
+      "sendSeparately": "Ayrı ayrı gönder",
+      "notSent": "Gönderilemedi. Tekrar dene."
+    },
+    "inbox": {
+      "you": "Sen",
+      "newDevice": "Yeni bir cihaz sohbetlerini kullanmaya başladı",
+      "empty": "Henüz mesaj yok",
+      "emptyHint": "Gönderdiğin ve aldığın mesajlar uçtan uca şifreli olarak burada görünür.",
+      "title": "Mesajlar",
+      "new": "Yeni mesaj"
+    },
+    "chats": {
+      "unavailable": "Sohbetler henüz kullanılamıyor",
+      "unavailableHint": "Allo sohbetlerini burada başlatamadı. Birazdan tekrar dene."
+    },
+    "get": {
+      "title": "Allo'yu edin",
+      "hint": "Sohbetlerin, aramaların ve dahası Allo uygulamasında."
+    },
+    "conversation": {
+      "missing": "Bu sohbet burada değil",
+      "missingHint": "Silinmiş ya da başka bir hesaba ait olabilir."
+    },
+    "new": {
+      "nobody": "Yazacağın birini ara",
+      "noDevice": "{name} henüz Allo'da değil."
+    },
+    "web": {
+      "title": "Sohbetlerin Allo'da açılır",
+      "hint": "Sohbetler uçtan uca şifrelidir. Web'de şimdilik Allo'da açılırlar; yakında tam burada olacaklar.",
+      "open": "Allo'yu aç"
+    },
+    "handoff": {
+      "title": "Sohbetlerin Allo'da",
+      "hint": "Allo bu telefonda yüklü, bu yüzden sohbetlerin orada açılır."
+    },
+    "channels": {
+      "title": "Kanallar",
+      "tabFollowing": "Takip edilenler",
+      "tabDiscover": "Keşfet",
+      "search": "Kanal ara",
+      "loadFailed": "Kanallar yüklenemedi",
+      "discoverEmpty": "Henüz kanal yok",
+      "noResults": "Kanal bulunamadı",
+      "followingEmpty": "Henüz hiçbir kanalı takip etmiyorsun",
+      "followingEmptyDesc": "Takip ettiğin kanallar burada görünür. Keşfet'te kanal bul.",
+      "followers_one": "{{count}} takipçi",
+      "followers_other": "{{count}} takipçi",
+      "follow": "Takip et",
+      "following": "Takip ediliyor",
+      "requested": "İstek gönderildi",
+      "request": "Takip isteği gönder",
+      "mute": "Sessize al",
+      "unmute": "Sesi aç",
+      "muted": "Sessizde",
+      "react": "Tepki ver",
+      "edited": "Düzenlendi",
+      "video": "Video",
+      "file": "Dosya",
+      "photo": "Fotoğraf",
+      "compose": "Yeni gönderi",
+      "composePlaceholder": "Takipçilerine yaz…",
+      "editPlaceholder": "Gönderiyi düzenle",
+      "addMedia": "Fotoğraf veya video ekle",
+      "publish": "Yayınla",
+      "failed": "Bir şeyler ters gitti. Tekrar dene.",
+      "deleted": "Bu kanal silindi",
+      "privateTitle": "Bu kanal gizli",
+      "privateDesc": "Gönderileri uçtan uca şifrelidir. Takip isteği gönder, bir yönetici onaylasın.",
+      "requestedDesc": "İsteğin gönderildi. Bir yönetici onayladığında gönderileri göreceksin.",
+      "feedFailed": "Gönderiler yüklenemedi",
+      "noPosts": "Henüz gönderi yok",
+      "notFound": "Kanal bulunamadı",
+      "notFoundDesc": "Gizli olabilir ya da bağlantısı yanlış olabilir."
+    }
+  }
+}

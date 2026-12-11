@@ -10,6 +10,8 @@ test("every message of the frame's line reads back as it was written") {
     AlloFrameMessage.sent(id: "s2", outcome: AlloSendOutcome.noDevice),
     AlloFrameMessage.sent(id: "s3", outcome: AlloSendOutcome.unavailable),
     AlloFrameMessage.sent(id: "s4", outcome: AlloSendOutcome.failed("unreachable")),
+    AlloFrameMessage.open(conversationId: "c1"),
+    AlloFrameMessage.open(conversationId: ""),
   ]
   for message in all {
     #expect(alloFrameRead(alloFrameJSON(message)) == message)
@@ -22,4 +24,10 @@ test("a message with a field missing, or of another type, is unknown") {
   #expect(alloFrameRead(JSON.parse("{\"type\":\"other\"}")) == AlloFrameMessage.unknown)
   #expect(alloFrameRead(JSON.parse("[1]")) == AlloFrameMessage.unknown)
   #expect(!ALLO_FRAME_PARENTS.contains(ALLO_FRAME_ORIGIN))
+}
+
+test("the chats frame is the list, or one conversation by its id; an id that would leave the path is the list") {
+  #expect(alloFrameChatURL(none) == "https://allo.you/frame/chat")
+  #expect(alloFrameChatURL("c1") == "https://allo.you/frame/chat/c1")
+  #expect(alloFrameChatURL("a/b") == "https://allo.you/frame/chat")
 }

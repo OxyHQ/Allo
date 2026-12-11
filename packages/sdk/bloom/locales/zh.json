@@ -1,0 +1,87 @@
+{
+  "allo": {
+    "send": {
+      "search": "搜索",
+      "failed": "无法加载用户",
+      "retry": "重试",
+      "nobody": "搜索要发送给的人",
+      "noResults": "未找到任何人",
+      "message": "输入消息…",
+      "send": "发送",
+      "sendSeparately": "分别发送",
+      "notSent": "无法发送，请重试。"
+    },
+    "inbox": {
+      "you": "你",
+      "newDevice": "有新设备开始使用你的聊天",
+      "empty": "还没有消息",
+      "emptyHint": "你发送和接收的消息会显示在这里，并经过端到端加密。",
+      "title": "消息",
+      "new": "新消息"
+    },
+    "chats": {
+      "unavailable": "聊天暂不可用",
+      "unavailableHint": "Allo 无法在此启动你的聊天，请稍后重试。"
+    },
+    "get": {
+      "title": "获取 Allo",
+      "hint": "你的聊天、通话等，都在 Allo 应用中。"
+    },
+    "conversation": {
+      "missing": "此聊天不在这里",
+      "missingHint": "它可能已被删除，或属于其他账号。"
+    },
+    "new": {
+      "nobody": "搜索要发消息的人",
+      "noDevice": "{name} 还没有使用 Allo。"
+    },
+    "web": {
+      "title": "你的聊天会在 Allo 中打开",
+      "hint": "聊天经过端到端加密。目前在网页上会在 Allo 中打开，很快就能直接在这里使用。",
+      "open": "打开 Allo"
+    },
+    "handoff": {
+      "title": "你的聊天在 Allo 中",
+      "hint": "这部手机上装有 Allo，所以你的聊天会在那里打开。"
+    },
+    "channels": {
+      "title": "频道",
+      "tabFollowing": "已关注",
+      "tabDiscover": "发现",
+      "search": "搜索频道",
+      "loadFailed": "无法加载频道",
+      "discoverEmpty": "还没有频道",
+      "noResults": "未找到频道",
+      "followingEmpty": "你还没有关注任何频道",
+      "followingEmptyDesc": "你关注的频道会显示在这里。去“发现”找找看。",
+      "followers_one": "{{count}} 位关注者",
+      "followers_other": "{{count}} 位关注者",
+      "follow": "关注",
+      "following": "已关注",
+      "requested": "已申请",
+      "request": "申请关注",
+      "mute": "静音",
+      "unmute": "取消静音",
+      "muted": "已静音",
+      "react": "回应",
+      "edited": "已编辑",
+      "video": "视频",
+      "file": "文件",
+      "photo": "照片",
+      "compose": "新帖子",
+      "composePlaceholder": "写给你的关注者…",
+      "editPlaceholder": "编辑帖子",
+      "addMedia": "添加照片或视频",
+      "publish": "发布",
+      "failed": "出了点问题，请重试。",
+      "deleted": "此频道已被删除",
+      "privateTitle": "此频道为私密频道",
+      "privateDesc": "其帖子经过端到端加密。申请关注后由管理员批准。",
+      "requestedDesc": "你的申请已发送。管理员批准后即可看到帖子。",
+      "feedFailed": "无法加载帖子",
+      "noPosts": "还没有帖子",
+      "notFound": "未找到频道",
+      "notFoundDesc": "它可能是私密的，或链接有误。"
+    }
+  }
+}

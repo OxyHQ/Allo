@@ -1,0 +1,110 @@
+// Where an app that is not Allo (Mention) shows the person's chats, decided here once so every host follows the same rule
+// (ADR 0003, 5.1 and 5.3, the owner's call of 2026-12-11):
+//
+// - The web: always inside the app's page, through Allo's frame (`allo.you/frame/chat`, keys on Allo's origin); until Allo
+//   serves the frame, a card that says the chats open in Allo, with the link. Never made-up rows.
+// - Android and iOS with Allo installed: the chats open in Allo at the same place (the inbox, or the same conversation), and
+//   the app's own device takes no chat notifications, so they come only from Allo.
+// - Android and iOS without Allo: the SDK's screens inside the app, with a quiet invitation to get Allo, and the app's device
+//   is the one that notifies.
+//
+// Sending a post from the share sheet is not decided here: it always goes directly from the app, Allo installed or not.
+
+import AlloFrame
+import AlloLinks
+
+/// Where the chats are shown.
+public enum AlloChatPlace: Equatable {
+  /// Android or iOS with Allo installed: open Allo at the same place.
+  case allo
+  /// Android or iOS without Allo: the SDK's screens in the app, with the invitation to get Allo.
+  case inApp
+  /// The web with Allo's frame served: the chats in the frame, inside the app's page.
+  case frame
+  /// The web before Allo serves its frame: the card saying the chats open in Allo.
+  case notYet
+}
+
+/// The rule, from what the host is: `web` (a page), whether Allo is installed beside it, whether Allo serves its frame.
+public func alloChatPlace(web: Bool, alloInstalled: Bool, frameLive: Bool) -> AlloChatPlace {
+  if web {
+    return frameLive ? AlloChatPlace.frame : AlloChatPlace.notYet
+  }
+  return alloInstalled ? AlloChatPlace.allo : AlloChatPlace.inApp
+}
+
+/// Whether the app's own device takes chat notifications: not while Allo is installed beside it (Allo notifies).
+public func alloChatNotifies(web: Bool, alloInstalled: Bool) -> Bool {
+  web || !alloInstalled
+}
+
+/// Whether Allo is installed on this phone (Android's package, listed in the host's `<queries>`; iOS's `allo` scheme, listed
+/// in its `LSApplicationQueriesSchemes`). Never on the web.
+public func alloInstalledHere() -> Bool {
+  InstalledApps.isInstalled(android: ALLO_ANDROID_PACKAGE, ios: ALLO_APP_SCHEME)
+}
+
+/// The rule on this platform, now (asked again on every visit: Allo may have been installed or removed meanwhile).
+public func alloChatPlaceHere() -> AlloChatPlace {
+  let web = ALLO_DEVICE_PLATFORM == "web"
+  return alloChatPlace(web: web, alloInstalled: !web && alloInstalledHere(), frameLive: ALLO_FRAME_LIVE)
+}
+
+/// Whether this app's device takes chat notifications on this platform, now.
+public func alloChatNotifiesHere() -> Bool {
+  let web = ALLO_DEVICE_PLATFORM == "web"
+  return alloChatNotifies(web: web, alloInstalled: !web && alloInstalledHere())
+}
+
+/// The card that says the chats are in Allo, with the button that opens Allo at the same place: on the web while Allo does not serve
+/// its frame (`.notYet`), on a phone where Allo is installed (`.allo`, which also opens Allo at once).
+struct AlloChatsInAllo: View {
+  let place: AlloChatPlace
+  let conversationId: String?
+  @Environment(\.openURL) private var openURL
+
+  func open() {
+    openInAllo(
+      alloConversationLinks(conversationId),
+      opensApp: ALLO_OPENS_APP,
+      open: { url, accepted in openURL(url) { took in accepted(took) } },
+    )
+  }
+
+  var body: some View {
+    EmptyState(place == AlloChatPlace.allo ? String(localized: "allo.handoff.title", defaultValue: "Your chats are in Allo") : String(localized: "allo.web.title", defaultValue: "Your chats open in Allo"))
+    .icon(.chat3)
+    .description(
+      place == AlloChatPlace.allo
+        ? String(localized: "allo.handoff.hint", defaultValue: "Allo is on this phone, so your chats open there.")
+        : String(
+          localized: "allo.web.hint",
+          defaultValue: "Chats are end-to-end encrypted. On the web they open in Allo for now; soon they'll be right here.",
+        ),
+    )
+    .action(Button(String(localized: "allo.web.open", defaultValue: "Open Allo")).testID("allo-open").onPress { open() })
+    // A phone with Allo: Allo opens at once, at the same place; the card stays for Back.
+    .task(id: conversationId ?? "") { if place == AlloChatPlace.allo { open() } }
+  }
+}
+
+/// The chats where they are in Allo, a screen: the toolbar's "Messages" over the card (`AlloChatsInAllo`).
+public struct AlloChatsInAlloScreen: View {
+  /// Where the chats are (`alloChatPlaceHere()`): `.allo` opens Allo at once, `.notYet` waits for a press.
+  let place: AlloChatPlace
+  /// The conversation the host's address names, none for the list.
+  var conversationId: String? = none
+
+  public var body: some View {
+    ScrollView {
+      AlloChatsInAllo(place: place, conversationId: conversationId).padding(.all, .lg)
+    }
+    .frame(width: .full)
+    .topToolbar(
+      TopToolbar(String(localized: "allo.inbox.title", defaultValue: "Messages"))
+        .presentation(.floating)
+        .backLabel(String.common(.back))
+        .inPage(),
+    )
+  }
+}

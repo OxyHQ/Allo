@@ -14,9 +14,10 @@
     "inbox": {
       "you": "Tú",
       "newDevice": "Un dispositivo nuevo empezó a usar tus chats",
-      "keep": "OK",
-      "remove": "Quitar",
-      "empty": "Aún no hay mensajes"
+      "empty": "Aún no hay mensajes",
+      "emptyHint": "Los mensajes que envías y recibes aparecen aquí, cifrados de extremo a extremo.",
+      "title": "Mensajes",
+      "new": "Mensaje nuevo"
     },
     "channels": {
       "title": "Canales",
@@ -56,6 +57,31 @@
       "noPosts": "Aún no hay publicaciones",
       "notFound": "Canal no encontrado",
       "notFoundDesc": "Puede ser privado, o su enlace es incorrecto."
+    },
+    "chats": {
+      "unavailable": "Los chats aún no están disponibles",
+      "unavailableHint": "Allo no pudo iniciar tus chats aquí. Vuelve a intentarlo en un momento."
+    },
+    "get": {
+      "title": "Descargar Allo",
+      "hint": "Tus chats, llamadas y más, en la app de Allo."
+    },
+    "conversation": {
+      "missing": "Este chat no está aquí",
+      "missingHint": "Puede que se haya eliminado o que sea de otra cuenta."
+    },
+    "new": {
+      "nobody": "Busca a alguien a quien escribir",
+      "noDevice": "{name} aún no está en Allo."
+    },
+    "web": {
+      "title": "Tus chats se abren en Allo",
+      "hint": "Los chats están cifrados de extremo a extremo. En la web, por ahora, se abren en Allo; pronto estarán aquí mismo.",
+      "open": "Abrir Allo"
+    },
+    "handoff": {
+      "title": "Tus chats están en Allo",
+      "hint": "Tienes Allo en este teléfono, así que tus chats se abren allí."
     }
   }
 }

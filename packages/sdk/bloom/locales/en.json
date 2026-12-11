@@ -14,9 +14,10 @@
     "inbox": {
       "you": "You",
       "newDevice": "A new device started using your chats",
-      "keep": "OK",
-      "remove": "Remove",
-      "empty": "No messages yet"
+      "empty": "No messages yet",
+      "emptyHint": "Messages you send and receive show up here, end-to-end encrypted.",
+      "title": "Messages",
+      "new": "New message"
     },
     "channels": {
       "title": "Channels",
@@ -56,6 +57,31 @@
       "noPosts": "No posts yet",
       "notFound": "Channel not found",
       "notFoundDesc": "It may be private, or its link may be wrong."
+    },
+    "chats": {
+      "unavailable": "Chats aren't available yet",
+      "unavailableHint": "Allo couldn't start your chats here. Try again in a moment."
+    },
+    "get": {
+      "title": "Get Allo",
+      "hint": "Your chats, calls and more, in Allo's own app."
+    },
+    "conversation": {
+      "missing": "This chat isn't here",
+      "missingHint": "It may have been removed, or it belongs to another account."
+    },
+    "new": {
+      "nobody": "Search for someone to write to",
+      "noDevice": "{name} isn't on Allo yet."
+    },
+    "web": {
+      "title": "Your chats open in Allo",
+      "hint": "Chats are end-to-end encrypted. On the web they open in Allo for now; soon they'll be right here.",
+      "open": "Open Allo"
+    },
+    "handoff": {
+      "title": "Your chats are in Allo",
+      "hint": "Allo is on this phone, so your chats open there."
     }
   }
 }

@@ -1,0 +1,15 @@
+import AlloFramePage
+
+/// `allo.you/frame/chat` and `allo.you/frame/chat/<id>` (`ALLO_FRAME_CHAT_URL`): the chats frame, AlloSDK's chat screens inside the
+/// page that frames it (Mention's `/chat`). The frame moves its own address in place and tells the page, whose address follows.
+struct ChatFrameScreen: View {
+  let conversationId: String?
+
+  var body: some View {
+    AlloFrameInboxPage(
+      conversationId: conversationId,
+      onOpen: { id in replace(href: "/frame/chat/\(id)") },
+      onBack: { replace(href: "/frame/chat") },
+    )
+  }
+}
