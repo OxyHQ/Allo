@@ -44,6 +44,7 @@ import { createTeamAccessRoutes } from './routes/v1/managedTeams';
 import { createV1Router } from './routes/v1';
 import { createPublicChannelRoutes, type ChannelRouteDeps } from './routes/channels';
 import type { DeviceServiceDeps } from './services/platform/deviceService';
+import { FIRST_PARTY_DEVICE_WEB_ORIGINS } from './config/firstPartyDevices';
 import { AlloHttpError, STATUS_BY_CODE } from './utils/httpErrors';
 import { logger } from './utils/logger';
 
@@ -54,8 +55,35 @@ import { logger } from './utils/logger';
  * `runtime/socket.ts`). `https://allo.you` is the
  * product's own domain and has to be listed. Dropping it fails in the browser,
  * not at boot.
+ *
+ * The list is the first-party apps' web origins (`FIRST_PARTY_DEVICE_WEB_ORIGINS`):
+ * Mention's web is a device of the reader's chats in its own page (ADR 0003,
+ * 5.3), so it registers (`POST /v1/devices`), reads Key Transparency, syncs and
+ * listens from its own origin. Without it every `/v1` call from Mention's page
+ * failed its preflight and Chat said "Chats aren't available yet".
  */
-export const APP_ORIGINS = ['https://allo.you', 'http://localhost:8140', 'http://localhost:8141'];
+export const APP_ORIGINS: string[] = Object.values(FIRST_PARTY_DEVICE_WEB_ORIGINS).flat();
+
+/**
+ * The request headers a browser page may send cross-origin: Oxy's common set (`createOxyCors`' default, restated
+ * because naming any header replaces it), and what a device sends Allo: Oxy's app assertion on `POST /v1/devices`
+ * and the instance-signed headers on every signed call (`docs/platform/api-v1.md`), the blob's hash on an upload.
+ * A header missing here fails the preflight, and the call never leaves the browser.
+ */
+export const APP_CORS_HEADERS = [
+  'Content-Type',
+  'Authorization',
+  'X-Requested-With',
+  'X-Oxy-User-Id',
+  'X-Oxy-Internal',
+  'X-Oxy-Activity-Id',
+  'X-Oxy-Edge-Region',
+  'X-Oxy-App-Assertion',
+  'X-Allo-Instance',
+  'X-Allo-Signature',
+  'X-Allo-Timestamp',
+  'X-Allo-Blob-Sha',
+];
 
 /** JSON bodies: an event payload is up to 1 MiB of base64 and a create may carry two. */
 export const JSON_BODY_LIMIT = '4mb';

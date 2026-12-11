@@ -7,7 +7,7 @@
 
 import type { RequestHandler } from 'express';
 import { createOxyAuthMiddleware, createOxyCors, createOxyRateLimit } from '@oxy.so/core/server';
-import { APP_ORIGINS, createApp } from './app';
+import { APP_CORS_HEADERS, APP_ORIGINS, createApp } from './app';
 import { setIceConfig } from './config/iceRuntime';
 import { readLiveKitConfig } from './config/livekit';
 import { setLiveKitConfig } from './config/sfuRuntime';
@@ -41,7 +41,7 @@ export function createRuntimeApp(deps: { ecosystemActivity?: RequestHandler } = 
     serviceAuth: oxy.middleware.service(),
     instanceAuth: requireInstance(),
     rateLimit: createOxyRateLimit(oxy),
-    cors: createOxyCors({ appOrigins: APP_ORIGINS }),
+    cors: createOxyCors({ appOrigins: APP_ORIGINS, allowedHeaders: APP_CORS_HEADERS }),
     ecosystemActivity: deps.ecosystemActivity,
     webhooks: createCrowdSourceWebhookRoutes(),
     api: {

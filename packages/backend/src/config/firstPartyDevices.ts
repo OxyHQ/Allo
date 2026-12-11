@@ -11,6 +11,23 @@ export const FIRST_PARTY_DEVICE_APPS = {
   mention: '6a2f851751b784a86fd0e916',
 } as const;
 
+/**
+ * The web origins of the first-party apps above that run a device in a browser page (ADR 0003, 5.3), and the dev
+ * servers of this machine's Bloom apps: the browser calls `/v1` from these, so CORS admits them (`APP_ORIGINS`). An
+ * origin here is not trust: registration still needs Oxy's assertion that the page's origin is one of the app's own
+ * (`webOrigins` in Oxy's registry), which a dev server's is not.
+ */
+export const FIRST_PARTY_DEVICE_WEB_ORIGINS = {
+  allo: ['https://allo.you'],
+  mention: ['https://mention.org', 'https://beta.mention.org'],
+  dev: [
+    'http://localhost:8140',
+    'http://localhost:8141',
+    'http://localhost:4350',
+    'http://localhost:4317',
+  ],
+} as const;
+
 export function readFirstPartyDeviceApps(
   env: NodeJS.ProcessEnv = process.env,
 ): ReadonlySet<string> {
