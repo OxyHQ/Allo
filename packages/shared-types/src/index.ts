@@ -43,6 +43,7 @@ export * from './channels';
 // Presence: who has a device connected, and the rules about who may ask.
 export * from './presence';
 export * from './sync';
+export * from './pendingChats';
 
 // Encrypted blobs
 export * from './blobs';

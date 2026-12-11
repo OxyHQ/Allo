@@ -115,6 +115,10 @@
       "emptyHint": "Ein Gerät tritt deinen Chats bei, wenn du dich darauf bei Allo oder Mention anmeldest.",
       "loadFailed": "Deine Geräte konnten nicht geladen werden",
       "about": "Jedes Gerät, auf dem du Allo oder Mention nutzt, ist ein Gerät deiner Chats. Entferne eines, das du nicht kennst: Es kann keine neuen Nachrichten mehr lesen."
+    },
+    "thread": {
+      "waiting": "Wartet auf die Person",
+      "waitingHint": "Wird gesendet, sobald Mention oder Allo geöffnet wird"
     }
   }
 }

@@ -74,6 +74,10 @@ final class FakeAllo {
   var removed: [String] = []
   var registrations = 0
   var unsigned: [String] = []
+  /// Accounts the log lists no device for yet (deferred delivery): their lookup is `not_found` until a test reveals them.
+  var hidden: [String] = []
+  /// Open waits (`sender->recipient`), as `POST /v1/pending-chats` keeps them, with no content.
+  var pending: [String] = []
 
   init() {
     for id in ["a-mention", "a-allo", "b-allo", "a-new"] {
@@ -116,6 +120,9 @@ final class FakeAllo {
         return reply(200, (self.later ? source["laterEpoch"] : source["epoch"]) ?? JSONValue.null)
       }
       let account = path.replacingOccurrences(of: "/v1/kt/lookup/", with: "")
+      if self.hidden.contains(account) {
+        return fail(404, "not_found")
+      }
       guard let found = (self.later ? source["laterLookup"] : source["lookup"])?[account] else {
         return fail(404, "not_found")
       }
@@ -167,6 +174,25 @@ final class FakeAllo {
       return reply(200, jsonObject(["keyPackages": values(out), "missing": strings(missing)]))
     }
     let account = self.accountOf[me] ?? ""
+    if path == "/v1/pending-chats" && request.method == "POST" {
+      let recipient = request.body?["recipient"]?.string ?? ""
+      if request.body?.object?.keys.count != 1 || recipient.isEmpty {
+        return fail(400, "validation_failed")
+      }
+      if !self.pending.contains("\(account)->\(recipient)") {
+        self.pending.append("\(account)->\(recipient)")
+      }
+      return reply(201, jsonObject(["recipient": String.encode(recipient), "createdAt": String.encode("2026-12-11T10:00:00.000Z")]))
+    }
+    if path == "/v1/pending-chats/ready" {
+      let ready = self.pending.filter { $0.hasPrefix(account + "->") }.map { String($0.dropFirst(account.count + 2)) }.filter { !self.hidden.contains($0) }
+      return reply(200, jsonObject(["ready": strings(ready)]))
+    }
+    if path.hasPrefix("/v1/pending-chats/") && request.method == "DELETE" {
+      let recipient = path.replacingOccurrences(of: "/v1/pending-chats/", with: "")
+      self.pending = self.pending.filter { $0 != "\(account)->\(recipient)" }
+      return AlloReply(status: 204, text: "")
+    }
     if path == "/v1/conversations" && request.method == "GET" {
       return reply(200, jsonObject(["conversations": values(self.conversations.filter { $0.members.contains(account) }.map { $0.summary() })]))
     }
@@ -264,6 +290,8 @@ func outcomeName(_ outcome: AlloSendOutcome) -> String {
     return "sent"
   case .noDevice:
     return "noDevice"
+  case .queued:
+    return "queued"
   case .unavailable:
     return "unavailable"
   case .failed(let why):
@@ -328,11 +356,67 @@ func noDeviceAndUnproven() async -> [String] {
   let unproven = chat(server, "alice", "a-mention", store: "test.chat.unproven", assertion: false)
   let toCarol = await mention.send("hola", to: "carol")
   let fromUnproven = await unproven.send("hola", to: "bob")
-  return ["\(toCarol == AlloSendOutcome.noDevice)", "\(fromUnproven == AlloSendOutcome.unavailable)", "\(unproven.phase == AlloChatPhase.unavailable("no_app_assertion"))"]
+  return ["\(toCarol == AlloSendOutcome.queued)", "\(fromUnproven == AlloSendOutcome.unavailable)", "\(unproven.phase == AlloChatPhase.unavailable("no_app_assertion"))"]
 }
 
-test("a person with no device is handed a link; an app that cannot prove itself is no device") {
+test("a person with no device gets the message later; an app that cannot prove itself is no device") {
   #expect(await noDeviceAndUnproven() == ["true", "true", "true"])
+}
+
+@MainActor
+func deferredDelivery() async -> [String] {
+  let server = FakeAllo()
+  server.hidden = ["bob"]
+  var told: [String] = []
+  let host = AlloChatHost(
+    accountId: "alice",
+    apiURL: "https://allo.test",
+    platform: "web",
+    deviceName: "Mention en web",
+    authorization: { "Bearer token-alice" },
+    appAssertion: { "assertion-a-mention" },
+    tellRecipient: { person in told.append(person) },
+  )
+  let mention = AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.deferred.alice"), fixedKey: seed("a-mention"))
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.deferred.bob")
+  var out: [String] = []
+  // Bob has no device: the message waits on Mention's device, in a waiting conversation, shown pending; Allo keeps only
+  // who waits for whom, and Bob is told through the host.
+  out.append(outcomeName(await mention.send("hola", to: "bob")))
+  out.append(outcomeName(await mention.send("¿estás?", to: "bob")))
+  let waiting = mention.conversations.first?.id ?? ""
+  out.append("\(alloIsPending(waiting)) " + mention.thread(waiting).map { "\($0.text):\($0.pending)" }.joined("|"))
+  out.append(server.pending.joined(",") + " told " + told.joined(","))
+  let saved = KeyValueStore(name: "test.chat.deferred.alice").string("alice") ?? ""
+  out.append("sealed \(!saved.isEmpty && !saved.contains("hola"))")
+  // Nothing is ready while Bob has no device.
+  await mention.deliverPending()
+  out.append("\(mention.thread(waiting).count) \(server.pending.count)")
+  // Bob's first device registers and is in the log: Mention delivers in order, the wait closes, Bob reads both.
+  server.hidden = []
+  out.append("\(await bob.start())")
+  await mention.deliverPending()
+  let real = mention.conversations.first(where: { !alloIsPending($0.id) })?.id ?? "-"
+  out.append("\(mention.conversations.count) \(mention.resolve(waiting) == real) " + mention.thread(real).map { "\($0.text):\($0.pending)" }.joined("|"))
+  out.append("open \(server.pending.count)")
+  await bob.sync()
+  out.append(bob.messages.map { "\($0.sender):\($0.text)" }.joined("|"))
+  return out
+}
+
+test("a message to someone with no device waits sealed on the sender's device and goes when their first device registers") {
+  #expect(await deferredDelivery() == [
+    "queued",
+    "queued",
+    "true hola:true|¿estás?:true",
+    "alice->bob told bob,bob",
+    "sealed true",
+    "2 1",
+    "true",
+    "1 true hola:false|¿estás?:false",
+    "open 0",
+    "alice:hola|alice:¿estás?",
+  ])
 }
 
 @MainActor

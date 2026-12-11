@@ -115,6 +115,10 @@
       "emptyHint": "Perangkat bergabung ke chat Anda saat Anda masuk ke Allo atau Mention di perangkat itu.",
       "loadFailed": "Tidak dapat memuat perangkat Anda",
       "about": "Setiap perangkat tempat Anda memakai Allo atau Mention adalah perangkat chat Anda. Hapus yang tidak Anda kenali: perangkat itu tidak bisa lagi membaca pesan baru."
+    },
+    "thread": {
+      "waiting": "Menunggu dia bergabung",
+      "waitingHint": "Terkirim saat dia membuka Mention atau Allo"
     }
   }
 }

@@ -739,3 +739,26 @@ Mention can only send in place once it is a device that encrypts, so the milesto
   app's first page. `scripts/build-wasm.sh` writes them beside the loader (`web/`, not committed); a web build of a host
   (Mention's beta and production, its dev server) builds the engine first.
 
+
+### 2026-12-11: deferred delivery to someone with no device yet (the owner's call)
+
+- **Why**: a person wrote from Mention's web to someone who had never opened Allo or Mention's chats, and got "isn't on
+  Allo yet". The owner wants the message accepted and delivered later, still end to end.
+- **On the sender's device**: `AlloChat.send` (and `reply`) to an account the log lists no device for (`not_found`, or an
+  empty list) keeps the text in a waiting conversation (`pending:<account>`), marked pending (the thread shows a clock and
+  "Waiting for them to join"), inside the device's record, which is sealed under the `SecretVault` storage key like every
+  message it holds; the outcome is `.queued` (the share sheet counts it as sent). Only the device that queued it holds
+  the text: the person's other devices do not see it until it is delivered.
+- **On Allo**: `POST /v1/pending-chats {recipient}` records only who waits for whom (`pending_chat_requests`, one open row
+  per pair, no content, signed by the sender's device). When an epoch publishes accounts, every sender waiting for one of
+  them hears `pending.ready {recipient}` on its account's sockets; `GET /v1/pending-chats/ready` answers the waits whose
+  recipient now has an active device in a published epoch, so a sender's device that was offline delivers when it comes
+  back (at start and on every reconnect). `DELETE /v1/pending-chats/:account` closes the wait after delivery.
+- **Delivery**: the sender's device verifies the recipient's new device in Key Transparency as for any send, makes the 1:1
+  conversation with every verified device of both people and posts the waiting messages oldest first; each leaves the
+  waiting conversation as it goes (`resolve(_:)` points a screen showing the waiting one at the real one).
+- **The recipient is told** through the host (`AlloChatHost.tellRecipient`): Mention's `POST /allo/chat-requests` makes a
+  content-free notification ("<name> sent you a message") that opens Chat. Registration is automatic when they open
+  Mention's chats or Allo, which delivers.
+- **What the server learns** that it did not before: that one account tried to write to another before the second had
+  a device, and when. Never the text.

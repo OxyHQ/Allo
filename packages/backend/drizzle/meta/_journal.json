@@ -120,6 +120,13 @@
       "when": 1796981723859,
       "tag": "0016_switch_clean_cut",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796996286808,
+      "tag": "0017_pending_chat_requests",
+      "breakpoints": true
     }
   ]
 }

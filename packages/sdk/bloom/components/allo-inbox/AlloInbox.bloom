@@ -363,9 +363,17 @@ struct AlloThread: View {
       messages,
       {
         row in
-        VStack(alignment: row.item.sender == me ? .trailing : .leading, spacing: .none) {
+        VStack(alignment: row.item.sender == me ? .trailing : .leading, spacing: .xxs) {
           MessageBubble(alloBubbleTone(row.item.sender == me), row.item.text)
           .groupPosition(alloBubblePosition(messages, row.index))
+          // Waiting for the person's first device (deferred delivery): it goes on its own once they join.
+          if row.item.pending {
+            HStack(spacing: .xxs) {
+              Icon(.timeLine).size(.xs).foreground(.muted)
+              Text(String(localized: "allo.thread.waiting", defaultValue: "Waiting for them to join")).font(.caption2).foreground(.muted)
+            }
+            .label(String(localized: "allo.thread.waitingHint", defaultValue: "Sends when they open Mention or Allo"))
+          }
         }
         .padding(.horizontal, .lg)
         .padding(.vertical, .xxs)
@@ -396,7 +404,7 @@ struct AlloMessageBar: View {
     Task {
       let outcome = await chat.reply(text, in: conversationId)
       sending = false
-      if outcome == AlloSendOutcome.sent {
+      if outcome == AlloSendOutcome.sent || outcome == AlloSendOutcome.queued {
         draft = ""
       } else {
         failed = true
@@ -438,11 +446,13 @@ public struct AlloConversationScreen: View {
   @State private var names = AlloInboxPeople()
 
   public var body: some View {
-    let person = chat.conversations.first { $0.id == conversationId }?.peer
+    // A waiting conversation whose messages were delivered meanwhile is the person's conversation now.
+    let shown = chat.resolve(conversationId)
+    let person = chat.conversations.first { $0.id == shown }?.peer
     let view = alloChatsView(chat.phase, holding: person != none)
     let chrome = AlloConversationChrome(people: people, names: names, person: person, onProfile: onProfile)
     if view == AlloChatsView.ready && person != none {
-      AlloConversationLive(chat: chat, people: people, names: names, conversationId: conversationId, person: person, chrome: chrome)
+      AlloConversationLive(chat: chat, people: people, names: names, conversationId: shown, person: person, chrome: chrome)
     } else {
       AlloConversationWaiting(chat: chat, view: view, chrome: chrome)
     }
@@ -565,7 +575,7 @@ struct AlloNewChat: View {
     Task {
       let answer = await chat.send(text, to: to.id)
       sending = false
-      if answer == AlloSendOutcome.sent, let made = chat.conversation(with: to.id) {
+      if answer == AlloSendOutcome.sent || answer == AlloSendOutcome.queued, let made = chat.conversation(with: to.id) {
         draft = ""
         onOpen(made.id)
         return

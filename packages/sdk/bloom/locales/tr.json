@@ -115,6 +115,10 @@
       "emptyHint": "Bir cihazda Allo veya Mention'a giriş yaptığında o cihaz sohbetlerine katılır.",
       "loadFailed": "Cihazların yüklenemedi",
       "about": "Allo veya Mention kullandığın her cihaz sohbetlerinin bir cihazıdır. Tanımadığını kaldır: artık yeni mesajları okuyamaz."
+    },
+    "thread": {
+      "waiting": "Katılması bekleniyor",
+      "waitingHint": "Mention veya Allo'yu açtığında gönderilecek"
     }
   }
 }

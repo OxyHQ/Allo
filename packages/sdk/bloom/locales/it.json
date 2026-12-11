@@ -115,6 +115,10 @@
       "emptyHint": "Un dispositivo si unisce alle tue chat quando accedi ad Allo o Mention su di esso.",
       "loadFailed": "Impossibile caricare i tuoi dispositivi",
       "about": "Ogni dispositivo su cui usi Allo o Mention è un dispositivo delle tue chat. Rimuovi quello che non riconosci: non potrà più leggere nuovi messaggi."
+    },
+    "thread": {
+      "waiting": "In attesa che si unisca",
+      "waitingHint": "Verrà inviato quando aprirà Mention o Allo"
     }
   }
 }

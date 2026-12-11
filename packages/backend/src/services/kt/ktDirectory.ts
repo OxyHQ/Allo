@@ -16,6 +16,7 @@ import { deviceDirectoryUpdates, ktEpochs } from '../../db/schema/deviceDirector
 import { getRealtime } from '../../runtime/realtime';
 import { logger } from '../../utils/logger';
 import { AlloHttpError } from '../../utils/httpErrors';
+import { announcePendingReadySoon } from '../platform/pendingChatService';
 import { KtProcess, KtProcessError } from './ktProcess';
 
 export interface KtKeys {
@@ -295,4 +296,6 @@ export function schedulePublish(
 /** After an epoch: the changed accounts' devices check their own list (ADR 0003, 3.2, self-monitoring). */
 export function announceEpoch(accounts: string[], epoch: SignedEpoch): void {
   getRealtime().ktEpoch(accounts, { epoch: epoch.epoch });
+  // Senders waiting for one of these accounts' first device can deliver now that it is in a signed epoch.
+  announcePendingReadySoon(accounts);
 }

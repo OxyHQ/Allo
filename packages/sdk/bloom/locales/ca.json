@@ -115,6 +115,10 @@
       "emptyHint": "Un dispositiu s'uneix als teus xats quan hi inicies sessió a Allo o Mention.",
       "loadFailed": "No s'han pogut carregar els teus dispositius",
       "about": "Cada dispositiu on fas servir Allo o Mention és un dispositiu dels teus xats. Treu el que no reconeguis: ja no podrà llegir missatges nous."
+    },
+    "thread": {
+      "waiting": "Esperant que s'hi uneixi",
+      "waitingHint": "S'enviarà quan obri Mention o Allo"
     }
   }
 }

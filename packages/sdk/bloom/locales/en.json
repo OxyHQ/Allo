@@ -115,6 +115,10 @@
       "emptyHint": "A device joins your chats when you sign in to Allo or Mention on it.",
       "loadFailed": "Couldn't load your devices",
       "about": "Every device where you use Allo or Mention is a device of your chats. Remove one you don't recognise: it can no longer read new messages."
+    },
+    "thread": {
+      "waiting": "Waiting for them to join",
+      "waitingHint": "Sends when they open Mention or Allo"
     }
   }
 }

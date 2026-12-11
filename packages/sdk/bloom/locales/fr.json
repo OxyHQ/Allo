@@ -115,6 +115,10 @@
       "emptyHint": "Un appareil rejoint vos discussions quand vous vous connectez à Allo ou Mention dessus.",
       "loadFailed": "Impossible de charger vos appareils",
       "about": "Chaque appareil où vous utilisez Allo ou Mention est un appareil de vos discussions. Retirez celui que vous ne reconnaissez pas : il ne pourra plus lire les nouveaux messages."
+    },
+    "thread": {
+      "waiting": "En attente de son arrivée",
+      "waitingHint": "Sera envoyé à l'ouverture de Mention ou d'Allo"
     }
   }
 }
