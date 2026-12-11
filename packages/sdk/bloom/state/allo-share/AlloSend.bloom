@@ -1,8 +1,9 @@
 // The "Send to" grid's state (Instagram's): the people the reader sent to lately first, then the people they follow, or the
 // directory's answer while they search; the people chosen, in the order chosen; and the words that go with the link.
-// Sending hands Allo the share (`alloSendLinks`): one person opens their conversation with the text as a draft, several
-// open Allo's picker with them chosen. Allo sends it when the reader presses Send there, because only an Allo device can
-// encrypt for a conversation (docs/bloom-migration.md).
+// Sending goes at once when the host is a device of the reader's chats (`AlloDirect`, AlloChat's `send`, ADR 0003): each
+// person gets the words and the link in their conversation, Instagram Direct's way. Whoever has no device yet (or every
+// person, when the host cannot be a device) is handed to Allo instead (`alloSendLinks`): one person opens their
+// conversation with the text as a draft, several open Allo's picker with them chosen.
 //
 // The people sent to lately stay on this device, per account (`AlloRecents`): nothing about them leaves it.
 
@@ -47,6 +48,33 @@ public final class AlloRecents {
     guard let id = account, !id.isEmpty else { return }
     store.remove(id)
   }
+}
+
+/// What sending to one person did.
+public enum AlloSendOutcome: Equatable {
+  case sent
+  /// The person has no device yet (or the API has no devices to give): hand Allo a link instead.
+  case noDevice
+  /// The host is not a device of the reader's chats (no assertion, signed out, refused): hand Allo a link instead.
+  case unavailable
+  /// The send failed (offline, refused): try again.
+  case failed(String)
+}
+
+/// The host's direct send: the text to one person (their Oxy account id), through its device of the reader's chats.
+public struct AlloDirect {
+  public let send: (String, String) async -> AlloSendOutcome
+
+  public init(send: (String, String) async -> AlloSendOutcome) {
+    self.send = send
+  }
+}
+
+/// What a direct send of the chosen people did: who got it, who must be handed a link (no device), who failed.
+public struct AlloDirectResult: Equatable {
+  public let sent: [AlloRecipient]
+  public let handOff: [AlloRecipient]
+  public let failed: [AlloRecipient]
 }
 
 /// The grid's phase: its first read, a search's, both answered, or a read that failed.
@@ -150,6 +178,37 @@ public final class AlloSendModel {
   /// The links that hand `link` (and the words) to Allo for the people chosen, none with nobody chosen.
   public func links(_ link: String) -> AlloLinks? {
     alloSendLinks(alloShareText(message, link: link), to: chosen.map { $0.id })
+  }
+
+  /// Sends the words and `link` to each person chosen, in order, through the host's device (`direct`). The people it reached
+  /// become the reader's newest; the chosen are then only those it did not reach (to hand off, or to try again).
+  public func sendDirect(_ host: AlloPeople, link: String, direct: AlloDirect) async -> AlloDirectResult {
+    let text = alloShareText(message, link: link)
+    var sent: [AlloRecipient] = []
+    var handOff: [AlloRecipient] = []
+    var failed: [AlloRecipient] = []
+    for person in chosen {
+      let outcome = await direct.send(text, person.id)
+      switch outcome {
+      case .sent:
+        sent.append(person)
+      case .noDevice, .unavailable:
+        handOff.append(person)
+      case .failed:
+        failed.append(person)
+      }
+    }
+    recents.remember(host.readerId, sent)
+    chosen = handOff + failed
+    if chosen.isEmpty {
+      message = ""
+    }
+    return AlloDirectResult(sent: sent, handOff: handOff, failed: failed)
+  }
+
+  /// The links that hand the words and `link` to Allo for `people` (the ones a direct send could not reach).
+  public func links(_ link: String, for people: [AlloRecipient]) -> AlloLinks? {
+    alloSendLinks(alloShareText(message, link: link), to: people.map { $0.id })
   }
 
   /// The share went: the people chosen become the reader's newest, and the grid starts over.

@@ -158,3 +158,42 @@ func emptySearchDuringLoad() async -> [String] {
 test("an empty search never drops the first read") {
   #expect(await emptySearchDuringLoad() == ["ready", "u1", "u2"])
 }
+
+@MainActor
+func directSend() async -> [String] {
+  let wire = OxyWire()
+  let send = model("test.allo.direct")
+  let people = host(wire)
+  send.toggle(AlloRecipient(id: "u1", name: "Uno"))
+  send.toggle(AlloRecipient(id: "u2", name: "Dos"))
+  send.toggle(AlloRecipient(id: "u3", name: "Tres"))
+  send.message = "look"
+  var asked: [String] = []
+  let result = await send.sendDirect(people, link: "https://mention.org/p/p1", direct: AlloDirect(send: { text, person in
+    asked.append("\(person):\(text)")
+    if person == "u1" { return AlloSendOutcome.sent }
+    if person == "u2" { return AlloSendOutcome.noDevice }
+    return AlloSendOutcome.failed("unreachable")
+  }))
+  return [
+    asked.joined(separator: "|"),
+    result.sent.map { $0.id }.joined(separator: ","),
+    result.handOff.map { $0.id }.joined(separator: ","),
+    result.failed.map { $0.id }.joined(separator: ","),
+    send.chosen.map { $0.id }.joined(separator: ","),
+    send.links("https://mention.org/p/p1", for: result.handOff)?.web ?? "",
+    AlloRecents(store: KeyValueStore(name: "test.allo.direct")).people("me").map { $0.id }.joined(separator: ","),
+  ]
+}
+
+test("Send goes at once through the host's device; whoever has no device is handed a link, a failure stays chosen") {
+  #expect(await directSend() == [
+    "u1:look\nhttps://mention.org/p/p1|u2:look\nhttps://mention.org/p/p1|u3:look\nhttps://mention.org/p/p1",
+    "u1",
+    "u2",
+    "u3",
+    "u2,u3",
+    "https://allo.you/c/u2?text=look%0Ahttps%3A%2F%2Fmention.org%2Fp%2Fp1",
+    "u1",
+  ])
+}

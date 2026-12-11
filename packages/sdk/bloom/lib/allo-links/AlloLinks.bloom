@@ -144,3 +144,9 @@ public func openInAllo(
     }
   }
 }
+
+/// What the person's other devices call an app's device on this platform ("Mention (Android)"): the alert's words.
+public func alloDeviceName(app: String) -> String {
+  let platform = ALLO_DEVICE_PLATFORM == "ios" ? "iOS" : (ALLO_DEVICE_PLATFORM == "web" ? "Web" : "Android")
+  return "\(app) (\(platform))"
+}

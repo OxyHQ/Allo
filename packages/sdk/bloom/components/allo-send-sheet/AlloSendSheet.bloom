@@ -1,8 +1,10 @@
 // "Send to" in another app's share sheet (Instagram's): a search over a grid of people (the ones sent to lately, then the
 // ones followed; the directory's answer while searching), each a plain Card that a press chooses or lets go, its portrait
 // becoming the selection mark while chosen. With nobody chosen the host's own actions sit under the grid (copy link, add
-// to story, share elsewhere); with somebody chosen a line for a message and Send take their place. Send hands the share to
-// Allo (`AlloSendModel.links`, `openInAllo`).
+// to story, share elsewhere); with somebody chosen a line for a message and Send take their place. Send goes at once through
+// the host's device of the reader's chats (`direct`, AlloChat: Instagram Direct's way); whoever it cannot reach (no device
+// yet), or everyone when the host gives no `direct`, is handed to Allo (`AlloSendModel.links`, `openInAllo`). A person it
+// failed to reach stays chosen, with a line saying so, to try again.
 //
 // Bloom's pieces only: Search, Grid, Card, Avatar, BloomUI's AvatarSelectionMark, Button, TextField, the skeleton and the
 // empty state. The sheet's glass is the host's `BottomSheet` (the overlay level); nothing here paints a background.
@@ -76,15 +78,19 @@ public struct AlloSendSheet: View {
   var actions: [AlloShareAction] = []
   /// Called once the share has been handed to Allo (the host closes its sheet).
   var onSent: () -> Void = {}
+  /// The host's direct send (its AlloChat), when it is a device of the reader's chats.
+  var direct: AlloDirect? = none
 
   @State private var model = AlloSendModel(recents: AlloRecents.shared)
   @State private var query: String = ""
   @State private var sending: Bool = false
+  /// A direct send could not reach someone: they stay chosen, with this line.
+  @State private var failedSend: Bool = false
   @Environment(\.openURL) private var openURL
 
-  func send() {
-    if sending { return }
-    guard let links = model.links(link) else { return }
+  /// Hands the share to Allo for whoever a direct send did not reach.
+  func handToAllo(_ chosenLinks: AlloLinks?) {
+    guard let links = chosenLinks else { return }
     sending = true
     openInAllo(
       links,
@@ -99,6 +105,30 @@ public struct AlloSendSheet: View {
         }
       },
     )
+  }
+
+  func send() {
+    if sending { return }
+    if model.chosen.isEmpty { return }
+    guard let direct = direct else {
+      handToAllo(model.links(link))
+      return
+    }
+    sending = true
+    failedSend = false
+    Task {
+      let result = await model.sendDirect(people, link: link, direct: direct)
+      sending = false
+      if !result.failed.isEmpty {
+        failedSend = true
+        return
+      }
+      if result.handOff.isEmpty {
+        onSent()
+        return
+      }
+      handToAllo(model.links(link, for: result.handOff))
+    }
   }
 
   func skeleton() -> View {
@@ -169,6 +199,9 @@ public struct AlloSendSheet: View {
           .frame(width: .full)
         }
       } else {
+        if failedSend {
+          Text(String(localized: "allo.send.notSent", defaultValue: "Couldn't send. Try again.")).font(.caption1).foreground(.destructive)
+        }
         TextField(
           Binding(get: model.message, set: { model.message = $0 }),
           String(localized: "allo.send.message", defaultValue: "Write a message…"),

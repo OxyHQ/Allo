@@ -87,3 +87,7 @@ test("the web opens Allo's web app; native the app, else the web app") {
   #expect(nowhere.urls == [])
   #expect(nowhere.outcome == AlloOpenOutcome.invalid)
 }
+
+test("a device is named by its app and platform") {
+  #expect(alloDeviceName(app: "Mention") == "Mention (Web)")
+}

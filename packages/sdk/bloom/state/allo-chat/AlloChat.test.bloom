@@ -1,4 +1,5 @@
 import AlloChat
+import AlloShare
 
 // A small Allo server in memory: the routes `AlloChat` calls, the deliveries of each device, and Key Transparency answers
 // from a real `allo-kt` for fixed test devices (`KtFixture.test.bloom`). It checks no signature (the engine's own tests and

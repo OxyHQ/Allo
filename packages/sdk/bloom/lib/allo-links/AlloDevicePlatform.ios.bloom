@@ -1,0 +1,4 @@
+// iOS: what a device of the person's chats says it runs on (`POST /v1/devices`' `platform`).
+
+/// This platform, as Allo's device registration names it.
+public let ALLO_DEVICE_PLATFORM = "ios"

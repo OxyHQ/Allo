@@ -616,3 +616,15 @@ Mention can only send in place once it is a device that encrypts, so the milesto
   Mention registers and sends at once and Bob's device reads and answers; a person with no device and an app with no
   assertion fall back; a new device of the account is an alert and Quitar removes it; a restart opens the sealed state
   with no second registration and no message text in the store.
+
+### 2026-12-11: milestone 3, step 4: Mention's share sheet sends directly
+
+- **AlloSDK**: `AlloSendSheet(direct:)` takes the host's `AlloDirect` (its `AlloChat.send`); Send goes to each chosen
+  person at once (`AlloSendModel.sendDirect`), whoever has no device (`.noDevice`, or `.unavailable` when the host cannot
+  be a device) is handed to Allo by link as before, and a person a send failed for stays chosen with "Couldn't send. Try
+  again.". `AlloSendOutcome` moved to `AlloShare` (no engine import), `ALLO_DEVICE_PLATFORM` and `alloDeviceName(app:)` to
+  `AlloLinks`. The Android engine module answers a thrown error, never a crash, in a build without `liballo_engine.so`.
+- **Mention** (`bloom`): `MentionAllo` (`state/AlloChats`) is the reader's `AlloChat` per account on Android and iOS
+  (Mention's Oxy session and `OxyAccount.appAssertion()`), handed to the share sheet; on the web it gives none yet, so the
+  web keeps the link until the frame (step 6). Production's API (deployed from `main`) has no `POST /v1/devices` until the
+  switch, so a Mention build talking to it falls back to the link there: nothing changes for readers until then.

@@ -8,7 +8,8 @@
       "noResults": "No se encontró a nadie",
       "message": "Escribe un mensaje…",
       "send": "Enviar",
-      "sendSeparately": "Enviar por separado"
+      "sendSeparately": "Enviar por separado",
+      "notSent": "No se pudo enviar. Inténtalo de nuevo."
     }
   }
 }

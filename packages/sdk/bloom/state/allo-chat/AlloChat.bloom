@@ -24,6 +24,7 @@
 // The host hands in its session as functions (`AlloChatHost`), so the SDK never holds an Oxy token; requests go through an
 // `AlloTransport` (HTTP by default; a test hands its own server).
 
+import AlloShare
 import MlsEngine
 
 /// Allo's API in production.
@@ -149,17 +150,6 @@ public struct AlloDeviceAlert: Codable, Equatable, Identifiable {
   public let platform: String
   /// Its name when the socket told it ("Mention en Pixel"), else empty.
   public var name: String = ""
-}
-
-/// What `send` did.
-public enum AlloSendOutcome: Equatable {
-  case sent
-  /// The person has no device yet (or the API has no devices to give): hand Allo a link instead.
-  case noDevice
-  /// This device is not a device yet (no assertion, no session, registration refused): hand Allo a link instead.
-  case unavailable
-  /// The send failed (offline, refused): try again.
-  case failed(String)
 }
 
 /// Where the chat is.
