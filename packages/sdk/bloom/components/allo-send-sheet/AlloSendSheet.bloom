@@ -56,7 +56,7 @@ struct AlloPersonTile: View {
   }
 }
 
-/// The host's action: its round button and its name.
+/// The host's action: its round button and its name, in a column of the people's grid, its name cut to that column.
 struct AlloActionButton: View {
   let action: AlloShareAction
 
@@ -64,8 +64,9 @@ struct AlloActionButton: View {
     VStack(alignment: .center, spacing: .xs) {
       Button(Icon(action.icon)).shape(.circle).style(.subtle).size(.lg).label(action.label).testID("allo-send-action-\(action.id)")
       .onPress { action.onPress() }
-      Text(action.label).font(.caption1).foreground(.muted).lines(1).accessibilityHidden(true)
+      Text(action.label).font(.caption1).foreground(.muted).lines(1).textAlign(.center).accessibilityHidden(true)
     }
+    .frame(width: .full)
   }
 }
 
@@ -193,9 +194,12 @@ public struct AlloSendSheet: View {
     VStack(alignment: .leading, spacing: .md) {
       if model.chosen.isEmpty {
         if !actions.isEmpty {
-          HStack(alignment: .top, spacing: .lg) {
+          // The people's columns: a long name ("Share elsewhere") is cut in its column instead of widening it off a phone.
+          Grid {
             for action in actions { AlloActionButton(action: action).id(action.id) }
           }
+          .fixedColumns(ALLO_SEND_COLUMNS)
+          .spacing(.sm)
           .frame(width: .full)
         }
       } else {
