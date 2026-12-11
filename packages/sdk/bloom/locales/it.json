@@ -35,14 +35,10 @@
       "nobody": "Cerca qualcuno a cui scrivere",
       "noDevice": "{name} non è ancora su Allo."
     },
-    "web": {
-      "title": "Le tue chat si aprono in Allo",
-      "hint": "Le chat sono crittografate end-to-end. Sul web per ora si aprono in Allo; presto saranno qui.",
-      "open": "Apri Allo"
-    },
     "handoff": {
       "title": "Le tue chat sono in Allo",
-      "hint": "Allo è su questo telefono, quindi le tue chat si aprono lì."
+      "hint": "Allo è su questo telefono, quindi le tue chat si aprono lì.",
+      "open": "Apri Allo"
     },
     "channels": {
       "title": "Canali",

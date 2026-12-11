@@ -35,14 +35,10 @@
       "nobody": "Cerca algú a qui escriure",
       "noDevice": "{name} encara no és a Allo."
     },
-    "web": {
-      "title": "Els teus xats s'obren a Allo",
-      "hint": "Els xats estan xifrats d'extrem a extrem. Al web, de moment, s'obren a Allo; aviat seran aquí mateix.",
-      "open": "Obre Allo"
-    },
     "handoff": {
       "title": "Els teus xats són a Allo",
-      "hint": "Tens Allo en aquest telèfon, així que els teus xats s'hi obren."
+      "hint": "Tens Allo en aquest telèfon, així que els teus xats s'hi obren.",
+      "open": "Obre Allo"
     },
     "channels": {
       "title": "Canals",

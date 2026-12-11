@@ -96,14 +96,10 @@
       "nobody": "Search for someone to write to",
       "noDevice": "{name} isn't on Allo yet."
     },
-    "web": {
-      "title": "Your chats open in Allo",
-      "hint": "Chats are end-to-end encrypted. On the web they open in Allo for now; soon they'll be right here.",
-      "open": "Open Allo"
-    },
     "handoff": {
       "title": "Your chats are in Allo",
-      "hint": "Allo is on this phone, so your chats open there."
+      "hint": "Allo is on this phone, so your chats open there.",
+      "open": "Open Allo"
     }
   }
 }

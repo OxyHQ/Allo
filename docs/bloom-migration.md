@@ -58,7 +58,8 @@ group, another app cannot "send to Allo" with an API call. What is built now use
 This was a hand-off, not Instagram's in-place send. **In-place send (ADR 0003, milestone 3, step 4)**: the host
 passes `AlloSendSheet` an `AlloDirect` (its `AlloChat`, a device of the reader's chats registered silently on first
 use) and Send goes to each person at once (`AlloSendModel.sendDirect`); the link hand-off stays only for whoever has no
-device yet, or for every person when the host gives no `AlloDirect` (Mention on the web until Allo's frame, step 6). A
+device yet, or for every person when the host gives no `AlloDirect` (a signed-out reader). Mention's web is a device
+of its own like its phones (ADR 0003, 2026-12-11: no frame). A
 person a send failed for stays chosen, with "Couldn't send. Try again.".
 
 Still to do for phase 1:

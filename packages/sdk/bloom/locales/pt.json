@@ -35,14 +35,10 @@
       "nobody": "Pesquise alguém para escrever",
       "noDevice": "{name} ainda não está no Allo."
     },
-    "web": {
-      "title": "Suas conversas abrem no Allo",
-      "hint": "As conversas têm criptografia de ponta a ponta. Na web, por enquanto, elas abrem no Allo; em breve estarão aqui.",
-      "open": "Abrir o Allo"
-    },
     "handoff": {
       "title": "Suas conversas estão no Allo",
-      "hint": "O Allo está neste telefone, então suas conversas abrem lá."
+      "hint": "O Allo está neste telefone, então suas conversas abrem lá.",
+      "open": "Abrir o Allo"
     },
     "channels": {
       "title": "Canais",

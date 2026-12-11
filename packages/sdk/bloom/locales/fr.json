@@ -35,14 +35,10 @@
       "nobody": "Recherchez quelqu'un à qui écrire",
       "noDevice": "{name} n'est pas encore sur Allo."
     },
-    "web": {
-      "title": "Vos discussions s'ouvrent dans Allo",
-      "hint": "Les discussions sont chiffrées de bout en bout. Sur le web, elles s'ouvrent dans Allo pour l'instant ; bientôt, elles seront ici.",
-      "open": "Ouvrir Allo"
-    },
     "handoff": {
       "title": "Vos discussions sont dans Allo",
-      "hint": "Allo est installé sur ce téléphone : vos discussions s'y ouvrent."
+      "hint": "Allo est installé sur ce téléphone : vos discussions s'y ouvrent.",
+      "open": "Ouvrir Allo"
     },
     "channels": {
       "title": "Chaînes",

@@ -35,14 +35,10 @@
       "nobody": "Cari seseorang untuk dikirimi pesan",
       "noDevice": "{name} belum ada di Allo."
     },
-    "web": {
-      "title": "Chat Anda terbuka di Allo",
-      "hint": "Chat terenkripsi end-to-end. Di web, untuk sementara chat terbuka di Allo; segera akan ada di sini.",
-      "open": "Buka Allo"
-    },
     "handoff": {
       "title": "Chat Anda ada di Allo",
-      "hint": "Allo ada di ponsel ini, jadi chat Anda terbuka di sana."
+      "hint": "Allo ada di ponsel ini, jadi chat Anda terbuka di sana.",
+      "open": "Buka Allo"
     },
     "channels": {
       "title": "Saluran",
