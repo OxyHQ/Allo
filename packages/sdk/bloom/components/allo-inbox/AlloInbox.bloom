@@ -84,6 +84,12 @@ func alloBubblePosition(_ messages: [AlloMessage], _ index: Int) -> MessagePosit
   return "single"
 }
 
+/// The bubble's side: the reader's own on theirs.
+func alloBubbleTone(_ mine: Bool) -> MessageTone {
+  if mine { return "outgoing" }
+  return "incoming"
+}
+
 /// What a chats screen shows, from the device's phase: the skeleton while it starts (and before it has said anything), the
 /// chats once ready, "not available yet" when it cannot be a device now (Allo's service not there, no assertion, refused).
 public enum AlloChatsView: Equatable {
@@ -337,16 +343,15 @@ struct AlloThread: View {
       {
         row in
         VStack(alignment: row.item.sender == me ? .trailing : .leading, spacing: .none) {
-          MessageBubble(row.item.sender == me ? "outgoing" : "incoming", row.item.text)
+          MessageBubble(alloBubbleTone(row.item.sender == me), row.item.text)
           .groupPosition(alloBubblePosition(messages, row.index))
         }
         .padding(.horizontal, .lg)
+        .padding(.vertical, .xxs)
         .frame(width: .full)
       },
     )
     .itemKey { message, _ in message.id }
-    .spacing(.xs)
-    .contentMargins(.vertical, .md)
     .contentMaxWidth(ALLO_THREAD_WIDTH)
     .scrollPosition(id: $current)
     .task(id: messages.count) { current = messages.last?.id }
