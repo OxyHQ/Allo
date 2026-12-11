@@ -19,7 +19,7 @@ export const FIRST_PARTY_DEVICE_APPS = {
  */
 export const FIRST_PARTY_DEVICE_WEB_ORIGINS = {
   allo: ['https://allo.you'],
-  mention: ['https://mention.org', 'https://beta.mention.org'],
+  mention: ['https://mention.org'],
   dev: [
     'http://localhost:8140',
     'http://localhost:8141',

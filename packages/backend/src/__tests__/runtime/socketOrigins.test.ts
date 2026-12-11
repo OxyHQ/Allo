@@ -49,7 +49,6 @@ it("admits Allo, Mention's web and the Oxy apex family, and a client that sends 
   for (const origin of [
     'https://allo.you',
     'https://mention.org',
-    'https://beta.mention.org',
     'https://accounts.oxy.so',
     'https://oxy.so',
   ]) {
