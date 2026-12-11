@@ -1,0 +1,232 @@
+import AlloChannels
+
+let channelJSON = "{\"id\":\"c1\",\"handle\":\"news\",\"name\":\"News\",\"description\":\"Daily\",\"avatarUrl\":\"https://cloud.oxy.so/a.png\",\"kind\":\"standard\",\"ownerAccountId\":\"o1\",\"followerCount\":1200,\"state\":\"live\",\"lastPostAt\":\"2026-12-01T10:00:00.000Z\",\"createdAt\":\"2026-11-01T10:00:00.000Z\",\"url\":\"https://allo.you/ch/news\",\"viewer\":{\"following\":false,\"requested\":false,\"muted\":false,\"admin\":false}}"
+let privateJSON = "{\"id\":\"c2\",\"handle\":\"club\",\"name\":\"Club\",\"kind\":\"private\",\"followerCount\":3,\"url\":null}"
+let postJSON = "{\"id\":\"p1\",\"channelId\":\"c1\",\"text\":\"Hello https://allo.you\",\"media\":[{\"kind\":\"image\",\"url\":\"https://cloud.oxy.so/i.jpg\",\"mime\":\"image/jpeg\",\"width\":1200,\"height\":800},{\"kind\":\"weird\",\"url\":\"https://cloud.oxy.so/f\"},{\"kind\":\"image\"}],\"publishedAt\":\"2026-12-01T10:00:00.000Z\",\"editedAt\":null,\"state\":\"live\",\"reactions\":[{\"emoji\":\"👍\",\"count\":3},{\"emoji\":\"❤️\",\"count\":0}],\"myReaction\":\"👍\",\"url\":\"https://allo.you/ch/news/p1\"}"
+
+test("a channel from the API: its fields, its viewer, its web page; a private one has none") {
+  let channel = alloChannel(try JSON.parse(channelJSON))!
+  #expect(channel.id == "c1")
+  #expect(channel.title == "News")
+  #expect(channel.followerCount == 1200)
+  #expect(channel.lastPostAt == Date.parse(iso8601: "2026-12-01T10:00:00.000Z")!.millisecondsSince1970)
+  #expect(channel.url == "https://allo.you/ch/news")
+  #expect(!channel.isPrivate)
+  let club = alloChannel(try JSON.parse(privateJSON))!
+  #expect(club.isPrivate)
+  #expect(club.url == none)
+  #expect(club.viewer == AlloChannelViewer())
+  #expect(alloChannel(try JSON.parse("{\"id\":\"x\"}")) == none)
+  #expect(alloChannel(none) == none)
+}
+
+test("a post from the API: media with a URL only, reactions with a count only, edited when it has a date") {
+  let post = alloChannelPost(try JSON.parse(postJSON))!
+  #expect(post.media.count == 2)
+  #expect(post.media[0].width == 1200.0)
+  #expect(post.media[1].kind == "file")
+  #expect(post.reactions == [AlloChannelReaction(emoji: "👍", count: 3)])
+  #expect(post.myReaction == "👍")
+  #expect(!post.edited)
+  let edited = alloChannelPost(try JSON.parse("{\"id\":\"p2\",\"editedAt\":\"2026-12-02T10:00:00Z\"}"), channelId: "c9")!
+  #expect(edited.edited)
+  #expect(edited.channelId == "c9")
+}
+
+test("a reaction replaces the reader's own, and taking it away drops an emoji nobody else chose") {
+  let post = AlloChannelPost(id: "p", channelId: "c", reactions: [AlloChannelReaction(emoji: "👍", count: 1), AlloChannelReaction(emoji: "❤️", count: 2)], myReaction: "👍")
+  let changed = alloReacted(post, "❤️")
+  #expect(changed.reactions == [AlloChannelReaction(emoji: "❤️", count: 3)])
+  #expect(changed.myReaction == "❤️")
+  let removed = alloReacted(changed, none)
+  #expect(removed.reactions == [AlloChannelReaction(emoji: "❤️", count: 2)])
+  #expect(removed.myReaction == none)
+  #expect(alloReacted(removed, "😂").reactions.map { $0.emoji } == ["❤️", "😂"])
+}
+
+test("following counts the reader; asking to follow a private channel is a request, not a follower") {
+  let channel = alloChannel(try JSON.parse(channelJSON))!
+  let followed = alloFollowed(channel, true)
+  #expect(followed.viewer.following)
+  #expect(followed.followerCount == 1201)
+  #expect(alloFollowed(followed, false).followerCount == 1200)
+  let club = alloFollowed(alloChannel(try JSON.parse(privateJSON))!, true)
+  #expect(club.viewer.requested)
+  #expect(!club.viewer.following)
+  #expect(club.followerCount == 3)
+}
+
+test("handles: 3 to 32 of a–z, 0–9 and _") {
+  #expect(alloChannelHandleValid("news_24"))
+  #expect(!alloChannelHandleValid("ab"))
+  #expect(!alloChannelHandleValid("News"))
+  #expect(!alloChannelHandleValid("a-b-c"))
+  #expect(!alloChannelHandleValid("abcdefghijklmnopqrstuvwxyz0123456"))
+}
+
+/// Allo's API as the test plays it: what was asked, and what it answers (by "METHOD path").
+final class ChannelsWire {
+  var asked: [String] = []
+  var bodies: [String: JSONValue] = [:]
+  var answers: [String: String] = [:]
+  var refuse: [String] = []
+}
+
+func channelsHost(_ wire: ChannelsWire, reader: String? = "me", operated: [String] = []) -> AlloChannelsHost {
+  var host = AlloChannelsHost(readerId: reader, send: { request in
+    let key = "\(request.method) \(request.path)"
+    let query = request.query.keys.sorted().map { "\($0)=\(request.query[$0] ?? "")" }.joined("&")
+    wire.asked.append(query.isEmpty ? key : "\(key)?\(query)")
+    if let body = request.body { wire.bodies[key] = body }
+    if wire.refuse.contains(key) { return AlloChannelsReply(status: 403, text: "{\"error\":{\"code\":\"forbidden\",\"message\":\"Not an admin\"}}") }
+    guard let text = wire.answers[key] else { return AlloChannelsReply(status: 404, text: "") }
+    return AlloChannelsReply(status: 200, text: text)
+  })
+  host.operatedAccounts = { operated }
+  return host
+}
+
+@MainActor
+func followedAndYours() async -> [String] {
+  let wire = ChannelsWire()
+  wire.answers["GET /v1/channels"] = "{\"items\":[\(channelJSON)],\"nextCursor\":null}"
+  wire.answers["GET /v1/channels/admin"] = "{\"items\":[\(privateJSON)]}"
+  let channels = AlloChannels(host: channelsHost(wire, operated: ["o1", "o2"]))
+  await channels.loadFollowed()
+  return wire.asked + [channels.followedPhase.rawValue] + channels.followed.map { $0.handle } + channels.yours.map { $0.handle }
+}
+
+test("the reader's channels: followed, and theirs from the accounts they operate") {
+  #expect(await followedAndYours() == ["GET /v1/channels?followed=1", "GET /v1/channels/admin?accounts=o1,o2", "ready", "news", "club"])
+}
+
+@MainActor
+func discoverSignedOut() async -> [String] {
+  let wire = ChannelsWire()
+  wire.answers["GET /public/channels"] = "{\"items\":[\(channelJSON),\(privateJSON)],\"nextCursor\":\"n2\"}"
+  let channels = AlloChannels(host: channelsHost(wire, reader: none))
+  await channels.loadFollowed()
+  await channels.discover("  ne ")
+  await channels.discoverMore()
+  let following = await channels.setFollowing(channels.discovered[0], true)
+  return wire.asked + channels.discovered.map { $0.handle } + [channels.searched, following ? "followed" : "not signed in"]
+}
+
+test("signed out: Discover reads the public channels (never a private one), and following needs a session") {
+  #expect(await discoverSignedOut() == ["GET /public/channels?q=ne", "GET /public/channels?cursor=n2&q=ne", "news", "ne", "not signed in"])
+}
+
+@MainActor
+func feedJourney() async -> [String] {
+  let wire = ChannelsWire()
+  let admin = channelJSON.replacingOccurrences(of: "\"admin\":false", with: "\"admin\":true")
+  wire.answers["GET /v1/channels/news"] = "{\"channel\":\(admin)}"
+  wire.answers["GET /v1/channels/c1/posts"] = "{\"items\":[\(postJSON)],\"nextCursor\":\"k\"}"
+  wire.answers["POST /v1/channels/c1/posts"] = "{\"post\":{\"id\":\"p9\",\"text\":\"New\",\"publishedAt\":\"2026-12-03T10:00:00Z\"}}"
+  wire.answers["PATCH /v1/channels/c1/posts/p9"] = "{\"post\":{\"id\":\"p9\",\"text\":\"Newer\",\"editedAt\":\"2026-12-03T11:00:00Z\"}}"
+  wire.answers["DELETE /v1/channels/c1/posts/p1"] = ""
+  let channels = AlloChannels(host: channelsHost(wire))
+  let channel = (await channels.open("News"))!
+  await channels.loadFeed(channel)
+  await channels.loadMore(channel)
+  let published = await channels.publish(channel, text: "  New ", media: [AlloChannelMedia(kind: "image", url: "https://cloud.oxy.so/x.jpg", mime: "image/jpeg")])
+  let posted = wire.bodies["POST /v1/channels/c1/posts"]
+  let edited = await channels.edit(channel, channels.posts(channel)[0], text: "Newer")
+  let deleted = await channels.delete(channel, channels.posts(channel)[1])
+  return [
+    channels.channel("news")?.viewer.admin == true ? "admin" : "reader",
+    published && edited && deleted ? "all done" : "failed",
+    posted?["text"]?.string ?? "",
+    posted?["media"]?[0]?["url"]?.string ?? "",
+  ] + channels.posts(channel).map { "\($0.id):\($0.text):\($0.edited)" } + wire.asked
+}
+
+test("an admin's channel: open by handle, the feed and its next page, publish, edit and delete") {
+  #expect(await feedJourney() == [
+    "admin", "all done", "New", "https://cloud.oxy.so/x.jpg", "p9:Newer:true",
+    "GET /v1/channels/news", "GET /v1/channels/c1/posts", "GET /v1/channels/c1/posts?cursor=k",
+    "POST /v1/channels/c1/posts", "PATCH /v1/channels/c1/posts/p9", "DELETE /v1/channels/c1/posts/p1",
+  ])
+}
+
+@MainActor
+func reactions() async -> [String] {
+  let wire = ChannelsWire()
+  wire.answers["GET /v1/channels/news"] = channelJSON
+  wire.answers["GET /v1/channels/c1/posts"] = "[\(postJSON)]"
+  wire.refuse = ["PUT /v1/channels/c1/posts/p1/reaction"]
+  wire.answers["DELETE /v1/channels/c1/posts/p1/reaction"] = "{\"post\":{\"id\":\"p1\",\"text\":\"Hello https://allo.you\",\"reactions\":[{\"emoji\":\"👍\",\"count\":2}],\"myReaction\":null}}"
+  let channels = AlloChannels(host: channelsHost(wire))
+  let channel = (await channels.open("news"))!
+  await channels.loadFeed(channel)
+  let refused = await channels.react(channel, channels.posts(channel)[0], "❤️")
+  let afterRefusal = channels.posts(channel)[0].myReaction ?? "none"
+  let notice = channels.notice ?? ""
+  let removed = await channels.react(channel, channels.posts(channel)[0], none)
+  let post = channels.posts(channel)[0]
+  return [refused ? "sent" : "refused", afterRefusal, notice, removed ? "removed" : "kept", post.myReaction ?? "none", "\(post.reactions[0].count)", wire.bodies["PUT /v1/channels/c1/posts/p1/reaction"]?["emoji"]?.string ?? ""]
+}
+
+test("a reaction shows at once and goes back when the server refuses it") {
+  #expect(await reactions() == ["refused", "👍", "Not an admin", "removed", "none", "2", "❤️"])
+}
+
+@MainActor
+func followAndMute() async -> [String] {
+  let wire = ChannelsWire()
+  wire.answers["GET /v1/channels/news"] = channelJSON
+  wire.answers["GET /v1/channels/club"] = privateJSON
+  wire.answers["POST /v1/channels/c1/follow"] = "{\"channel\":\(channelJSON.replacingOccurrences(of: "\"following\":false", with: "\"following\":true").replacingOccurrences(of: "1200", with: "1201"))}"
+  wire.answers["PUT /v1/channels/c1/mute"] = ""
+  wire.answers["POST /v1/channels/c2/follow"] = ""
+  wire.refuse = ["DELETE /v1/channels/c1/follow"]
+  let channels = AlloChannels(host: channelsHost(wire))
+  let news = (await channels.open("news"))!
+  let club = (await channels.open("club"))!
+  let _ = await channels.setFollowing(news, true)
+  let _ = await channels.setMuted(channels.channel("news")!, true)
+  let unfollowed = await channels.setFollowing(channels.channel("news")!, false)
+  let _ = await channels.setFollowing(club, true)
+  let n = channels.channel("news")!
+  let c = channels.channel("club")!
+  return [
+    "\(n.viewer.following)", "\(n.viewer.muted)", "\(n.followerCount)", unfollowed ? "left" : "stayed",
+    "\(c.viewer.requested)", "\(c.viewer.following)", channels.canRead(c) ? "reads" : "locked",
+    channels.followed.map { $0.handle }.joined(","),
+    wire.bodies["PUT /v1/channels/c1/mute"]?["muted"]?.bool == true ? "muted sent" : "no body",
+  ]
+}
+
+test("follow, mute, an unfollow the server refuses, and a private channel's request") {
+  #expect(await followAndMute() == ["true", "true", "1201", "stayed", "true", "false", "locked", "club,news", "muted sent"])
+}
+
+@MainActor
+func privateFeed() async -> [String] {
+  let wire = ChannelsWire()
+  wire.answers["GET /v1/channels/club"] = privateJSON.replacingOccurrences(of: "\"url\":null", with: "\"url\":null,\"viewer\":{\"following\":true}")
+  var published: [String] = []
+  var host = channelsHost(wire)
+  host.privateFeed = AlloPrivateChannelFeed(
+    posts: { channel in [AlloChannelPost(id: "e1", channelId: channel.id, text: "sealed")] },
+    load: { _ in published.append("synced") },
+    publish: { _, text in
+      published.append(text)
+      return true
+    },
+    react: { _, post, emoji in
+      published.append("\(post.id)\(emoji ?? "")")
+      return true
+    },
+  )
+  let channels = AlloChannels(host: host)
+  let club = (await channels.open("club"))!
+  await channels.loadFeed(club)
+  let _ = await channels.publish(club, text: "hi", media: [])
+  let _ = await channels.react(club, channels.posts(club)[0], "👍")
+  return [channels.canRead(club) ? "reads" : "locked"] + channels.posts(club).map { $0.text } + published + wire.asked
+}
+
+test("a private channel's posts come from the host's device, never from the API") {
+  #expect(await privateFeed() == ["reads", "sealed", "synced", "hi", "e1👍", "GET /v1/channels/club"])
+}
