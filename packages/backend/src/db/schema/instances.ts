@@ -67,6 +67,11 @@ export const clientInstances = pgTable(
     /** Dedicated native call channel; APNs VoIP tokens cannot receive ordinary alerts. */
     callPushProvider: text({ enum: PUSH_PROVIDERS }),
     callPushToken: text(),
+    /**
+     * The Oxy application an app assertion proved runs this instance (ADR 0003, 3.1): set only by `POST /v1/devices`,
+     * from the verified assertion, never from a body. Null for an instance of the retired enrollment flow.
+     */
+    clientApplicationId: text(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

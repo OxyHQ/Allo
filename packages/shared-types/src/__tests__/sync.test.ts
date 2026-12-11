@@ -108,6 +108,7 @@ describe('socket events', () => {
       [
         'call.incoming',
         'call.updated',
+        'device.added',
         'history.offer',
         'instance.approved',
         'instance.revoked',
@@ -162,6 +163,7 @@ describe('socket events', () => {
       'sync.nudge': (p) => void p.conversationId,
       'instance.approved': (p) => void p.instanceId,
       'instance.revoked': (p) => void p.instanceId,
+      'device.added': (p) => void p.applicationId,
       'keypackages.low': (p) => void p.available.toFixed(),
       typing: (p) => void p.ciphertext,
       presence: (p) => void p.online,

@@ -21,6 +21,7 @@ import {
   markLeafRemoved,
 } from '../../db/platform/conversationRepository';
 import { appendControlEvent } from '../../db/platform/eventRepository';
+import { appendDeviceDirectoryUpdate } from '../../db/platform/deviceDirectoryRepository';
 import {
   activateInstance,
   clearPushToken,
@@ -98,7 +99,7 @@ export async function registerInstance(
  * transaction has committed, so a nudged client that syncs at once sees the
  * instance in the account's listing.
  */
-async function nudgeConversationsAwaitingAccount(
+export async function nudgeConversationsAwaitingAccount(
   accountId: string,
   db: AlloDatabase,
 ): Promise<void> {
@@ -250,6 +251,21 @@ export async function revokeInstance(
   const nudges = new Map<string, string[]>();
   const row = await db.transaction(async (tx) => {
     const revoked = await revokeInstanceRow(target.id, tx);
+    // A device of the new system leaves the account's directory too (ADR 0003, 3.3), in the same transaction.
+    if (target.clientApplicationId && target.transferPublicKey) {
+      await appendDeviceDirectoryUpdate(
+        {
+          accountId: target.accountId,
+          instanceId: target.id,
+          action: 'revoked',
+          applicationId: target.clientApplicationId,
+          platform: target.platform,
+          signingPublicKey: target.signingPublicKey,
+          transferPublicKey: target.transferPublicKey,
+        },
+        tx,
+      );
+    }
     for (const conversationId of conversationIds) {
       await markLeafRemoved(conversationId, target.id, null, tx);
       const appended = await appendControlEvent(

@@ -42,6 +42,7 @@ import { getRuntimeHealthState } from './runtime/health';
 import { createBlobBodyParser, createBlobUploadHandler } from './routes/v1/blobs';
 import { createTeamAccessRoutes } from './routes/v1/managedTeams';
 import { createV1Router } from './routes/v1';
+import type { DeviceServiceDeps } from './services/platform/deviceService';
 import { AlloHttpError, STATUS_BY_CODE } from './utils/httpErrors';
 import { logger } from './utils/logger';
 
@@ -86,6 +87,8 @@ export interface CreateAppDependencies {
   /** `select 1` against the pool; false when it cannot be reached. */
   checkPostgres: () => Promise<boolean>;
   blobMaxBytes: number;
+  /** `POST /v1/devices`'s assertion check and first-party list; Oxy's JWKS and `ALLO_DEVICE_APPLICATION_IDS` when absent. */
+  devices?: DeviceServiceDeps;
 }
 
 function healthRoutes(checkPostgres: () => Promise<boolean>): Router {
@@ -219,7 +222,7 @@ export function createApp(deps: CreateAppDependencies): Express {
   app.use(
     '/v1',
     ...(deps.v1Auth ?? [deps.auth]),
-    createV1Router({ instanceAuth: deps.instanceAuth }),
+    createV1Router({ instanceAuth: deps.instanceAuth, devices: deps.devices }),
   );
 
   app.get('/', (_req, res) => {

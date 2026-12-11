@@ -5,6 +5,7 @@
  * the client never sees as a number: the cursor is base64url of its decimal
  * form, and a client stores it, hands it back, and compares nothing.
  */
+import { deviceAddedEventSchema } from './devices';
 import { z } from 'zod';
 import {
   presenceHeartbeatEventSchema,
@@ -156,6 +157,7 @@ export const SERVER_TO_CLIENT_EVENTS = {
   'sync.nudge': syncNudgeEventSchema,
   'instance.approved': instanceApprovedEventSchema,
   'instance.revoked': instanceRevokedEventSchema,
+  'device.added': deviceAddedEventSchema,
   'keypackages.low': keyPackagesLowEventSchema,
   typing: typingEventSchema,
   presence: presenceEventSchema,

@@ -37,6 +37,8 @@ export interface InsertInstanceInput {
   transferPublicKey: string;
   status: InstanceStatus;
   enrollmentChallenge: string | null;
+  /** The verified Oxy application of a device (`POST /v1/devices`); absent for the retired flow. */
+  clientApplicationId?: string | null;
 }
 
 export async function insertInstance(
@@ -56,6 +58,7 @@ export async function insertInstance(
       transferPublicKey: input.transferPublicKey,
       status: input.status,
       enrollmentChallenge: input.enrollmentChallenge,
+      clientApplicationId: input.clientApplicationId ?? null,
       enrolledAt: input.status === 'active' ? now : null,
       lastSeenAt: now,
     })

@@ -25,6 +25,7 @@ import {
   type Platform,
   type RegisterInstanceResponse,
   type SyncNudgeEvent,
+  type DeviceAddedEvent,
 } from '@allo/shared-types';
 import { createApp, type CreateAppDependencies } from '../../app';
 import { oxy } from '../../oxy';
@@ -51,6 +52,7 @@ export const fakeOxyAuth: RequestHandler = (req, res, next) => {
   }
   req.headers.authorization ??= `Bearer ${registerFixtureActor(userId)}`;
   Reflect.set(req, 'userId', userId);
+  Reflect.set(req, 'sessionId', `session-${userId}`);
   Reflect.set(req, 'user', { id: userId });
   next();
 };
@@ -61,6 +63,7 @@ export interface RecordedRealtime extends Realtime {
   nudges: { instanceIds: string[]; event: SyncNudgeEvent }[];
   approved: string[];
   revoked: { accountId: string; instanceId: string }[];
+  devicesAdded: { accountId: string; event: DeviceAddedEvent }[];
   low: { instanceId: string; available: number }[];
   historyOffers: { instanceId: string; offerId: string }[];
   statusPosts: { instanceId: string; statusId: string }[];
@@ -78,6 +81,7 @@ export function recordedRealtime(): RecordedRealtime {
     nudges: [],
     approved: [],
     revoked: [],
+    devicesAdded: [],
     low: [],
     historyOffers: [],
     statusPosts: [],
@@ -94,6 +98,9 @@ export function recordedRealtime(): RecordedRealtime {
     },
     instanceRevoked(accountId, event) {
       r.revoked.push({ accountId, instanceId: event.instanceId });
+    },
+    deviceAdded(accountId, event) {
+      r.devicesAdded.push({ accountId, event });
     },
     keyPackagesLow(instanceId, event) {
       r.low.push({ instanceId, available: event.available });
@@ -126,6 +133,7 @@ export function recordedRealtime(): RecordedRealtime {
     },
     reset() {
       r.nudges = [];
+      r.devicesAdded = [];
       r.approved = [];
       r.revoked = [];
       r.low = [];

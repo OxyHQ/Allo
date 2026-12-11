@@ -500,3 +500,20 @@ packages (about 2 KB each), which dominate its size.
   ("ENGINE-PROBE: engine ok") in Chrome on the Pixel 10 Pro (the `.wasm` from the web build) and as a debug APK on the
   same Pixel (`liballo_engine.so` from `lib/arm64-v8a`, loaded by the app). The probe was uninstalled afterwards. iOS:
   CI builds the probe for the simulator with the xcframework linked (nothing iOS on the owner's Mac).
+
+### 2026-12-11: phase 2, milestone 2 (first part): devices register themselves
+
+- `POST /v1/devices` (additive): the Oxy session plus an Oxy app assertion (`X-Oxy-App-Assertion`, verified with
+  `verifyAppAssertion` against the request's own session) of an app in `ALLO_DEVICE_APPLICATION_IDS`. The device is an
+  instance in the `allo` space, **active at once** (B1), its verified app in `client_instances.client_application_id`.
+- The same transaction appends it to `device_directory_updates` (migration `0013`, phase `pre`): the ordered, append-only
+  changes of each account's device list, each waiting for the Key Transparency epoch that publishes it (B2).
+- Every socket of the account hears `device.added` (the alert after the fact, 3.3). Removal is the existing
+  `DELETE /v1/instances/:id` (re-key of every conversation), which now records `revoked` in the directory too.
+- Tests: `devices.realdb.test.ts` (active at once, the directory row, the alert, refusals without an assertion, for an
+  unlisted app, another session or another person, the duplicate key, removal); they run on every push to `bloom`
+  in the new `bloom-backend.yml` (the same Postgres suite as `ci.yml`, which runs only for `main` and pull requests).
+- Owner input: the Oxy application ids of Allo's apps and Mention for `ALLO_DEVICE_APPLICATION_IDS` (empty refuses
+  every registration).
+- Next: the Key Transparency directory itself (`akd`, publishing these rows in signed epochs, with the lookup,
+  history and audit routes) and the engine's verifier.

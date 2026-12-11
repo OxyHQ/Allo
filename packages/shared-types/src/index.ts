@@ -12,6 +12,9 @@ export * from './common';
 // Client instances and enrollment
 export * from './instances';
 
+// Devices of the new system: registered by the Oxy session and an app assertion (ADR 0003)
+export * from './devices';
+
 // Request signing headers and message
 export * from './requestSigning';
 
