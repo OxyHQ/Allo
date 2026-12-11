@@ -3,10 +3,13 @@
  * the shell (`not_found_handling = "none"` in `wrangler.toml`), so:
  *
  * - `/` is the one public page: the shell with the home head and text (`home.js`).
+ * - `/ch/<handle>` and `/ch/<handle>/<postId>` are a standard channel's public
+ *   pages, rendered here from the API (`channel.js`, ADR 0004).
  * - A screen of the app is the shell, 200, `noindex`: all of them need sign-in.
  * - A real file (`robots.txt`, a bundle, an icon) is the assets binding's answer.
  * - Everything else is a 404 page that is not the app.
  */
+import { matchChannelPath, renderChannel } from './channel.js';
 import { renderHome } from './home.js';
 
 /**
@@ -73,6 +76,9 @@ export async function serveSite(request, env) {
   const { method } = request;
   if (method !== 'GET' && method !== 'HEAD') return env.ASSETS.fetch(request);
   const { pathname } = new URL(request.url);
+
+  const channel = matchChannelPath(pathname);
+  if (channel) return renderChannel(request, env, channel);
 
   if (pathname === '/') {
     const shell = await readShell(request, env);

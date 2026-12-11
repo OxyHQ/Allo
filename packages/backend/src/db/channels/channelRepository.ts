@@ -323,10 +323,12 @@ export async function insertChannelPost(
     .onConflictDoNothing()
     .returning();
   if (row) {
+    const at = row.publishedAt.toISOString();
     await db
       .update(channels)
       .set({
-        lastPostAt: sql`greatest(coalesce(${channels.lastPostAt}, ${row.publishedAt}), ${row.publishedAt})`,
+        // A raw Date is not a driver value: pass the ISO text, typed (as `revokeInstance` does).
+        lastPostAt: sql`greatest(coalesce(${channels.lastPostAt}, ${at}::timestamptz), ${at}::timestamptz)`,
       })
       .where(eq(channels.id, input.channelId));
     return { post: row, created: true };

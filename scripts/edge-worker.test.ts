@@ -264,3 +264,116 @@ test('hashed assets are immutable for a year, and a missing one is an uncached 4
   expect(response.status).toBe(404);
   expect(response.headers.get('Cache-Control')).toBe('no-store');
 });
+
+// A standard channel's public pages (`worker/channel.js`, ADR 0004): rendered from the API's public reads.
+
+const CHANNEL = {
+  id: '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',
+  handle: 'oxy_news',
+  name: 'Oxy <News>',
+  description: 'What we ship. https://oxy.so',
+  avatarUrl: 'https://cloud.oxy.so/f/avatar',
+  kind: 'standard',
+  ownerAccountId: '6a2f851751b784a86fd0e92b',
+  followerCount: 1234,
+  state: 'live',
+  lastPostAt: '2026-12-10T10:00:00.000Z',
+  createdAt: '2026-12-01T10:00:00.000Z',
+  url: 'https://allo.you/ch/oxy_news',
+};
+const POST = {
+  id: '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c',
+  channelId: CHANNEL.id,
+  text: 'Channels are here <b>now</b>\nRead https://allo.you/blog.',
+  media: [
+    {
+      kind: 'image',
+      url: 'https://cloud.oxy.so/f/pic',
+      mime: 'image/jpeg',
+      width: 800,
+      height: 600,
+    },
+  ],
+  publishedAt: '2026-12-10T10:00:00.000Z',
+  editedAt: null,
+  state: 'live',
+  reactions: [{ emoji: '🔥', count: 12 }],
+  myReaction: null,
+  url: `https://allo.you/ch/oxy_news/0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c`,
+};
+
+async function serveChannel(path: string, answer: (url: string) => Response) {
+  const worker = (await import(entry)).default;
+  const asked: string[] = [];
+  let assetCalls = 0;
+  const response: Response = await worker.fetch(new Request(`https://allo.you${path}`), {
+    ASSETS: {
+      fetch: async () => {
+        assetCalls += 1;
+        return new Response(SHELL);
+      },
+    },
+    ALLO_API_FETCH: async (url: string) => {
+      asked.push(url);
+      return answer(url);
+    },
+  });
+  return { response, body: await response.text(), asked, assetCalls };
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+test('a channel page is server-rendered, indexable, escaped, with its previews and no app shell', async () => {
+  const { response, body, asked, assetCalls } = await serveChannel('/ch/Oxy_News', () =>
+    json({ channel: CHANNEL, items: [POST], nextCursor: 'abc' }),
+  );
+  expect(asked).toEqual(['https://api.allo.you/public/channels/oxy_news/posts']);
+  expect(assetCalls).toBe(0);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('X-Robots-Tag')).toBeNull();
+  expect(response.headers.get('Cache-Control')).toContain('public');
+  expect(body).toContain('<link rel="canonical" href="https://allo.you/ch/oxy_news">');
+  expect(body).toContain('<meta property="og:image" content="https://cloud.oxy.so/f/avatar">');
+  expect(body).toContain('Oxy &lt;News&gt;');
+  expect(body).not.toContain('<News>');
+  expect(body).toContain('&lt;b&gt;now&lt;/b&gt;');
+  expect(body).toContain('<a href="https://allo.you/blog" rel="nofollow ugc noopener">');
+  expect(body).toContain('1,234 followers');
+  expect(body).toContain('🔥 12');
+  expect(body).toContain('"@type":"ProfilePage"');
+  expect(body).toContain('?cursor=abc');
+  expect(body).not.toContain('<script defer');
+});
+
+test('a post page is the permalink: article tags, its image, its date', async () => {
+  const { response, body, asked } = await serveChannel(`/ch/oxy_news/${POST.id}`, () =>
+    json({ channel: CHANNEL, post: POST }),
+  );
+  expect(asked).toEqual([`https://api.allo.you/public/channels/oxy_news/posts/${POST.id}`]);
+  expect(response.status).toBe(200);
+  expect(body).toContain(`<link rel="canonical" href="${POST.url}">`);
+  expect(body).toContain('<meta property="og:type" content="article">');
+  expect(body).toContain('<meta property="og:image" content="https://cloud.oxy.so/f/pic">');
+  expect(body).toContain('"@type":"SocialMediaPosting"');
+  expect(body).toContain('"datePublished":"2026-12-10T10:00:00.000Z"');
+});
+
+test('a private or missing channel is a 404, a deleted one 410, an API failure 502; none is indexed', async () => {
+  for (const [status, expected] of [
+    [404, 404],
+    [410, 410],
+    [500, 502],
+  ] as const) {
+    const { response } = await serveChannel('/ch/secret_room', () => json({ error: {} }, status));
+    expect(response.status).toBe(expected);
+    expect(response.headers.get('X-Robots-Tag')).toBe('noindex');
+  }
+});
+
+test('only well-formed channel paths reach the API', async () => {
+  for (const path of ['/ch/ab', '/ch/has-dash', '/ch/ok_handle/x', '/ch/ok_handle/a/b']) {
+    const { asked } = await serveChannel(path, () => json({}));
+    expect(asked).toEqual([]);
+  }
+});
