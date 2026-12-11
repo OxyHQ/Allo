@@ -7,8 +7,9 @@ name: Android release
 # `android-native-v<version>`. It runs ONLY when someone dispatches it: a push to main never uploads to Play.
 # oxy docs/engineering/build-and-deploy.md#native-android-releases.
 #
-# The app packs Allo's engine (`liballo_engine.so` per ABI, packages/engine/scripts/build-android.sh), which the build machine
-# must build before the Bloom build, as Mention's release needs it too.
+# The app is a bloom.json app: oxy's workflow checks it out at `Allo` with the repositories its bloom.json reads by path beside it
+# (Bloom, oxy), builds the compiler from that Bloom and the engine's `liballo_engine.so` per ABI (OxyHQ/oxy#2561), then
+# `bloom build android --store`.
 
 on:
   workflow_dispatch:
@@ -30,6 +31,7 @@ jobs:
     uses: OxyHQ/oxy/.github/workflows/android-release.yml@main
     with:
       app-dir: packages/frontend
+      checkout-path: Allo
       builder: bloom-native
       tag-prefix: android-native
       play-track: ${{ inputs.native-track || 'internal' }}
