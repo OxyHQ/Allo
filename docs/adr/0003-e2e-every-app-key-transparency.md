@@ -484,3 +484,19 @@ packages (about 2 KB each), which dominate its size.
   the realms and the history log of the first draft are gone.
 - B1–B4 are restated for this model (8.2): no `pending` and no approval (B1), the KT log as the root (B2), no phrase
   backup and no PIN (B3), recovery by removing devices (B4). B5 and B6 are unchanged.
+
+### 2026-12-11: phase 2, milestone 1: the engine packed into Bloom apps
+
+- **Bloom** (`ca6d060980` on `bloom`): a native module ships prebuilt libraries. `android/jniLibs/<abi>/*.so`
+  goes to the app's `src/main/jniLibs` (Gradle packs it per ABI); `ios/<Lib>.xcframework` becomes a Swift package
+  binary target linked into each module that imports the native module; `bloom dev web` serves `.wasm` as
+  `application/wasm`. On the web nothing else was needed: `@allo/engine` imports its `.wasm` as a file asset, which
+  `bloom build web` emits beside the chunks.
+- **Allo**: `build-android.sh` and `build-ios.sh` drop their outputs into `AlloEngine`'s module folders (not committed);
+  the `.so` is linked with 16 KB pages (without it Android 15+ shows "Android App Compatibility" over the app); the iOS
+  module answers the extern calls by bare names, as Kotlin does; `MlsEngine.encrypt(plaintext:)` is `encryptBytes`
+  (Kotlin cannot overload on a label).
+- **Proved on devices**: `packages/engine/probe`, a one-screen probe app, ran two engines and a message across them
+  ("ENGINE-PROBE: engine ok") in Chrome on the Pixel 10 Pro (the `.wasm` from the web build) and as a debug APK on the
+  same Pixel (`liballo_engine.so` from `lib/arm64-v8a`, loaded by the app). The probe was uninstalled afterwards. iOS:
+  CI builds the probe for the simulator with the xcframework linked (nothing iOS on the owner's Mac).

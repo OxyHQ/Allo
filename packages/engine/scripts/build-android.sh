@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The engine for Android: `liballo_engine.so` per ABI (arm64-v8a, armeabi-v7a, x86_64) into
-# `android-libs/<abi>/` (not committed), with the NDK's clang as linker. `--bench` also builds the
+# `android-libs/<abi>/` and into the Bloom native module's `jniLibs` (bloom/modules/AlloEngine/android/
+# jniLibs/<abi>/, which `bloom build android` packs into the app), with the NDK's clang as linker.
+# Neither is committed. `--bench` also builds the
 # device bench (`allo-engine-bench`) for arm64-v8a. Needs ANDROID_NDK_HOME (or the SDK's ndk/<ver>)
 # and the three Rust targets.
 set -euo pipefail
@@ -18,12 +20,16 @@ export CC_aarch64_linux_android="$bin/aarch64-linux-android$api-clang"
 export CC_armv7_linux_androideabi="$bin/armv7a-linux-androideabi$api-clang"
 export CC_x86_64_linux_android="$bin/x86_64-linux-android$api-clang"
 export AR="$bin/llvm-ar"
+# 16 KB pages (Android 15+ devices, required by Google Play): every LOAD segment aligned to 16 KB, or
+# the system shows "Android App Compatibility" over the app.
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-Wl,-z,max-page-size=16384"
 cd "$here"
 for pair in aarch64-linux-android:arm64-v8a armv7-linux-androideabi:armeabi-v7a x86_64-linux-android:x86_64; do
   triple="${pair%%:*}"; abi="${pair##*:}"
   cargo rustc --lib --release --target "$triple" --crate-type cdylib
-  mkdir -p "android-libs/$abi"
+  mkdir -p "android-libs/$abi" "bloom/modules/AlloEngine/android/jniLibs/$abi"
   cp "$target/$triple/release/liballo_engine.so" "android-libs/$abi/"
+  cp "$target/$triple/release/liballo_engine.so" "bloom/modules/AlloEngine/android/jniLibs/$abi/"
   raw=$(wc -c < "android-libs/$abi/liballo_engine.so" | tr -d ' ')
   gz=$(gzip -9 -c "android-libs/$abi/liballo_engine.so" | wc -c | tr -d ' ')
   echo "$abi liballo_engine.so: $raw bytes ($gz gzip -9, about what the APK's deflate stores)"

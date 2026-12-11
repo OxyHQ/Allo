@@ -1,0 +1,13 @@
+import Routes
+
+/// Any address the app has no screen for.
+struct NotFoundScreen: View {
+  var body: some View {
+    VStack(alignment: .leading, spacing: .md) {
+      Text("This screen does not exist.").font(.title1).weight(.semibold)
+      NavigationLink(Route.home) { Text("Go to the first screen") }
+    }
+    .padding(.lg)
+    .frame(width: .full)
+  }
+}

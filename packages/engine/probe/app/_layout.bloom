@@ -1,0 +1,9 @@
+/// The view around every screen of `app/`: what they all share goes here. A top `_layout.bloom` without `content` is
+/// the app's root view instead, and draws the stack itself (`NavigationStack(root: Route.home) { route in RouteScreen(route: route) }`).
+struct RootLayout: View {
+  let content: View
+
+  var body: some View {
+    VStack(spacing: .none) { content }.frame(width: .full, minHeight: .full)
+  }
+}

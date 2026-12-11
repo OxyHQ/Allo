@@ -300,7 +300,7 @@ public struct MlsEngine: Equatable {
   }
 
   /// Encrypts `plaintext` (base64 bytes) as an application message: the ciphertext.
-  public func encrypt(_ groupId: String, plaintext: String) async throws -> String {
+  public func encryptBytes(_ groupId: String, plaintext: String) async throws -> String {
     let request = EncryptRequest(op: "encrypt", groupId: groupId, plaintext: plaintext, text: none)
     let reply = try JSON.decode(TextReply.self, from: try await self.call(JSON.encode(EncryptRequest.self, request)))
     guard let ok = reply.ok else { throw failed(reply.error) }

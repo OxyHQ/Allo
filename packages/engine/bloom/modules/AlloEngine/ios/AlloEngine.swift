@@ -1,8 +1,8 @@
 // The Swift of `extern native "AlloEngine"` (modules/AlloEngine/AlloEngine.bloom): engines by handle over the C ABI
 // of the engine's static library (`packages/engine/include/allo_engine.h`, built for iOS as an xcframework by
-// `packages/engine/scripts/build-ios.sh`). The C functions are declared here by their symbol names, so the module
-// needs no bridging header; the xcframework is linked by the app's build (a Bloom gap: `bloom build ios` does not
-// link a prebuilt library yet, ADR 0003 phase 2). Calls run on one serial actor per engine pool, off the main thread.
+// `packages/engine/scripts/build-ios.sh` into this folder). The C functions are declared here by their symbol names, so
+// the module needs no bridging header; `bloom build ios` links the xcframework into every module that imports
+// `AlloEngine`. Calls run on one actor, off the main thread.
 import Foundation
 
 @_silgen_name("allo_engine_new") private func allo_engine_new() -> OpaquePointer?
@@ -52,10 +52,11 @@ actor AlloEngines {
   }
 }
 
-/// The module's implementation, registered at launch (`AlloEngineNativeModule.shared = AlloEngineModule()`).
-struct AlloEngineModule: AlloEngineNative {
-  func engineCreate() async throws -> Int { try await AlloEngines.shared.create() }
-  func engineFromState(_ state: String) async throws -> Int { try await AlloEngines.shared.fromState(state) }
-  func engineHandle(_ handle: Int, _ request: String) async throws -> String { await AlloEngines.shared.handle(handle, request) }
-  func engineFree(_ handle: Int) async throws -> Bool { await AlloEngines.shared.free(handle) }
+// The functions the program's `extern native "AlloEngine"` calls answer, by their bare names (as Kotlin's top-level
+// functions do on Android): `bloom build ios` copies this file into each module that imports the native module.
+nonisolated func engineCreate() async throws -> Int { try await AlloEngines.shared.create() }
+nonisolated func engineFromState(_ state: String) async throws -> Int { try await AlloEngines.shared.fromState(state) }
+nonisolated func engineHandle(_ handle: Int, _ request: String) async throws -> String {
+  await AlloEngines.shared.handle(handle, request)
 }
+nonisolated func engineFree(_ handle: Int) async throws -> Bool { await AlloEngines.shared.free(handle) }

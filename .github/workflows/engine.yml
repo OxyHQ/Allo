@@ -89,6 +89,15 @@ jobs:
         run: |
           bloom check
           bloom test
+      - name: The probe app packs the engine for the web and Android
+        working-directory: Allo/packages/engine/probe
+        run: |
+          bloom build web
+          ls .bloom/dist/web | grep -E '^allo_engine_bg-.*\.wasm$'
+          mkdir -p ../bloom/modules/AlloEngine/android/jniLibs/arm64-v8a
+          printf 'probe' > ../bloom/modules/AlloEngine/android/jniLibs/arm64-v8a/liballo_engine.so
+          bloom build android --generate
+          test -f .bloom/native/android/app/src/main/jniLibs/arm64-v8a/liballo_engine.so
 
   android:
     name: Android .so (three ABIs)
@@ -133,29 +142,22 @@ jobs:
       - name: Build
         working-directory: packages/engine
         run: ./scripts/build-ios.sh | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: The Swift module compiles against the library
-        working-directory: packages/engine
+      - uses: actions/checkout@v7
+        with:
+          repository: OxyHQ/Bloom
+          ref: bloom
+          path: Bloom
+          persist-credentials: false
+      - name: Build the Bloom compiler
+        working-directory: Bloom
         run: |
-          # The protocol the Bloom backend generates from `extern native "AlloEngine"`, so swiftc checks the module.
-          cat > /tmp/AlloEngineNative.swift <<'SWIFT'
-          protocol AlloEngineNative: Sendable {
-            func engineCreate() async throws -> Int
-            func engineFromState(_ state: String) async throws -> Int
-            func engineHandle(_ handle: Int, _ request: String) async throws -> String
-            func engineFree(_ handle: Int) async throws -> Bool
-          }
-          @main struct Probe {
-            static func main() async throws {
-              let m = AlloEngineModule()
-              let h = try await m.engineCreate()
-              let reply = try await m.engineHandle(h, #"{"op":"createIdentity","accountId":"a","instanceId":"1"}"#)
-              precondition(reply.contains("signingPublicKey"), reply)
-              _ = try await m.engineFree(h)
-              print("Swift over the C ABI: ok")
-            }
-          }
-          SWIFT
-          cargo rustc --release --features capi --lib --crate-type staticlib
-          xcrun swiftc -parse-as-library -O bloom/modules/AlloEngine/ios/AlloEngine.swift /tmp/AlloEngineNative.swift \
-            -L target/release -lallo_engine -o /tmp/allo-engine-swift-probe
-          /tmp/allo-engine-swift-probe
+          cargo build -p bloomc --bin bloom --locked --release
+          echo "$PWD/target/release" >> "$GITHUB_PATH"
+      - name: The probe app links the engine on iOS (simulator build)
+        working-directory: packages/engine/probe
+        run: |
+          bloom build ios --generate
+          cd .bloom/native/ios
+          grep -q 'binaryTarget(name: "AlloEngineBinary"' Package.swift
+          xcodebuild -project EngineProbe.xcodeproj -scheme EngineProbe -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -n 20

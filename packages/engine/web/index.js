@@ -1,8 +1,10 @@
 // The engine on the web, as Bloom's binding module `AlloEngineWeb` calls it
 // (`bloom/bindings/AlloEngineWeb`): engines by handle, each call one JSON request and reply
-// (`src/api.rs`). The `.wasm` is `pkg/` (`bun run build:wasm`): fetched beside this file in a
-// browser, read from disk under Node or Bun (the Bloom tests).
+// (`src/api.rs`). The `.wasm` is `pkg/` (`bun run build:wasm`), imported as a file asset: `bloom build
+// web` (Bun's bundler) emits it beside the chunks and this resolves its URL from the chunk's; under Bun
+// (the Bloom tests, the bench) the import is the file's path and its bytes are read from disk.
 import init, { AlloEngine } from '../pkg/allo_engine.js';
+import wasmAsset from '../pkg/allo_engine_bg.wasm' with { type: 'file' };
 
 let ready;
 const engines = new Map();
@@ -10,7 +12,9 @@ let next = 1;
 
 function load() {
   if (!ready) {
-    const url = new URL('../pkg/allo_engine_bg.wasm', import.meta.url);
+    const url = wasmAsset.startsWith('/')
+      ? new URL(`file://${wasmAsset}`)
+      : new URL(wasmAsset, import.meta.url);
     ready =
       url.protocol === 'file:'
         ? import('node:fs/promises')

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://unpkg.com/@oxy.so/bloom-language-compiler/schema/bloom.schema.json",
+  "name": "EngineProbe",
+  // The engine's packaging probe (ADR 0003 phase 2): one screen that runs two engines through AlloEngine's MlsEngine and
+  // shows "ENGINE-PROBE: engine ok". CI builds it for the web (the .wasm asset), Android (the .so in jniLibs) and iOS (the
+  // xcframework linked); on a device it proves the engine loads and works. Not an app anyone ships.
+  "app": {
+    "id": "you.allo.engineprobe",
+    "version": "1.0.0",
+    "displayName": "EngineProbe",
+    "platforms": { "android": 26, "ios": 17, "web": true },
+  },
+  "dependencies": {
+    "Bloom": "3.0.0",
+    "AlloEngine": { "path": "../bloom" },
+  },
+}

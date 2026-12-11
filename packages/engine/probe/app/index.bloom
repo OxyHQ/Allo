@@ -1,0 +1,33 @@
+import MlsEngine
+
+/// Probe: two engines, a group, a message across them.
+struct HomeScreen: View {
+  @State var status = "starting"
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .md) {
+      Text("allo-engine probe").font(.title1).weight(.semibold)
+      Text(status)
+    }
+    .padding(.lg)
+    .frame(width: .full)
+    .task {
+      do {
+        let alice = try await MlsEngine.create()
+        let _ = try await alice.createIdentity(accountId: "alice", instanceId: "a1")
+        let bob = try await MlsEngine.create()
+        let _ = try await bob.createIdentity(accountId: "bob", instanceId: "b1")
+        try await alice.createGroup("cHJvYmU=")
+        let packages = try await bob.keyPackages(1)
+        let commit = try await alice.commit("cHJvYmU=", add: [packages[0].wire])
+        let _ = try await alice.mergePending("cHJvYmU=")
+        let _ = try await bob.joinWelcome(commit.welcome ?? "")
+        let sealed = try await alice.encrypt("cHJvYmU=", text: "engine ok")
+        let opened = try await bob.process("cHJvYmU=", message: sealed)
+        status = "ENGINE-PROBE: " + (opened.text ?? "no text")
+      } catch {
+        status = "ENGINE-PROBE: failed"
+      }
+    }
+  }
+}

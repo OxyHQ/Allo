@@ -1,2 +1,5 @@
 # Local compiler cache and extracted standard library
 /.bloom/
+# The engine's prebuilt libraries (packages/engine/scripts/build-android.sh, build-ios.sh): build outputs.
+/modules/AlloEngine/android/jniLibs/
+/modules/AlloEngine/ios/*.xcframework/
