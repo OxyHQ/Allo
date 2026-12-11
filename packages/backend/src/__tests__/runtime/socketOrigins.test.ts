@@ -45,8 +45,14 @@ async function handshake(origin?: string) {
   };
 }
 
-it('admits Allo and the Oxy apex family, and a client that sends no Origin', async () => {
-  for (const origin of ['https://allo.you', 'https://accounts.oxy.so', 'https://oxy.so']) {
+it("admits Allo, Mention's web and the Oxy apex family, and a client that sends no Origin", async () => {
+  for (const origin of [
+    'https://allo.you',
+    'https://mention.org',
+    'https://beta.mention.org',
+    'https://accounts.oxy.so',
+    'https://oxy.so',
+  ]) {
     const answer = await handshake(origin);
     expect(answer.status).toBe(200);
     expect(answer.allowOrigin).toBe(origin);
@@ -58,6 +64,7 @@ it('refuses every other browser origin', async () => {
   for (const origin of [
     'https://evil.example',
     'https://allo.you.evil.example',
+    'https://mention.org.evil.example',
     'http://accounts.oxy.so',
     'https://a.b.oxy.so',
     'null',
