@@ -163,22 +163,30 @@ group, and says so in its screen). Listed in `threat-model.md` §5.
 The owner's single Mention channel moves to an Allo standard channel owned by the same Oxy account. The script lives in
 Mention (`packages/backend/src/scripts/moveChannelToAllo.ts`) because Mention's database is the source.
 
-1. **Dry run** (default): read the channel account's posts (oldest first; replies and boosts excluded), print what each
-   becomes (text, links, media to copy or re-link) and the counts. Nothing written anywhere.
-2. **Run** (`--apply`, only when Allo channels are live in production and the owner says go): create or find the Allo
-   channel; for each post `POST /v1/channels/:id/posts` with `sourceRef = mention:<postId>` and `publishedAt` = the
-   post's original date, as an operator of the account (idempotent: a rerun answers the same posts). Media already on
-   Oxy Cloud is re-linked by URL; anything else is copied to Oxy storage first.
-3. Each success is a row of Mention's `channel_moves` mapping (`mention_post_id` → `allo_channel_handle`,
-   `allo_post_id`, `moved_at`), written before the delete.
-4. **Delete** the moved posts from Mention (`--delete`, a separate pass, only for posts with a mapping row).
-5. **Redirect**: Mention's backend and edge answer `GET /p/<id>` (on `mention.earth` and its alias `mention.org`) with `301 https://allo.you/ch/<handle>/<alloPostId>`
-   for every mapped id, forever (the table is never pruned).
-6. **Report**: a JSON file (posts read, moved, skipped with reason, deleted, media copied) per pass.
-7. **Rollback**: before step 4 nothing is lost (delete the Allo posts by their `sourceRef`, drop the rows). After step
-   4 the posts can be restored from the Allo copies and the report (text, media URLs, dates), but their likes, replies
-   and reposts in Mention are gone: the owner chose "move", so step 4 waits for his explicit go after he has checked
-   the Allo channel.
+Built in Mention's draft pull request #2634 (branch `channel-move-to-allo`, not merged); the procedure is
+`docs/channel-move-to-allo.md` there. Three passes, each its own run with its own JSON report:
+
+1. **Plan** (`--mode=plan`, the default): read the channel account's posts (oldest first; replies, boosts and deleted
+   posts excluded) and say what each becomes (text, links, media to re-link or copy) and what is skipped and why.
+   Nothing is written anywhere.
+2. **Apply** (`--mode=apply --confirm=moveChannelToAllo --allo-api-url=…`, the operator's Oxy bearer in
+   `ALLO_OPERATOR_TOKEN`; only when Allo channels are live in production and the owner says go): find or create the
+   Allo channel, then for each post `POST /v1/channels/:id/posts` with `sourceRef = mention:<postId>` and `publishedAt`
+   = its original date. A rerun answers the same posts (200). Media already on Oxy Cloud is re-linked by URL; anything
+   else is copied to Oxy storage first. Each success is a row of Mention's `channel_moves` (migration `0190`, `pre`:
+   `mention_post_id` → `allo_channel_handle`, `allo_post_id`, `moved_at`), never pruned.
+3. **Delete** (`--mode=delete --confirm=moveChannelToAllo`, a separate go): only posts with a `channel_moves` row, through
+   Mention's own deletion path (`DELETE /posts/:id`'s), so caches and federation tombstones behave.
+
+**Redirect**: Mention answers `GET /p/<id>` (with or without the trailing slash, on `mention.earth` and its alias
+`mention.org`) with `301 https://allo.you/ch/<handle>/<alloPostId>` for every mapped id, forever; it keeps the table in
+memory and rereads it every 5 minutes. ActivityPub requests and the post's subpages (`/quotes`, `/reposts`) do not
+redirect.
+
+**Rollback**: before the delete pass nothing is lost (delete the Allo posts by their `sourceRef`, drop the rows). After
+it the posts can be restored from the Allo copies and the reports (text, media URLs, dates), but their likes, replies
+and reposts in Mention are gone: the owner chose "move", so the delete waits for his explicit go after he has checked
+the Allo channel.
 
 ## 9. Decisions
 
@@ -197,4 +205,5 @@ Mention (`packages/backend/src/scripts/moveChannelToAllo.ts`) because Mention's 
 
 - Approval of migration `0015_channels` before it reaches `main` (and so production).
 - The go for the Mention move, after channels are live in production; then a separate go for the delete pass.
-- Approval of Mention's `channel_moves` migration and the `/p/<id>` redirect before they reach Mention's `main`.
+- Approval of Mention's draft pull request #2634 (the `channel_moves` migration and the `/p/<id>` redirect) before it
+  merges into Mention's `main`.
