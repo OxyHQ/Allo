@@ -3,7 +3,8 @@
 # ADR 0003 section 2.3 (wasm <= 1.2 MB gzip, Android .so <= 3 MB per ABI).
 #
 #   engine   cargo test + clippy, the wasm build and its bench (bun), the Bloom package's
-#            `bloom check` and `bloom test` (the compiler built from OxyHQ/Bloom's `bloom`)
+#            `bloom check` and `bloom test` (the compiler built from OxyHQ/Bloom's `bloom`), and AlloSDK's
+#            (`packages/sdk/bloom`: AlloChat over the engine's wasm)
 #   android  liballo_engine.so for arm64-v8a, armeabi-v7a, x86_64 with the runner's NDK
 #   ios      the xcframework (device + simulator) on macOS: iOS is compiled only here
 name: Engine
@@ -12,6 +13,7 @@ on:
   pull_request:
     paths: &paths
       - 'packages/engine/**'
+      - 'packages/sdk/bloom/**'
       - 'bun.lock'
       - '.github/workflows/engine.yml'
   push:
@@ -86,6 +88,11 @@ jobs:
           echo "$PWD/target/release" >> "$GITHUB_PATH"
       - name: Bloom wrapper (check and test)
         working-directory: Allo/packages/engine/bloom
+        run: |
+          bloom check
+          bloom test
+      - name: AlloSDK (check and test)
+        working-directory: Allo/packages/sdk/bloom
         run: |
           bloom check
           bloom test

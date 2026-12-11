@@ -4,12 +4,14 @@
   // folder is a module (lib/allo-links is `import AlloLinks`), its tests beside it. Other apps take it as a path dependency
   // on the Allo checkout beside theirs (Mention: `"AlloSDK": { "path": "../../../../../Allo/packages/sdk/bloom" }`).
   //
-  // It depends on Bloom and BloomUI alone: the person's session, their Oxy API and their pictures are the host's, handed in
+  // It depends on Bloom, BloomUI and Allo's engine: the person's session, their Oxy API and their pictures are the host's, handed in
   // as functions (`AlloPeople`), so the SDK never holds a token and builds for every host and for the tests.
   "name": "AlloSDK",
   "dependencies": {
     "Bloom": "24.3.0",
     // BloomUI (AvatarSelectionMark) from the Bloom checkout beside this one (OxyHQ/Allo and OxyHQ/Bloom side by side).
     "BloomUI": { "path": "../../../../Bloom/ui" },
+    // The end-to-end engine (`MlsEngine`) beside this package: `state/allo-chat` makes the app a device of the person's chats.
+    "AlloEngine": { "path": "../../engine/bloom" },
   },
 }

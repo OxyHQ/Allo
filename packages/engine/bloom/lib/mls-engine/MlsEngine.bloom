@@ -556,6 +556,16 @@ public struct MlsEngine: Equatable {
     (try await self.json("exportSealed", ["storageKey": String.encode(storageKey)])).string ?? ""
   }
 
+  /// Keeps the host's own record (text) in the state, sealed at rest with it.
+  public func setAppData(_ data: String) async throws {
+    let _ = try await self.json("setAppData", ["data": String.encode(data)])
+  }
+
+  /// The host's record kept in the state (empty when none).
+  public func appData() async throws -> String {
+    (try await self.json("appData")).string ?? ""
+  }
+
   /// Makes this engine the one `exportSealed` sealed (`decrypt` when the key does not open it).
   public func restoreSealed(storageKey: String, sealed: String) async throws {
     let _ = try await self.json("restoreSealed", ["storageKey": String.encode(storageKey), "sealed": String.encode(sealed)])

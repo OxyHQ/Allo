@@ -239,6 +239,9 @@ pub struct Engine {
     transfer_seed: Option<Vec<u8>>,
     /// The device lists verified against Key Transparency, and the log's pinned keys.
     pub directory: Directory,
+    /// The host's own record (its conversation index, the messages it shows, its sync cursor), opaque here and kept in
+    /// the state, so it is sealed at rest with everything else.
+    pub app_data: Vec<u8>,
 }
 
 impl Default for Engine {
@@ -286,6 +289,7 @@ impl Engine {
             prepared: None,
             transfer_seed: None,
             directory: Directory::default(),
+            app_data: Vec::new(),
         }
     }
 
@@ -880,6 +884,7 @@ impl Engine {
             }
         }
         put(&mut out, &self.directory.to_bytes());
+        put(&mut out, &self.app_data);
         out
     }
 
@@ -978,6 +983,10 @@ impl Engine {
                 engine.prepared = Some((signer, seed));
             }
             engine.directory = Directory::from_bytes(r.field().ok_or_else(bad)?).ok_or_else(bad)?;
+            // The host's record, added after the first v2 states: absent in those.
+            if r.at < bytes.len() {
+                engine.app_data = r.field().ok_or_else(bad)?.to_vec();
+            }
         }
         if r.at != bytes.len() {
             return Err(bad());

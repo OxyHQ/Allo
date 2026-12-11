@@ -41,6 +41,7 @@
 //! | `seal` | `groupId`, `text` or `plaintext`, optional `key` | the event to post (`SubmitEventRequest`) |
 //! | `open` | optional `groupId`, `event` (`ConversationEvent`), optional `trusted` | `{kind, ...}` (`messaging::open`) |
 //! | `exportSealed` | `storageKey` (32 bytes, base64) | the state sealed with AES-256-GCM (base64): what the host may write to disk |
+//! | `setAppData` / `appData` | `data` (text) / | `null` / the text: the host's own record, sealed with the state |
 //! | `restoreSealed` | `storageKey`, `sealed` | `null`: this session's engine is now the sealed one (`decrypt` when it does not open) |
 //!
 //! `unverified` errors carry `accounts`: the accounts whose devices to look up in Key Transparency before trying again.
@@ -302,6 +303,11 @@ impl Session {
             "isActive" => Ok(json!(e.is_active(&bytes(req, "groupId")?)?)),
             "groups" => Ok(Value::Array(e.group_ids().iter().map(|g| b64(g)).collect())),
             "exportState" => Ok(b64(&e.export_state())),
+            "setAppData" => {
+                e.app_data = text(req, "data")?.as_bytes().to_vec();
+                Ok(Value::Null)
+            }
+            "appData" => Ok(Value::String(String::from_utf8_lossy(&e.app_data).into_owned())),
             "exportSealed" => Ok(b64(&e.export_sealed(&bytes(req, "storageKey")?)?)),
             "restoreSealed" => {
                 *e = Engine::import_sealed(&bytes(req, "storageKey")?, &bytes(req, "sealed")?)?;

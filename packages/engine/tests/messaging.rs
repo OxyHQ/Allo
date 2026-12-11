@@ -267,6 +267,10 @@ async fn a_direct_conversation_reaches_every_verified_device_and_nothing_else() 
     assert_eq!(opened["text"], "hi");
 
     // The state survives an export (the host keeps it in a SecretVault-wrapped store), the verified lists with it.
+    ok(
+        &mut mention.session,
+        json!({ "op": "setAppData", "data": "{\"cursor\":\"MA\"}" }),
+    );
     let key = B64.encode([42u8; 32]);
     let sealed = ok(&mut mention.session, json!({ "op": "exportSealed", "storageKey": key }));
     let mut restored = Session::new();
@@ -290,6 +294,7 @@ async fn a_direct_conversation_reaches_every_verified_device_and_nothing_else() 
     let on_disk = B64.decode(sealed.as_str().unwrap()).unwrap();
     assert!(!on_disk.windows(20).any(|w| w == &plain[..20]));
     let held = ok(&mut restored, json!({ "op": "verifiedDevices", "account": "bob" }));
+    assert_eq!(ok(&mut restored, json!({ "op": "appData" })), "{\"cursor\":\"MA\"}");
     assert_eq!(held["devices"][0]["id"], "b-allo");
     let again = ok(
         &mut restored,
@@ -430,4 +435,96 @@ async fn the_log_cannot_be_swapped_or_rolled_back() {
     let newer = look_up(&kt, &mut d, "alice").await;
     assert_eq!(newer["list"]["version"], 2);
     assert_eq!(call(&mut d.session, lookup)["error"]["code"], "decrypt");
+}
+
+/// Key Transparency answers for fixed devices, for the Bloom tests of AlloSDK's `AlloChat` (they cannot run `allo-kt`):
+/// `ALLO_KT_FIXTURE=<path> cargo test --test messaging kt_fixture` writes them as a Bloom file. Alice has Mention and Allo,
+/// Bob has Allo; then Alice adds a third device. The seeds are test-only constants.
+#[tokio::test]
+async fn kt_fixture() {
+    use ed25519_dalek::SigningKey;
+    let devices = [
+        ("alice", "a-mention", "app-mention", 11u8),
+        ("alice", "a-allo", "app-allo", 12),
+        ("bob", "b-allo", "app-allo", 13),
+        ("alice", "a-new", "app-allo", 14),
+    ];
+    let entry_of = |(_, id, app, seed): &(&str, &str, &str, u8)| DeviceEntry {
+        instance_id: id.to_string(),
+        application_id: app.to_string(),
+        platform: "android".into(),
+        signing_public_key: B64.encode(SigningKey::from_bytes(&[*seed; 32]).verifying_key().to_bytes()),
+        transfer_public_key: B64.encode([*seed; 32]),
+    };
+    let kt = Kt::new(&[21; 32], &[22; 32]).await.unwrap();
+    kt.publish(vec![(
+        "alice".into(),
+        device_list_value(&[entry_of(&devices[0]), entry_of(&devices[1])]),
+    )])
+    .await
+    .unwrap();
+    kt.publish(vec![("bob".into(), device_list_value(&[entry_of(&devices[2])]))])
+        .await
+        .unwrap();
+    let signed = |at: &allo_kt::SignedEpoch, proof: Option<&[u8]>| {
+        let mut v =
+            json!({ "epoch": at.epoch, "rootHash": B64.encode(&at.root_hash), "signature": B64.encode(&at.signature) });
+        if let Some(p) = proof {
+            v["proof"] = json!(B64.encode(p));
+        }
+        v
+    };
+    let keys = json!({
+        "vrfPublicKey": B64.encode(kt.vrf_public_key().await.unwrap()),
+        "signingPublicKey": B64.encode(kt.signing_public_key()),
+    });
+    let mut head = signed(&kt.head().await.unwrap(), None);
+    head["vrfPublicKey"] = keys["vrfPublicKey"].clone();
+    head["signingPublicKey"] = keys["signingPublicKey"].clone();
+    let (pa, aa) = kt.lookup("alice").await.unwrap();
+    let (pb, ab) = kt.lookup("bob").await.unwrap();
+    kt.publish(vec![(
+        "alice".into(),
+        device_list_value(&[entry_of(&devices[0]), entry_of(&devices[1]), entry_of(&devices[3])]),
+    )])
+    .await
+    .unwrap();
+    let mut later = signed(&kt.head().await.unwrap(), None);
+    later["vrfPublicKey"] = keys["vrfPublicKey"].clone();
+    later["signingPublicKey"] = keys["signingPublicKey"].clone();
+    let (pa3, aa3) = kt.lookup("alice").await.unwrap();
+    let (pb3, ab3) = kt.lookup("bob").await.unwrap();
+    let seeds: serde_json::Map<String, Value> = devices
+        .iter()
+        .map(|(_, id, _, seed)| {
+            let key = SigningKey::from_bytes(&[*seed; 32]);
+            (
+                id.to_string(),
+                json!([B64.encode(key.to_bytes()), B64.encode(key.verifying_key().to_bytes())]),
+            )
+        })
+        .collect();
+    let fixture = json!({
+        "seeds": seeds,
+        "epoch": head,
+        "lookup": { "alice": signed(&aa, Some(&pa)), "bob": signed(&ab, Some(&pb)) },
+        "laterEpoch": later,
+        "laterLookup": { "alice": signed(&aa3, Some(&pa3)), "bob": signed(&ab3, Some(&pb3)) },
+    });
+    // The fixture must verify as the engine verifies it.
+    let mut s = Session::new();
+    let mut trust = fixture["epoch"].clone();
+    trust["op"] = json!("ktTrustEpoch");
+    ok(&mut s, trust);
+    let mut look = fixture["lookup"]["alice"].clone();
+    look["op"] = json!("ktAcceptLookup");
+    look["account"] = json!("alice");
+    assert_eq!(ok(&mut s, look)["list"]["devices"].as_array().unwrap().len(), 2);
+    if let Ok(path) = std::env::var("ALLO_KT_FIXTURE") {
+        let text = format!(
+            "// Generated by `ALLO_KT_FIXTURE=<this file> cargo test --test messaging kt_fixture` in packages/engine: Key Transparency\n// answers of a real `allo-kt` for fixed test devices (test-only seeds), which `bloom test` cannot produce. Do not edit.\n\nlet KT_FIXTURE = {}\n",
+            serde_json::to_string(&fixture.to_string()).unwrap()
+        );
+        std::fs::write(path, text).unwrap();
+    }
 }
