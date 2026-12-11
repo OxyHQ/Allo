@@ -493,7 +493,7 @@ describe('a private channel', () => {
         payload: base64('commit'),
         commit: { newEpoch: 1, groupInfo: big, addedLeaves: [], removedLeaves: [] },
       });
-    expect((await commit(conversationId)).status).toBe(201);
+    expect((await commit(conversationId)).status).toBe(200);
     const group = await owner.signed('post', '/v1/conversations', {
       kind: 'group',
       mlsGroupId: mlsGroupId(),
