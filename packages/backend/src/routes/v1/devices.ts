@@ -1,6 +1,6 @@
 /**
  * `POST /v1/devices` (ADR 0003, 3.1): an app installation registers itself with the Oxy session and an Oxy app
- * assertion (`X-Oxy-App-Assertion`) and is active at once. Removal stays `DELETE /v1/instances/:id` (the device
+ * assertion (`X-Oxy-App-Assertion`), or on Android with its public client id (`clientId`, B6), and is active at once. Removal stays `DELETE /v1/instances/:id` (the device
  * itself, another device of the account, or the Oxy session), which re-keys every conversation and records the
  * change in the directory.
  */

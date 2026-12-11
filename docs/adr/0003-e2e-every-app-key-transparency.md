@@ -107,8 +107,9 @@ migration, no re-key, no compatibility code.
 
 - On the first sign-in of an app installation (Allo, Mention, a web origin), the engine makes the device's keys in
   `SecretVault`: an Ed25519 signing key, an X25519 transfer key (for history, 4) and key packages.
-- It registers with `POST /v1/devices`, vouched by **the Oxy session** (the account) and **an Oxy app assertion** of a
-  listed first-party app (`verifyAppAssertion`, oxy ADR 0045: which app, verified, never read from the body). The
+- It registers with `POST /v1/devices`, vouched by **the Oxy session** (the account) as a listed first-party app: on the
+  web by **an Oxy app assertion** (`verifyAppAssertion`, oxy ADR 0045: the page's origin, verified), on Android by **the
+  app's public Oxy client id** (`clientId`), read in Oxy's registry, with no attestation (B6, Telegram's model). The
   server writes the device into the account's entry of the Key Transparency log (3.2) and answers with the log's
   receipt (the epoch it lands in).
 - The device is **active at once**: it can fetch key packages, open and create conversations, and send. It joins each
@@ -286,7 +287,7 @@ gets a `bloom check` warning for `SecureStore` holding key-shaped values on the 
 | B3 | No phrase backup and no PIN: history comes from your own devices automatically; an optional encrypted backup later |
 | B4 | Recovery is "remove a device" from any device or the Oxy session (revoke + re-key); `reclaimAccount` and the identity reset go |
 | B5 | Every first-party app's devices are in the `allo` space: one inbox, many apps; AppSpace and bindings only for third parties |
-| B6 | Registration needs a verified app assertion of a listed first-party app; tests and scripts get a test assertion path |
+| B6 | Registration is by a listed first-party app: on the web a verified app assertion (its origin); on Android the app's public Oxy client id, read in Oxy's registry, with no attestation (Play Integrity is not required); tests and scripts get a test assertion path |
 
 At the switch the old routes (instances, approvals, `account_backups`, `reclaimAccount`), their tables and every row
 go, with the owner's approval then.
@@ -338,6 +339,7 @@ owner's later rule.
 | --- | --- | --- |
 | A thief of an Oxy session (no device) | Register a device of their own and read **new** messages | The device is in the public log and every one of the person's devices alerts at once, with one-tap removal; history goes only to devices the person's own devices verify, so it reaches the attacker's device too unless removed first: the alert is the defence |
 | Allo's backend compromised | Ciphertext and metadata; publish a device for someone | The log's proofs: a hidden device needs a fork, caught by gossip and the public roots; a published one is alerted on every device of the account |
+| A client that names a first-party app it is not (Android, B6: no attestation), with the person's Oxy session | Register a device labelled as that app | The same as a thief of a session: the session is the gate; the device is in the log and alerted on every device with one-tap removal |
 | Oxy fully compromised (sessions and app assertions) | Add a device to any account | **Not prevented**: visible in the log and alerted on every device; contacts' verification codes change |
 | A stolen unlocked phone | That device's keys and history | OS lock; removal from another device; secret chats self-destruct |
 | Malicious script on a web origin (an XSS on mention.org) | That origin's device: its keys cannot be exported, but the script can use them while it runs, and read the messages the page shows | A strict CSP on every page of the origin (no inline or eval script, no third-party script) and Trusted Types make an XSS hard to run at all; not fully defended, as on any web client (WhatsApp Web, X Chat) |
@@ -762,3 +764,17 @@ Mention can only send in place once it is a device that encrypts, so the milesto
   Mention's chats or Allo, which delivers.
 - **What the server learns** that it did not before: that one account tried to write to another before the second had
   a device, and when. Never the text.
+
+### 2026-12-11: B6 without Play Integrity (Telegram's model)
+
+- **Owner decision**: an Android device registers with the Oxy session and the app's declared public client id, read in
+  Oxy's registry (`GET /auth/oauth/client/:clientId`), with **no attestation**. Play Integrity is no longer required, so no
+  Google Cloud project, no Play-only installs and no assertion exchange on Android. The protection is what the model
+  already has: the Oxy session, the Key Transparency log, the alert on every other device of the account at once, and the
+  device list with Remove. The web keeps its app assertion (the origin check costs nothing).
+- **Allo** (additive): `POST /v1/devices` takes an optional `clientId`; with no assertion it is accepted only for
+  `platform: android`, for a client id Oxy resolves to a listed first-party application. With an assertion nothing
+  changes. `AlloChatHost.clientId` is what an Android host names (Allo: `alloOxyClientId`; Mention: its client id).
+- **What it gives up**: an Android client can claim to be a first-party app it is not; with the person's session it gets
+  only what a session thief gets, the alerted device (9).
+

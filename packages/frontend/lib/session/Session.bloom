@@ -4,8 +4,9 @@
 //
 // On Android the account runs on `OxyNativeHost` (the Keystore, Commons' identity, the device session the other Oxy apps share); on
 // the web on `OxyWebHost` (this origin's credential). Every "Sign in" opens Oxy's account dialog (`signIn()`), which the root draws
-// once (OxyServices' `OxyAccountSheet`). The account also proves which app this is (`appAssertion()`: Play Integrity on Android, the
-// page's origin, https://allo.you, on the web), which Allo's API reads when this installation becomes a device of the chats.
+// once (OxyServices' `OxyAccountSheet`). On the web the account proves which app this is (`appAssertion()`: the page's origin,
+// https://allo.you), which Allo's API reads when this installation becomes a device of the chats; on Android the app names itself
+// by its client id (`alloOxyClientId`, ADR 0003 B6).
 
 import OxyClient
 import OxyCore

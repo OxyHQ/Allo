@@ -1,12 +1,14 @@
 /**
  * Devices of the new system (ADR 0003, 3.1–3.3): an app installation registers itself with the account's Oxy session
- * and an Oxy app assertion of a listed first-party app, and is ACTIVE at once (B1): no `pending`, no challenge, no
- * approval. The same transaction appends the device to the account's directory (published in the next Key
- * Transparency epoch, B2), and every other socket of the account hears `device.added`, the alert after the fact
- * ("Mention en Pixel empezó a usar tus chats"). Removal is `revokeInstance`, which also records the change.
+ * as a listed first-party app, and is ACTIVE at once (B1): no `pending`, no challenge, no approval. The same transaction
+ * appends the device to the account's directory (published in the next Key Transparency epoch, B2), and every other
+ * socket of the account hears `device.added`, the alert after the fact ("Mention en Pixel empezó a usar tus chats").
+ * Removal is `revokeInstance`, which also records the change.
  *
- * The application is read from the verified assertion and nothing else; an app outside the first-party list, an
- * assertion of another person or session, or none at all is refused (B6).
+ * Which app it is (B6, Telegram's model): an Oxy app assertion when one is sent (the web's, by its origin), verified
+ * for this session and person; else, for an Android device only, the public Oxy client id it declares, read in Oxy's
+ * registry (no attestation: the session, Key Transparency, the alert on every other device and Remove are the
+ * protection). An app outside the first-party list, a bad assertion, or neither is refused.
  */
 import {
   verifyAppAssertion,
@@ -19,6 +21,7 @@ import { getDb, type AlloDatabase } from '../../db';
 import { appendDeviceDirectoryUpdate } from '../../db/platform/deviceDirectoryRepository';
 import { insertInstance, type InstanceRow } from '../../db/platform/instanceRepository';
 import { readFirstPartyDeviceApps } from '../../config/firstPartyDevices';
+import { oxy } from '../../oxy';
 import { getRealtime } from '../../runtime/realtime';
 import { announceEpoch, schedulePublish } from '../kt/ktDirectory';
 import { AlloHttpError, forbidden, unauthorized } from '../../utils/httpErrors';
@@ -37,6 +40,42 @@ export interface DeviceServiceDeps {
     token: string | null,
     options: VerifyAppAssertionOptions,
   ) => Promise<VerifiedAppAssertion | null>;
+  /** The application of a public Oxy client id, none when Oxy knows none (tests); defaults to Oxy's registry. */
+  resolveClient?: (clientId: string) => Promise<string | null>;
+}
+
+/** The application id Oxy's registry gives a public client id (`GET /auth/oauth/client/:clientId`), none when unknown. */
+async function resolveClientWithOxy(clientId: string): Promise<string | null> {
+  try {
+    const application = await oxy.apps.getPublic(clientId);
+    return application?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The device's application: the verified assertion's, or an Android device's declared client id's (B6). */
+async function deviceApplication(
+  session: OxyAppAssertionSession,
+  assertion: string | null,
+  request: RegisterDeviceRequest,
+  deps: DeviceServiceDeps,
+): Promise<string> {
+  if (assertion) {
+    const verify = deps.verifyAssertion ?? verifyAppAssertion;
+    const app = await verify(assertion, { session });
+    if (!app) throw forbidden('The app assertion is not valid for this session');
+    return app.applicationId;
+  }
+  if (request.platform === 'android' && request.clientId) {
+    const resolve = deps.resolveClient ?? resolveClientWithOxy;
+    const applicationId = await resolve(request.clientId);
+    if (!applicationId) throw forbidden('Oxy knows no application for this client id');
+    return applicationId;
+  }
+  throw forbidden(
+    'A device registers with an Oxy app assertion (X-Oxy-App-Assertion), or on Android with its client id',
+  );
 }
 
 export async function registerDevice(
@@ -46,11 +85,7 @@ export async function registerDevice(
   deps: DeviceServiceDeps = {},
 ): Promise<RegisterDeviceResponse> {
   if (!session) throw unauthorized('A device registers with an Oxy session');
-  if (!assertion)
-    throw forbidden('A device registers with an Oxy app assertion (X-Oxy-App-Assertion)');
-  const verify = deps.verifyAssertion ?? verifyAppAssertion;
-  const app = await verify(assertion, { session });
-  if (!app) throw forbidden('The app assertion is not valid for this session');
+  const app = { applicationId: await deviceApplication(session, assertion, request, deps) };
   const listed = deps.firstPartyApps ?? readFirstPartyDeviceApps();
   if (!listed.has(app.applicationId)) {
     throw forbidden('This app is not a first-party Allo device');

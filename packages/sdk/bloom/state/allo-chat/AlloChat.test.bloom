@@ -73,6 +73,8 @@ final class FakeAllo {
   var later = false
   var removed: [String] = []
   var registrations = 0
+  /// What each registration named its app by: the assertion, or an Android device's client id.
+  var registeredBy: [String] = []
   var unsigned: [String] = []
   /// Accounts the log lists no device for yet (deferred delivery): their lookup is `not_found` until a test reveals them.
   var hidden: [String] = []
@@ -129,9 +131,12 @@ final class FakeAllo {
       return reply(200, found)
     }
     if path == "/v1/devices" {
-      if request.headers["X-Oxy-App-Assertion"] == none {
+      let clientId = request.body?["clientId"]?.string ?? ""
+      let android = request.body?["platform"]?.string == "android"
+      if request.headers["X-Oxy-App-Assertion"] == none && !(android && clientId.hasPrefix("oxy_dk_")) {
         return fail(403, "forbidden")
       }
+      self.registeredBy.append(request.headers["X-Oxy-App-Assertion"] != none ? "assertion" : "client \(clientId)")
       let key = request.body?["signingPublicKey"]?.string ?? ""
       guard let id = self.idsByKey[key] else {
         return fail(403, "forbidden")
@@ -303,14 +308,15 @@ func cursorNumber(_ cursor: String) -> Int {
   Int(cursor.replacingOccurrences(of: "c", with: "")) ?? 0
 }
 
-func chat(_ server: FakeAllo, _ account: String, _ device: String, store: String, assertion: Bool = true) -> AlloChat {
+func chat(_ server: FakeAllo, _ account: String, _ device: String, store: String, assertion: Bool = true, clientId: String = "", platform: String = "android") -> AlloChat {
   let host = AlloChatHost(
     accountId: account,
     apiURL: "https://allo.test",
-    platform: "android",
+    platform: platform,
     deviceName: device == "a-mention" ? "Mention en Pixel" : "Allo en Pixel",
     authorization: { "Bearer token-\(account)" },
     appAssertion: { assertion ? "assertion-\(device)" : none },
+    clientId: clientId,
   )
   return AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: store), fixedKey: seed(device))
 }
@@ -361,6 +367,18 @@ func noDeviceAndUnproven() async -> [String] {
 
 test("a person with no device gets the message later; an app that cannot prove itself is no device") {
   #expect(await noDeviceAndUnproven() == ["true", "true", "true"])
+}
+
+@MainActor
+func androidByClientId() async -> [String] {
+  let server = FakeAllo()
+  let android = chat(server, "alice", "a-mention", store: "test.chat.clientid.android", assertion: false, clientId: "oxy_dk_ba07b16e")
+  let web = chat(server, "alice", "a-mention", store: "test.chat.clientid.web", assertion: false, clientId: "oxy_dk_ba07b16e", platform: "web")
+  return ["\(await android.start())", "\(await web.start())", "\(web.phase == AlloChatPhase.unavailable("no_app_assertion"))", server.registeredBy.joined("|")]
+}
+
+test("an Android app with no assertion registers by its client id; on the web a client id alone is no device") {
+  #expect(await androidByClientId() == ["true", "false", "true", "client oxy_dk_ba07b16e"])
 }
 
 @MainActor
