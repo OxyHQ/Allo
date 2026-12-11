@@ -105,4 +105,23 @@ describe('the switch clean cut', () => {
     expect(state.total).toBe(0);
     expect(cleanCutVerdict('gate', state).ok).toBe(true);
   });
+
+  it('counts a table a pending migration has not created yet as empty (the gate runs before the migrator)', async () => {
+    const client = getPostgresClient();
+    await client.unsafe('alter table kt_epochs rename to kt_epochs_not_yet');
+    await client.unsafe(
+      'alter table device_directory_updates rename to device_directory_updates_not_yet',
+    );
+    try {
+      const state = await readCleanCut(client, { migrationsFolder: pendingFolder(), tag: TAIL });
+      expect(state.counts.kt_epochs).toBe(0);
+      expect(state.counts.device_directory_updates).toBe(0);
+      expect(state.applied).toBe(false);
+    } finally {
+      await client.unsafe('alter table kt_epochs_not_yet rename to kt_epochs');
+      await client.unsafe(
+        'alter table device_directory_updates_not_yet rename to device_directory_updates',
+      );
+    }
+  });
 });
