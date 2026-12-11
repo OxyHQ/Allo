@@ -10,11 +10,14 @@
 //! - **Admission from the log**: an external joiner is admitted only when its account's verified list holds it.
 //! - **A 1:1 conversation with every verified device of both people**: `prepare_direct` adds a claimed key package of
 //!   each verified device of the peer and of this account (but this one), and nothing else.
+//! - **A private channel** (ADR 0004, 5): `prepare_channel` makes a `channel` conversation with every verified device of
+//!   its admins; followers' devices join it by external commit once approved; only admins post, and a follower seals
+//!   only reactions.
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Value};
 
-use crate::engine::{Admission, Engine, EngineError, Leaf, Processed};
+use crate::engine::{is_reaction, Admission, ChannelInfo, Engine, EngineError, Leaf, Processed};
 
 /// The first line of every signed request (`REQUEST_SIGNING_CONTEXT`).
 pub const REQUEST_SIGNING_CONTEXT: &str = "allo-v1";
@@ -209,6 +212,132 @@ pub fn prepare_direct(
     }))
 }
 
+/// A private channel's conversation, ready to post (`POST /v1/conversations` with `kind: "channel"`): a new channel group
+/// naming `channel_id` and `admins` (this device's account among them), with a claimed key package of every verified
+/// device of the admins but this one. As [`prepare_direct`], each package is added only when it names the instance it
+/// was claimed for, belongs to an admin and is in that account's verified list; the first commit stays pending until
+/// the server answers. Followers are never added here: approved, their devices join by external commit.
+pub fn prepare_channel(
+    engine: &mut Engine,
+    channel_id: &str,
+    admins: &[String],
+    claimed: &[Value],
+    conversation_key: Option<&str>,
+    commit_key: Option<&str>,
+) -> Result<Value, EngineError> {
+    let me = engine.identity().ok_or(EngineError::NoIdentity)?;
+    let channel = ChannelInfo::new(channel_id, admins)?;
+    if !channel.is_admin(&me.account_id) {
+        return Err(EngineError::Forbidden("only an admin creates a channel".into()));
+    }
+    let mut add: Vec<Vec<u8>> = vec![];
+    let mut added: Vec<Value> = vec![];
+    let mut recipients: Vec<String> = vec![];
+    let mut refused: Vec<String> = vec![];
+    for item in claimed {
+        let instance = item
+            .get("instanceId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| bad("a claimed key package names its instanceId"))?;
+        let data = item
+            .get("data")
+            .and_then(Value::as_str)
+            .and_then(|d| B64.decode(d).ok())
+            .ok_or_else(|| bad("a claimed key package's data is base64"))?;
+        let leaf = engine.key_package_identity(&data).ok().filter(|leaf| {
+            leaf.instance_id == instance
+                && channel.is_admin(&leaf.account_id)
+                && leaf.instance_id != me.instance_id
+                && engine.directory.verifies(leaf)
+                && !recipients.contains(&leaf.instance_id)
+        });
+        let Some(leaf) = leaf else {
+            refused.push(instance.to_string());
+            continue;
+        };
+        added.push(json!({ "instanceId": leaf.instance_id, "accountId": leaf.account_id }));
+        recipients.push(leaf.instance_id);
+        add.push(data);
+    }
+    let group_id = engine.random(16)?;
+    engine.create_channel(&group_id, &channel)?;
+    let others: Vec<&String> = channel.admins.iter().filter(|a| **a != me.account_id).collect();
+    let mut request = json!({
+        "kind": "channel",
+        "mlsGroupId": B64.encode(&group_id),
+        "memberAccountIds": others,
+        "idempotencyKey": idempotency_key(engine, conversation_key)?,
+    });
+    let mut group_info = Value::Null;
+    if add.is_empty() {
+        group_info = Value::String(B64.encode(engine.group_info(&group_id)?));
+    } else {
+        let out = engine.commit(&group_id, &add, &[])?;
+        let mut commit = json!({
+            "newEpoch": out.epoch + 1,
+            "kind": "member",
+            "addedLeaves": added,
+            "removedLeaves": [],
+            "groupInfo": B64.encode(&out.group_info),
+        });
+        if let Some(welcome) = &out.welcome {
+            commit["welcome"] = json!({ "payload": B64.encode(welcome), "recipients": recipients });
+        }
+        request["initialCommit"] = json!({
+            "idempotencyKey": idempotency_key(engine, commit_key)?,
+            "kind": "mls_commit",
+            "epoch": out.epoch,
+            "payload": B64.encode(&out.commit),
+            "commit": commit,
+        });
+    }
+    Ok(json!({
+        "groupId": B64.encode(&group_id),
+        "request": request,
+        "groupInfo": group_info,
+        "refused": refused,
+    }))
+}
+
+/// An admin's commit writing `admins` into the channel's extension, ready to post (`POST /v1/conversations/:id/events`);
+/// pending until the server answers (`mergePending`, or `clearPending` on `epoch_conflict`).
+pub fn channel_admins_commit(
+    engine: &mut Engine,
+    group_id: &[u8],
+    admins: &[String],
+    key: Option<&str>,
+) -> Result<Value, EngineError> {
+    let out = engine.set_channel_admins(group_id, admins)?;
+    Ok(json!({
+        "idempotencyKey": idempotency_key(engine, key)?,
+        "kind": "mls_commit",
+        "epoch": out.epoch,
+        "payload": B64.encode(&out.commit),
+        "commit": {
+            "newEpoch": out.epoch + 1,
+            "kind": "member",
+            "addedLeaves": [],
+            "removedLeaves": [],
+            "groupInfo": B64.encode(&out.group_info),
+        },
+    }))
+}
+
+/// What the engine knows of a channel group: `{channelId, admins, admin, dropped}` (`admin`: this device's account is
+/// one), or `null` for a conversation that is no channel.
+pub fn channel_info(engine: &Engine, group_id: &[u8]) -> Result<Value, EngineError> {
+    let me = engine.identity().ok_or(EngineError::NoIdentity)?;
+    Ok(match engine.channel(group_id)? {
+        None => Value::Null,
+        Some(c) => json!({
+            "channelId": c.channel_id,
+            "admins": c.admins,
+            "admin": c.is_admin(&me.account_id),
+            "dropped": engine.channel_dropped(group_id),
+        }),
+    })
+}
+
 /// Joins an existing conversation from its stored GroupInfo (`GET /v1/conversations/:id/group-info`) by external
 /// commit: every leaf of its tree must be a verified device first. A device that already holds a leaf under its key
 /// (it lost its state) resyncs. Answers the group id and the event to post (`POST /v1/conversations/:id/events`); the
@@ -247,6 +376,12 @@ pub fn join_group(engine: &mut Engine, group_info: &[u8], key: Option<&str>) -> 
 /// One application message for the group, ready to post: refused with `unverified` while a member's device is not in
 /// a verified list (look its account up and seal again).
 pub fn seal(engine: &mut Engine, group_id: &[u8], plaintext: &[u8], key: Option<&str>) -> Result<Value, EngineError> {
+    if let Some(channel) = engine.channel(group_id)? {
+        let me = engine.identity().ok_or(EngineError::NoIdentity)?;
+        if !channel.is_admin(&me.account_id) && !is_reaction(plaintext) {
+            return Err(EngineError::Forbidden("a follower sends only reactions".into()));
+        }
+    }
     let members = engine.members(group_id)?;
     let unverified = engine.directory.unverified(&members);
     if !unverified.is_empty() {
@@ -274,6 +409,7 @@ fn sender_json(leaf: &Leaf) -> Value {
 /// - `{kind: "application", epoch, text?, plaintext, sender, message?}`: a message (`message` is the decoded app message
 ///   when the text is JSON);
 /// - `{kind: "commit", epoch, removedSelf}`, `{kind: "proposal", epoch}`;
+/// - `{kind: "dropped", epoch, sender}`: a channel's message from a non-admin that is not a reaction, thrown away;
 /// - `{kind: "control", control}`: the server's own event;
 /// - `{kind: "own"}`: this device's own event coming back (already applied when it was accepted).
 ///
@@ -342,5 +478,8 @@ pub fn open(
             json!({ "kind": "commit", "epoch": epoch, "removedSelf": removed_self })
         }
         Processed::Proposal { epoch } => json!({ "kind": "proposal", "epoch": epoch }),
+        Processed::Dropped { epoch, sender } => {
+            json!({ "kind": "dropped", "epoch": epoch, "sender": sender.as_ref().map(sender_json) })
+        }
     })
 }

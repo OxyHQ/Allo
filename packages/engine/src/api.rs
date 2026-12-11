@@ -42,6 +42,9 @@
 //! | `open` | optional `groupId`, `event` (`ConversationEvent`), optional `trusted` | `{kind, ...}` (`messaging::open`) |
 //! | `exportSealed` | `storageKey` (32 bytes, base64) | the state sealed with AES-256-GCM (base64): what the host may write to disk |
 //! | `setAppData` / `appData` | `data` (text) / | `null` / the text: the host's own record, sealed with the state |
+//! | `prepareChannel` | `channelId`, `admins` (account ids, this one among them), `claimed`, optional `conversationKey`, `commitKey` | `{groupId, request, groupInfo, refused}` (ADR 0004, 5) |
+//! | `channelAdmins` | `groupId`, `admins`, optional `key` | the commit event to post (an admin's) |
+//! | `channelInfo` | `groupId` | `{channelId, admins, admin, dropped}` or `null` |
 //! | `restoreSealed` | `storageKey`, `sealed` | `null`: this session's engine is now the sealed one (`decrypt` when it does not open) |
 //!
 //! `unverified` errors carry `accounts`: the accounts whose devices to look up in Key Transparency before trying again.
@@ -98,6 +101,19 @@ fn bytes_list(req: &Map<String, Value>, name: &str) -> Result<Vec<Vec<u8>>, Engi
             .collect(),
         Some(_) => Err(bad(&format!("`{name}` is not a list"))),
     }
+}
+
+fn strings(req: &Map<String, Value>, name: &str) -> Result<Vec<String>, EngineError> {
+    field(req, name)?
+        .as_array()
+        .ok_or_else(|| bad(&format!("`{name}` is not a list")))?
+        .iter()
+        .map(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .ok_or_else(|| bad(&format!("`{name}` holds a value that is not a string")))
+        })
+        .collect()
 }
 
 /// A directory value: the account's device list as `allo-kt` writes it (a JSON array).
@@ -289,6 +305,11 @@ impl Session {
                         json!({ "kind": "commit", "epoch": epoch, "removedSelf": removed_self })
                     }
                     Processed::Proposal { epoch } => json!({ "kind": "proposal", "epoch": epoch }),
+                    Processed::Dropped { epoch, sender } => json!({
+                        "kind": "dropped",
+                        "epoch": epoch,
+                        "sender": sender.as_ref().map(leaf_json),
+                    }),
                 })
             }
             "deleteGroup" => {
@@ -410,6 +431,28 @@ impl Session {
                     req.get("commitKey").and_then(Value::as_str),
                 )
             }
+            "prepareChannel" => {
+                let claimed = match req.get("claimed") {
+                    Some(Value::Array(items)) => items.clone(),
+                    None | Some(Value::Null) => vec![],
+                    _ => return Err(bad("`claimed` is a list")),
+                };
+                messaging::prepare_channel(
+                    e,
+                    text(req, "channelId")?,
+                    &strings(req, "admins")?,
+                    &claimed,
+                    req.get("conversationKey").and_then(Value::as_str),
+                    req.get("commitKey").and_then(Value::as_str),
+                )
+            }
+            "channelAdmins" => messaging::channel_admins_commit(
+                e,
+                &bytes(req, "groupId")?,
+                &strings(req, "admins")?,
+                req.get("key").and_then(Value::as_str),
+            ),
+            "channelInfo" => messaging::channel_info(e, &bytes(req, "groupId")?),
             "joinGroup" => messaging::join_group(e, &bytes(req, "groupInfo")?, req.get("key").and_then(Value::as_str)),
             "seal" => {
                 let plaintext = match req.get("text") {

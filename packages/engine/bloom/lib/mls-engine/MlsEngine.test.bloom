@@ -140,3 +140,27 @@ test("the state at rest opens only under its storage key") {
   let headers = try await other.signRequest(method: "GET", target: "/v1/sync", timestampMs: 1)
   #expect(headers["X-Allo-Instance"] == "a1")
 }
+
+test("a private channel: only an admin creates it, and a follower seals only reactions") {
+  let (alice, bob) = try await pair()
+  var code = ""
+  do {
+    let _ = try await bob.prepareChannel(channelId: "ch-1", admins: ["alice"], claimed: Array.encode([JSONValue](), { $0 }))
+  } catch let failure as MlsEngineError {
+    code = failure.code
+  }
+  #expect(code == "forbidden")
+  let channel = try await alice.prepareChannel(channelId: "ch-1", admins: ["alice"], claimed: Array.encode([JSONValue](), { $0 }))
+  #expect(channel.request["kind"]?.string == "channel")
+  #expect(channel.groupInfo != none)
+  let info = try await alice.channelInfo(channel.groupId)
+  #expect(info?.channelId == "ch-1")
+  #expect(info?.admins == ["alice"])
+  #expect(info?.admin == true)
+  let changed = try await alice.channelAdmins(channel.groupId, admins: ["alice", "bob"], key: "admins-1")
+  #expect(changed["kind"]?.string == "mls_commit")
+  #expect(try await alice.mergePending(channel.groupId) == 1)
+  #expect((try await alice.channelInfo(channel.groupId))?.admins == ["alice", "bob"])
+  try await alice.createGroup(GROUP)
+  #expect(try await alice.channelInfo(GROUP) == none)
+}

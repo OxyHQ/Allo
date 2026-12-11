@@ -21,7 +21,12 @@
 //! 4. admission before processing: an external commit is merged only when its joiner is an instance of
 //!    the account's verified chain carrying that signing key, and it removes nothing but the joiner's own
 //!    former leaf (a resync). OpenMLS's `StagedCommit` shows the joiner before the merge;
-//! 5. a resync that replaces our own leaf reports `removed_self`.
+//! 5. a resync that replaces our own leaf reports `removed_self`;
+//! 6. a channel (ADR 0004, 5): a group whose GroupContext carries the `allo-channel` extension
+//!    (`{channelId, admins}`). Only an admin's commits and proposals are processed (a follower's device does nothing
+//!    but its own external join or resync); the extension stays, with its channel id, and changes only by an admin's
+//!    commit; an application message from a non-admin is opened only when it is a `reaction`, anything else is
+//!    dropped and counted; and a non-admin seals only reactions.
 //!
 //! The engine is sans-I/O: it opens no socket, file or URL. Its whole state (the identity and OpenMLS's
 //! storage) is [`Engine::export_state`] / [`Engine::import_state`], which the host keeps encrypted.
@@ -48,6 +53,102 @@ pub const PADDING: usize = 256;
 /// Past epochs whose application keys are kept, so a message sent just before a commit still opens.
 pub const MAX_PAST_EPOCHS: usize = 4;
 
+/// The `allo-channel` GroupContext extension's type (RFC 9420's private-use range), ADR 0004 section 5. Every leaf
+/// advertises it in its capabilities and a channel group requires it, so a device that could not keep the channel's
+/// rules cannot be in one.
+pub const CHANNEL_EXTENSION_TYPE: u16 = 0xF0A1;
+
+/// The most admins one channel's extension names.
+pub const MAX_CHANNEL_ADMINS: usize = 100;
+
+/// What a channel group's `allo-channel` extension says: which channel it is and whose devices may post.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelInfo {
+    pub channel_id: String,
+    /// Sorted, without repeats.
+    pub admins: Vec<String>,
+}
+
+impl ChannelInfo {
+    /// A channel's extension content, its admins sorted and deduplicated; refused when it names no channel or no admin.
+    pub fn new(channel_id: &str, admins: &[String]) -> Result<Self, EngineError> {
+        let mut admins: Vec<String> = admins.iter().filter(|a| !a.is_empty()).cloned().collect();
+        admins.sort();
+        admins.dedup();
+        if channel_id.is_empty() || channel_id.len() > 128 {
+            return Err(EngineError::InvalidState("a channel id is 1 to 128 characters".into()));
+        }
+        if admins.is_empty() || admins.len() > MAX_CHANNEL_ADMINS {
+            return Err(EngineError::InvalidState(format!(
+                "a channel names 1 to {MAX_CHANNEL_ADMINS} admins"
+            )));
+        }
+        Ok(Self {
+            channel_id: channel_id.to_string(),
+            admins,
+        })
+    }
+
+    pub fn is_admin(&self, account_id: &str) -> bool {
+        self.admins.iter().any(|a| a == account_id)
+    }
+
+    /// The extension's bytes: canonical JSON (`{"admins":[...],"channelId":"..."}`).
+    fn to_bytes(&self) -> Vec<u8> {
+        serde_json::json!({ "admins": self.admins, "channelId": self.channel_id })
+            .to_string()
+            .into_bytes()
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+        let channel_id = value.get("channelId")?.as_str()?;
+        let admins: Vec<String> = value
+            .get("admins")?
+            .as_array()?
+            .iter()
+            .map(|a| a.as_str().map(str::to_string))
+            .collect::<Option<_>>()?;
+        Self::new(channel_id, &admins).ok()
+    }
+
+    /// The GroupContext extensions of a channel group: the extension and the requirement that every leaf supports it.
+    fn extensions(&self) -> Result<Extensions<GroupContext>, EngineError> {
+        Extensions::from_vec(vec![
+            Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
+                &[ExtensionType::Unknown(CHANNEL_EXTENSION_TYPE)],
+                &[],
+                &[],
+            )),
+            Extension::Unknown(CHANNEL_EXTENSION_TYPE, UnknownExtension(self.to_bytes())),
+        ])
+        .map_err(invalid("channel extensions"))
+    }
+}
+
+/// The channel a group's context names, or `None` for a conversation that is no channel.
+fn channel_of(extensions: &Extensions<GroupContext>) -> Option<ChannelInfo> {
+    extensions
+        .unknown(CHANNEL_EXTENSION_TYPE)
+        .and_then(|e| ChannelInfo::from_bytes(&e.0))
+}
+
+/// The capabilities every Allo leaf advertises: OpenMLS's defaults plus the `allo-channel` extension.
+fn leaf_capabilities() -> Capabilities {
+    Capabilities::builder()
+        .extensions(vec![ExtensionType::Unknown(CHANNEL_EXTENSION_TYPE)])
+        .build()
+}
+
+/// Whether an application message's plaintext is an AppMessage reaction (`{"v":1,"t":"reaction",...}`): the one kind a
+/// channel's follower may send.
+pub fn is_reaction(plaintext: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(plaintext)
+        .ok()
+        .and_then(|v| v.get("t").and_then(|t| t.as_str()).map(|t| t == "reaction"))
+        .unwrap_or(false)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineError {
     /// No identity yet: call [`Engine::create_identity`] or import a state that holds one.
@@ -67,6 +168,9 @@ pub enum EngineError {
     /// Devices of these accounts are not in the lists this engine verified against Key Transparency: look the accounts
     /// up (`ktAcceptLookup`) and try again. Nothing was encrypted to, or admitted from, them.
     Unverified(Vec<String>),
+    /// A channel's rule refuses it (rule 6): a non-admin's commit or proposal, a change of the extension by a non-admin
+    /// or one that drops it, a non-admin sealing anything but a reaction. The group is untouched.
+    Forbidden(String),
 }
 
 impl EngineError {
@@ -80,6 +184,7 @@ impl EngineError {
             EngineError::Decrypt(_) => "decrypt",
             EngineError::InvalidState(_) => "invalid_state",
             EngineError::Unverified(_) => "unverified",
+            EngineError::Forbidden(_) => "forbidden",
         }
     }
 }
@@ -98,6 +203,7 @@ impl std::fmt::Display for EngineError {
             EngineError::JoinRefused(why) => write!(f, "external join refused: {why}"),
             EngineError::Decrypt(why) => write!(f, "{why}"),
             EngineError::InvalidState(why) => write!(f, "{why}"),
+            EngineError::Forbidden(why) => write!(f, "channel: {why}"),
             EngineError::Unverified(accounts) => {
                 write!(
                     f,
@@ -193,6 +299,11 @@ pub enum Processed {
     Proposal {
         epoch: u64,
     },
+    /// A channel's application message from a non-admin that is not a reaction: opened, then thrown away (rule 6).
+    Dropped {
+        epoch: u64,
+        sender: Option<Leaf>,
+    },
 }
 
 /// Who may join by external commit: the verified chain of an account, as the host lists it.
@@ -242,6 +353,8 @@ pub struct Engine {
     /// The host's own record (its conversation index, the messages it shows, its sync cursor), opaque here and kept in
     /// the state, so it is sealed at rest with everything else.
     pub app_data: Vec<u8>,
+    /// Per channel group, the non-admin messages dropped since this engine started (rule 6; not kept in the state).
+    dropped: HashMap<Vec<u8>, u64>,
 }
 
 impl Default for Engine {
@@ -251,13 +364,17 @@ impl Default for Engine {
 }
 
 fn create_config() -> MlsGroupCreateConfig {
+    create_config_builder().build()
+}
+
+fn create_config_builder() -> MlsGroupCreateConfigBuilder {
     MlsGroupCreateConfig::builder()
         .ciphersuite(CIPHERSUITE)
+        .capabilities(leaf_capabilities())
         .use_ratchet_tree_extension(true)
         .padding_size(PADDING)
         .max_past_epochs(MAX_PAST_EPOCHS)
         .wire_format_policy(PURE_CIPHERTEXT_WIRE_FORMAT_POLICY)
-        .build()
 }
 
 fn join_config() -> MlsGroupJoinConfig {
@@ -290,6 +407,7 @@ impl Engine {
             transfer_seed: None,
             directory: Directory::default(),
             app_data: Vec::new(),
+            dropped: HashMap::new(),
         }
     }
 
@@ -419,6 +537,7 @@ impl Engine {
         let mut out = Vec::with_capacity(count);
         for _ in 0..count {
             let bundle = KeyPackage::builder()
+                .leaf_node_capabilities(leaf_capabilities())
                 .build(CIPHERSUITE, &self.provider, &me.signer, credential.clone())
                 .map_err(invalid("key package"))?;
             let key_package = bundle.key_package();
@@ -454,6 +573,82 @@ impl Engine {
         Ok(())
     }
 
+    /// A new channel group (ADR 0004, 5) with this instance as its only member, its context carrying the
+    /// `allo-channel` extension. This instance's account must be one of the admins.
+    pub fn create_channel(&mut self, group_id: &[u8], channel: &ChannelInfo) -> Result<(), EngineError> {
+        if self.groups.contains_key(group_id) {
+            return Err(EngineError::InvalidState("the group already exists".into()));
+        }
+        let me = self.me()?;
+        if !channel.is_admin(&me.account_id) {
+            return Err(EngineError::Forbidden("only an admin creates a channel".into()));
+        }
+        let config = create_config_builder()
+            .with_group_context_extensions(channel.extensions()?)
+            .build();
+        let group = MlsGroup::new_with_group_id(
+            &self.provider,
+            &me.signer,
+            &config,
+            GroupId::from_slice(group_id),
+            me.credential_with_key(),
+        )
+        .map_err(invalid("create channel"))?;
+        self.groups.insert(group_id.to_vec(), group);
+        Ok(())
+    }
+
+    /// The channel a group is, or `None` for a conversation that is no channel.
+    pub fn channel(&self, group_id: &[u8]) -> Result<Option<ChannelInfo>, EngineError> {
+        Ok(channel_of(self.group(group_id)?.extensions()))
+    }
+
+    /// How many non-admin messages of a channel group this engine dropped since it started (rule 6).
+    pub fn channel_dropped(&self, group_id: &[u8]) -> u64 {
+        self.dropped.get(group_id).copied().unwrap_or(0)
+    }
+
+    /// An admin's commit writing `admins` into the channel's extension (the Oxy operators of the owner account, as the
+    /// admin's app read them). Pending until [`Engine::merge_pending`], like every commit.
+    pub fn set_channel_admins(&mut self, group_id: &[u8], admins: &[String]) -> Result<CommitOut, EngineError> {
+        let current = self
+            .channel(group_id)?
+            .ok_or_else(|| EngineError::InvalidState("the group is not a channel".into()))?;
+        let me = self.me()?;
+        if !current.is_admin(&me.account_id) {
+            return Err(EngineError::Forbidden("only an admin changes the admins".into()));
+        }
+        let next = ChannelInfo::new(&current.channel_id, admins)?;
+        let extensions = next.extensions()?;
+        let signer = &self.identity.as_ref().ok_or(EngineError::NoIdentity)?.signer;
+        let provider = &self.provider;
+        let group = self.groups.get_mut(group_id).ok_or(EngineError::UnknownGroup)?;
+        if !group.is_active() {
+            return Err(EngineError::InvalidState("this leaf is no longer in the group".into()));
+        }
+        let epoch = group.epoch().as_u64();
+        let bundle = group
+            .commit_builder()
+            .propose_group_context_extensions(extensions)
+            .map_err(invalid("channel admins"))?
+            .load_psks(provider.storage())
+            .map_err(invalid("psks"))?
+            .build(provider.rand(), provider.crypto(), signer, |_| true)
+            .map_err(invalid("commit"))?
+            .stage_commit(provider)
+            .map_err(invalid("stage commit"))?;
+        let (commit, welcome, _) = bundle.into_messages();
+        let commit = wire(&commit)?;
+        let welcome = welcome.map(|w| wire(&w)).transpose()?;
+        let group_info = self.pending_group_info(group_id)?;
+        Ok(CommitOut {
+            commit,
+            welcome,
+            group_info,
+            epoch,
+        })
+    }
+
     /// One commit adding `add_key_packages` (wire) and removing `remove_leaves`. The commit stays
     /// pending until [`Engine::merge_pending`] (rule 2); its Welcome goes out with it (rule 2).
     pub fn commit(
@@ -476,6 +671,11 @@ impl Engine {
                 ));
             }
             key_packages.push(kp);
+        }
+        if let Some(channel) = self.channel(group_id)? {
+            if !channel.is_admin(&self.me()?.account_id) {
+                return Err(EngineError::Forbidden("only an admin commits in a channel".into()));
+            }
         }
         let signer = &self.identity.as_ref().ok_or(EngineError::NoIdentity)?.signer;
         let provider = &self.provider;
@@ -691,6 +891,11 @@ impl Engine {
             .with_config(join_config())
             .build_group(&self.provider, info, me.credential_with_key())
             .map_err(decrypt("the GroupInfo could not be joined"))?
+            .leaf_node_parameters(
+                LeafNodeParameters::builder()
+                    .with_capabilities(leaf_capabilities())
+                    .build(),
+            )
             .load_psks(self.provider.storage())
             .map_err(invalid("psks"))?
             .build(self.provider.rand(), self.provider.crypto(), &me.signer, |_| true)
@@ -762,6 +967,7 @@ impl Engine {
             return Err(EngineError::Decrypt("this leaf is no longer in the group".into()));
         }
         let own_leaf = group.own_leaf_index();
+        let channel = channel_of(group.extensions());
         let processed = group
             .process_message(provider, protocol)
             .map_err(|e| EngineError::Decrypt(format!("mls message rejected: {e:?}")))?;
@@ -774,13 +980,45 @@ impl Engine {
                         .and_then(|m| leaf_of(m.index.u32(), &m.credential, &m.signature_key)),
                     _ => None,
                 };
+                let plaintext = app.into_bytes();
+                if let Some(channel) = &channel {
+                    let admin = sender.as_ref().is_some_and(|l| channel.is_admin(&l.account_id));
+                    if !admin && !is_reaction(&plaintext) {
+                        *self.dropped.entry(group_id.to_vec()).or_default() += 1;
+                        return Ok(Processed::Dropped { epoch, sender });
+                    }
+                }
                 Ok(Processed::Application {
-                    plaintext: app.into_bytes(),
+                    plaintext,
                     epoch,
                     sender,
                 })
             }
             ProcessedMessageContent::StagedCommitMessage(staged) => {
+                if let Some(channel) = &channel {
+                    // Rule 6: a member's commit only from an admin; an external one (a follower's own join or resync) is
+                    // admitted below; and in every case the channel and its id stay.
+                    if let Sender::Member(index) = sender {
+                        let committer = group
+                            .member_at(index)
+                            .and_then(|m| leaf_of(m.index.u32(), &m.credential, &m.signature_key));
+                        if !committer.is_some_and(|l| channel.is_admin(&l.account_id)) {
+                            return Err(EngineError::Forbidden(
+                                "a commit from a device that is not an admin's".into(),
+                            ));
+                        }
+                    } else if !matches!(sender, Sender::NewMemberCommit) {
+                        return Err(EngineError::Forbidden("a commit from outside the group".into()));
+                    }
+                    match channel_of(staged.group_context().extensions()) {
+                        Some(next) if next.channel_id == channel.channel_id => {
+                            if next != *channel && !matches!(sender, Sender::Member(_)) {
+                                return Err(EngineError::Forbidden("an external commit changes the admins".into()));
+                            }
+                        }
+                        _ => return Err(EngineError::Forbidden("a commit drops or replaces the channel".into())),
+                    }
+                }
                 let mut replaces_us = false;
                 if matches!(sender, Sender::NewMemberCommit) {
                     let removed: Vec<u32> = staged
@@ -802,6 +1040,19 @@ impl Engine {
                 Ok(Processed::Commit { epoch, removed_self })
             }
             ProcessedMessageContent::ProposalMessage(proposal) => {
+                if let Some(channel) = &channel {
+                    let proposer = match sender {
+                        Sender::Member(index) => group
+                            .member_at(index)
+                            .and_then(|m| leaf_of(m.index.u32(), &m.credential, &m.signature_key)),
+                        _ => None,
+                    };
+                    if !proposer.is_some_and(|l| channel.is_admin(&l.account_id)) {
+                        return Err(EngineError::Forbidden(
+                            "a proposal from a device that is not an admin's".into(),
+                        ));
+                    }
+                }
                 group
                     .store_pending_proposal(provider.storage(), *proposal)
                     .map_err(invalid("proposal"))?;
@@ -1097,4 +1348,157 @@ fn admit(group: &MlsGroup, joiner: &Leaf, removed: &[u32], admission: Option<&Ad
         )));
     }
     Ok(())
+}
+
+/// Rule 6 against devices that go around the engine's own refusals: a follower's or a forged commit built directly on
+/// OpenMLS, as a modified client would, must be refused by every honest member with the group untouched.
+#[cfg(test)]
+mod channel_rules {
+    use super::*;
+
+    fn engine(account: &str, instance: &str) -> Engine {
+        let mut e = Engine::new();
+        e.create_identity(account, instance, None).unwrap();
+        e
+    }
+
+    /// Alice (admin) and Carol (admin) and Bob (follower, added by Alice's commit) in one channel group.
+    fn channel() -> (Engine, Engine, Engine, Vec<u8>) {
+        let mut alice = engine("alice", "a1");
+        let mut carol = engine("carol", "c1");
+        let mut bob = engine("bob", "b1");
+        let group = b"channel-group".to_vec();
+        let info = ChannelInfo::new("ch-1", &["alice".into(), "carol".into()]).unwrap();
+        alice.create_channel(&group, &info).unwrap();
+        let kps = vec![
+            carol.key_packages(1).unwrap()[0].wire.clone(),
+            bob.key_packages(1).unwrap()[0].wire.clone(),
+        ];
+        let out = alice.commit(&group, &kps, &[]).unwrap();
+        alice.merge_pending(&group).unwrap();
+        let welcome = out.welcome.unwrap();
+        carol.join_welcome(&welcome).unwrap();
+        bob.join_welcome(&welcome).unwrap();
+        (alice, carol, bob, group)
+    }
+
+    /// A commit built straight on OpenMLS by `$e`, its proposals added by the method calls that follow: what a
+    /// modified client could send. A macro because OpenMLS does not export the builder's stage type.
+    macro_rules! forge {
+        ($e:expr, $group:expr, $($chain:tt)*) => {{
+            let e: &mut Engine = $e;
+            let signer = &e.identity.as_ref().unwrap().signer;
+            let provider = &e.provider;
+            let g = e.groups.get_mut($group).unwrap();
+            let bundle = g
+                .commit_builder()
+                $($chain)*
+                .load_psks(provider.storage())
+                .unwrap()
+                .build(provider.rand(), provider.crypto(), signer, |_| true)
+                .unwrap()
+                .stage_commit(provider)
+                .unwrap();
+            let (commit, _, _) = bundle.into_messages();
+            let bytes = wire(&commit).unwrap();
+            g.clear_pending_commit(provider.storage()).unwrap();
+            bytes
+        }};
+    }
+
+    #[test]
+    fn a_followers_commit_is_refused_by_every_member() {
+        let (mut alice, mut carol, mut bob, group) = channel();
+        // Bob's engine refuses to make one.
+        assert_eq!(bob.commit(&group, &[], &[0]).unwrap_err().code(), "forbidden");
+        // A modified client makes it anyway: removing Alice.
+        let forged = forge!(&mut bob, &group, .propose_removals([LeafNodeIndex::new(0)]));
+        let epoch = carol.epoch(&group).unwrap();
+        assert_eq!(carol.process(&group, &forged, None).unwrap_err().code(), "forbidden");
+        assert_eq!(carol.epoch(&group).unwrap(), epoch);
+        assert_eq!(alice.process(&group, &forged, None).unwrap_err().code(), "forbidden");
+        assert!(alice.is_active(&group).unwrap());
+    }
+
+    #[test]
+    fn a_follower_cannot_make_itself_an_admin() {
+        let (_alice, mut carol, mut bob, group) = channel();
+        let mine = ChannelInfo::new("ch-1", &["bob".into()]).unwrap();
+        let forged = forge!(&mut bob, &group, .propose_group_context_extensions(mine.extensions().unwrap()).unwrap());
+        assert_eq!(carol.process(&group, &forged, None).unwrap_err().code(), "forbidden");
+        assert_eq!(carol.channel(&group).unwrap().unwrap().admins, vec!["alice", "carol"]);
+    }
+
+    #[test]
+    fn not_even_an_admin_drops_or_swaps_the_channel() {
+        let (mut alice, mut carol, _bob, group) = channel();
+        // The extension removed (only the required capabilities kept).
+        let bare = Extensions::from_vec(vec![Extension::RequiredCapabilities(
+            RequiredCapabilitiesExtension::new(&[ExtensionType::Unknown(CHANNEL_EXTENSION_TYPE)], &[], &[]),
+        )])
+        .unwrap();
+        let forged = forge!(&mut alice, &group, .propose_group_context_extensions(bare).unwrap());
+        assert_eq!(carol.process(&group, &forged, None).unwrap_err().code(), "forbidden");
+        // Another channel's id.
+        let other = ChannelInfo::new("ch-2", &["alice".into()]).unwrap();
+        let forged =
+            forge!(&mut alice, &group, .propose_group_context_extensions(other.extensions().unwrap()).unwrap());
+        assert_eq!(carol.process(&group, &forged, None).unwrap_err().code(), "forbidden");
+        assert_eq!(carol.channel(&group).unwrap().unwrap().channel_id, "ch-1");
+    }
+
+    #[test]
+    fn a_followers_proposal_is_refused() {
+        let (_alice, mut carol, mut bob, group) = channel();
+        let signer = &bob.identity.as_ref().unwrap().signer;
+        let provider = &bob.provider;
+        let g = bob.groups.get_mut(&group).unwrap();
+        let (proposal, _) = g
+            .propose_remove_member(provider, signer, LeafNodeIndex::new(0))
+            .unwrap();
+        let bytes = wire(&proposal).unwrap();
+        assert_eq!(carol.process(&group, &bytes, None).unwrap_err().code(), "forbidden");
+    }
+
+    #[test]
+    fn an_admins_commit_is_processed_and_a_follower_seals_only_reactions() {
+        let (mut alice, mut carol, mut bob, group) = channel();
+        let out = alice.set_channel_admins(&group, &["alice".into()]).unwrap();
+        alice.merge_pending(&group).unwrap();
+        assert!(matches!(
+            carol.process(&group, &out.commit, None).unwrap(),
+            Processed::Commit { .. }
+        ));
+        assert!(matches!(
+            bob.process(&group, &out.commit, None).unwrap(),
+            Processed::Commit { .. }
+        ));
+        assert_eq!(bob.channel(&group).unwrap().unwrap().admins, vec!["alice"]);
+        // Carol is no admin any more: her post is dropped, her reaction opens.
+        let post = carol.encrypt(&group, br#"{"v":1,"t":"text","body":"x"}"#).unwrap();
+        assert!(matches!(
+            bob.process(&group, &post, None).unwrap(),
+            Processed::Dropped { .. }
+        ));
+        assert_eq!(bob.channel_dropped(&group), 1);
+        let reaction = carol
+            .encrypt(
+                &group,
+                br#"{"v":1,"t":"reaction","target":{"kind":"event","id":"e"},"key":"x","op":"add"}"#,
+            )
+            .unwrap();
+        assert!(matches!(
+            bob.process(&group, &reaction, None).unwrap(),
+            Processed::Application { .. }
+        ));
+        assert!(is_reaction(br#"{"t":"reaction"}"#));
+        assert!(!is_reaction(b"not json"));
+    }
+
+    #[test]
+    fn a_channel_survives_the_state_round_trip() {
+        let (alice, _carol, _bob, group) = channel();
+        let restored = Engine::import_state(&alice.export_state()).unwrap();
+        assert_eq!(restored.channel(&group).unwrap(), alice.channel(&group).unwrap());
+    }
 }

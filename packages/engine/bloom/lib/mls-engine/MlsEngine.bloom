@@ -247,7 +247,8 @@ public struct MlsKtEpoch: Codable, Equatable {
 }
 
 /// What `open` made of one event: `joined` (then `groupId`, `unverified`), `application` (then `text`, `plaintext`,
-/// `sender`, `message`), `commit` (then `removedSelf`), `proposal`, `control` (then `control`) or `own`.
+/// `sender`, `message`), `commit` (then `removedSelf`), `proposal`, `control` (then `control`), `own`, or `dropped` (a
+/// channel's message from a non-admin that is not a reaction, thrown away; then `sender`).
 public struct MlsOpened: Codable, Equatable {
   public let kind: String
   public let epoch: Int?
@@ -268,6 +269,15 @@ public struct MlsDirect: Equatable {
   public let request: JSONValue
   public let groupInfo: String?
   public let refused: [String]
+}
+
+/// What the engine knows of a private channel's group (ADR 0004, 5): its channel, its admins (accounts), whether this
+/// device's account is one, and how many non-admin messages it dropped since the engine started.
+public struct MlsChannel: Codable, Equatable {
+  public let channelId: String
+  public let admins: [String]
+  public let admin: Bool
+  public let dropped: Int
 }
 
 /// An external join ready to post: `event` is the body of `POST /v1/conversations/:id/events`.
@@ -513,6 +523,53 @@ public struct MlsEngine: Equatable {
     )
   }
 
+  /// A private channel's conversation (ADR 0004, 5) from the claim's key packages of its admins' devices: only verified
+  /// devices of `admins` (this device's account among them) are added; followers join later by external commit. `request`
+  /// is the body of `POST /v1/conversations` with `kind: "channel"`; the first commit stays pending as `prepareDirect`'s.
+  public func prepareChannel(channelId: String, admins: [String], claimed: JSONValue, conversationKey: String? = none, commitKey: String? = none) async throws -> MlsDirect {
+    var fields: [String: JSONValue] = [
+      "channelId": String.encode(channelId),
+      "admins": Array.encode(admins, { String.encode($0) }),
+      "claimed": claimed,
+    ]
+    if let key = conversationKey {
+      fields["conversationKey"] = String.encode(key)
+    }
+    if let key = commitKey {
+      fields["commitKey"] = String.encode(key)
+    }
+    let ok = try await self.json("prepareChannel", fields)
+    return MlsDirect(
+      groupId: ok["groupId"]?.string ?? "",
+      request: ok["request"] ?? JSONValue.null,
+      groupInfo: ok["groupInfo"]?.string,
+      refused: (ok["refused"]?.array ?? []).compactMap { $0.string },
+    )
+  }
+
+  /// An admin's commit writing `admins` (the owner account's operators as Oxy answers them) into the channel's group, as
+  /// the event to post. Pending until `mergePending`. A non-admin's call throws `forbidden`.
+  public func channelAdmins(_ groupId: String, admins: [String], key: String? = none) async throws -> JSONValue {
+    var fields: [String: JSONValue] = [
+      "groupId": String.encode(groupId),
+      "admins": Array.encode(admins, { String.encode($0) }),
+    ]
+    if let k = key {
+      fields["key"] = String.encode(k)
+    }
+    return try await self.json("channelAdmins", fields)
+  }
+
+  /// The channel a group is, or none for a conversation that is no channel.
+  public func channelInfo(_ groupId: String) async throws -> MlsChannel? {
+    let ok = try await self.json("channelInfo", ["groupId": String.encode(groupId)])
+    if ok.object == none {
+      return none
+    }
+    let decode = MlsChannel.self.decode
+    return try decode(ok, "channelInfo")
+  }
+
   /// Joins a conversation from its stored GroupInfo by external commit, once every leaf is verified. Pending until
   /// `mergePending` (or `clearPending` on `epoch_conflict`).
   public func joinGroup(_ groupInfo: String, key: String? = none) async throws -> MlsJoin {
@@ -525,7 +582,8 @@ public struct MlsEngine: Equatable {
   }
 
   /// One message for the group, as the event to post (`SubmitEventRequest`). Refused with `unverified` (and the accounts
-  /// to look up) while a member's device is not in a verified list.
+  /// to look up) while a member's device is not in a verified list, and with `forbidden` when this device is a channel's
+  /// follower and the text is not a reaction.
   public func seal(_ groupId: String, text: String, key: String? = none) async throws -> JSONValue {
     var fields: [String: JSONValue] = ["groupId": String.encode(groupId), "text": String.encode(text)]
     if let k = key {
