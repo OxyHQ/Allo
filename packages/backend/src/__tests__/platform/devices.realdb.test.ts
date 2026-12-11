@@ -39,7 +39,8 @@ function assertion(
       iss: ISSUER,
       aud: 'oxy-apps',
       sub: userId,
-      sid: options.session ?? `session-${userId}`,
+      // The session Oxy's middleware sets for the fixture's bearer (`oxySafetyFixture.ts`).
+      sid: options.session ?? `fixture-${userId}`,
       app,
       platform: options.platform ?? 'android',
       iat: now,

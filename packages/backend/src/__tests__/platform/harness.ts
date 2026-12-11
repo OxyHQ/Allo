@@ -52,7 +52,6 @@ export const fakeOxyAuth: RequestHandler = (req, res, next) => {
   }
   req.headers.authorization ??= `Bearer ${registerFixtureActor(userId)}`;
   Reflect.set(req, 'userId', userId);
-  Reflect.set(req, 'sessionId', `session-${userId}`);
   Reflect.set(req, 'user', { id: userId });
   next();
 };
