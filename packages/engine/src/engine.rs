@@ -6,7 +6,7 @@
 //!   ships and the smallest; a post-quantum suite is a later, per-group choice);
 //! - a basic credential whose identity is `accountId:instanceId` (UTF-8), signed by the instance's
 //!   long-lived Ed25519 key, which every key package and leaf of the instance reuses; the server binds that
-//!   key to the instance, and the account identity key (ADR 0003, 3.1) approves the instance;
+//!   key to the device, and the account's Key Transparency entry lists it (ADR 0003, 3.2);
 //! - commits and application messages as `PrivateMessage` (the server sees an epoch, never a proposal),
 //!   external commits as `PublicMessage`;
 //! - every commit carries the ratchet tree in its Welcome and publishes a GroupInfo with `external_pub`

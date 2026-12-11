@@ -1,0 +1,486 @@
+# ADR 0003: Every chat end to end in every first-party app: a device per app, Key Transparency, history from your own devices
+
+Status: Accepted. The owner's final model, 2026-12-11 (it replaces the PIN vault of the first draft; see the
+[decision log](#14-decision-log)). Phase 0 done, phase 1 started, phase 2 starting. Branch `bloom`.
+
+The model is iMessage's and WhatsApp's: every app installation is its own device, created and registered by itself at
+sign-in; who a person's devices are is published in a **Key Transparency** log that anyone can check, so the server
+cannot add a reader silently; every other device of the person is told when one appears; and a new device receives
+the history from the person's other devices automatically. Chat works the moment a person signs in with Oxy, in
+Allo and in Mention, with no PIN, no approval step and no passkey, at no extra cost.
+
+## Resumen para el dueño
+
+1. Abres Allo o Mention, entras con tu cuenta de Oxy y ya chateas. Sin PIN, sin "¿eres tú?", sin passkeys.
+2. Cada app en cada aparato es "un dispositivo tuyo": crea su propia llave y se registra sola.
+3. Todo va cifrado de extremo a extremo: ni Oxy puede leer los chats. Se manda cada mensaje a todos los
+   dispositivos de cada persona.
+4. La lista de dispositivos de cada cuenta está en un registro público que no se puede reescribir (Key Transparency,
+   como WhatsApp). Si alguien, incluso Oxy, añadiera un dispositivo a escondidas, se vería.
+5. Cuando se añade un dispositivo, los demás avisan: "Mention en Pixel empezó a usar tus chats", con un botón para
+   quitarlo. Es un aviso después, nunca un paso que te frena.
+6. El historial llega solo al dispositivo nuevo desde tus otros dispositivos. Si no hay ninguno encendido, llega
+   cuando se encienda uno.
+7. Mention manda un post a alguien al instante, como Instagram Direct.
+8. Chats secretos solo en Allo móvil: viven en ese aparato y nunca se sincronizan.
+9. Coste extra: cero. Todo corre en el backend y la base de datos que Allo ya tiene.
+10. Lo que no se defiende del todo, dicho claro: un Oxy totalmente comprometido podría añadir un dispositivo, pero
+    quedaría en el registro público y todos tus dispositivos lo avisarían.
+
+## 1. What changes and what stays
+
+| Area | Today (`main`, retired at the switch) | With this ADR |
+| --- | --- | --- |
+| Engine | MLS per conversation, `ts-mls` in TypeScript (`@allo/core`) | MLS, OpenMLS in Rust (`allo-engine`) for Android, the web and iOS (2) |
+| Who is a device | Any client posting the `appId` it chooses | Every installation of a **first-party** app, registered by itself with the Oxy session and an app assertion (3.1) |
+| Root of trust | The first instance, active at once (TOFU), then chains of approvals | The **Key Transparency** log of each account's devices (3.2); no approvals |
+| A new device | `pending` until another device approves it | Active at once; every other device is alerted (3.3) |
+| History on a new device | Transfer from one device, or a 12-word phrase backup | Sent automatically by the person's other devices (4) |
+| Backup after losing every device | The phrase backup | None by default; an optional encrypted backup later (4.3) |
+| Secret chats | None | Allo mobile only, one device each side, never synced (6) |
+| Secrets on the device | expo-secure-store; IndexedDB on the web | Bloom `SecretVault` (7) |
+| One inbox | Designed per app (AppSpace) | Every first-party app is a device of the same conversations (5) |
+
+Unchanged in spirit: the server stores ciphertext and the metadata `threat-model.md` §5 lists; requests are signed by
+the device; push carries no content; media is AES-256-GCM blobs with the key inside the message.
+
+## 2. The crypto engine
+
+### 2.1 OpenMLS or mls-rs
+
+| | OpenMLS | mls-rs (AWS Labs) |
+| --- | --- | --- |
+| RFC 9420 | Feature-complete with two small documented exceptions; interop-tested | Claims full conformance, validated against the RFC's test vectors |
+| Independent audit | **Yes**: SRLabs, funded by the Sovereign Tech Agency; eight findings, one high, fixed in the releases that followed | **None** per its own README ("has not yet received a full security audit by a 3rd party") |
+| Use in the field | Wire's `core-crypto` is built on it | Vendored in Firefox's and AOSP's Rust crates |
+| What Allo needs | Ciphersuite 1 (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`), basic credentials, ratchet-tree extension, GroupInfo with `external_pub`, external commits with one self-Remove (resync), a staged commit we can inspect **before** merging (our admission rule, `crypto.md` §5) | Same list; admission through its `IdentityProvider` trait |
+| Crypto provider | `openmls_rust_crypto` (RustCrypto) or libcrux (formally verified primitives) | rustcrypto, aws-lc, openssl, webcrypto providers |
+| WASM | Builds to `wasm32-unknown-unknown` with the RustCrypto provider | Builds; the webcrypto provider makes it async |
+| Android / iOS bindings | None official: our own thin FFI (we write one anyway) | `mls-rs-uniffi`, one unstable 0.1 release |
+| State persistence | Pluggable `StorageProvider` (we own the encrypted store) | Pluggable storage traits |
+
+**Decision (owner, 2026-12-10): OpenMLS**, with the libcrux or RustCrypto provider chosen by measurement. The audit decides
+it: Allo's own docs list "`ts-mls` is unaudited" as a known gap, and swapping one unaudited library for another closes
+nothing. OpenMLS's `StagedCommit` lets the admission check of an external joiner run on the parsed commit before
+`merge_staged_commit`, which is cleaner than the wire peek `@allo/core` needs around `ts-mls`. The FFI is ours in any
+case (a narrow bytes-in/bytes-out API, 2.2), so mls-rs's uniffi wrapper is no advantage. mls-rs stays the fallback if
+the phase-0 spike finds OpenMLS's WASM too large or too slow on a mid-range Android (budgets in 2.3).
+
+### 2.2 What the engine is
+
+One Rust crate, `allo-engine` (`packages/engine`), is everything that touches a key, in every app.
+
+- **Inside**: MLS (OpenMLS): groups, epoch gating, pending commits, and the admission of a joining device against the
+  **verified device list** of its account (3.2); the device's Ed25519 signing key and request signatures; the Key
+  Transparency client (`akd_core`'s verifier: lookup, history and audit proofs); HPKE for history transfer (4); the
+  at-rest encryption of its own store; sync, outbox and the electors; the local search index (8.6).
+- **Sans-I/O.** The engine opens no socket, file or URL. The host feeds it events (an HTTP response, a socket frame, a
+  timer, a user intent) and performs the effects it returns. Bloom owns HTTP, the socket, storage and the Oxy session.
+- **One boundary**: a JSON request/reply function per platform (`src/api.rs`); views cross as JSON.
+- **New system only**: nothing in it reads or writes the old groups.
+
+Wire choices: RFC 9420 ciphersuite 1 (`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`); a basic credential
+`accountId:deviceId` signed by the device's long-lived key; commits and messages as `PrivateMessage`, external commits
+as `PublicMessage`; the ratchet tree in every Welcome and GroupInfo; padding to 256-byte multiples. A post-quantum
+suite is a later, per-group choice.
+
+### 2.3 Bindings and budgets
+
+| Platform | How | Budget | Measured (phase 0) |
+| --- | --- | --- | --- |
+| Android | JNI `liballo_engine.so` per ABI, a Bloom `extern native` module | `.so` ≤ 3 MB per ABI; open + decrypt 100 ≤ 150 ms on a mid-range phone | 1.1–1.8 MB; 15 ms on a Pixel 10 Pro |
+| Web | wasm-bindgen; the `.wasm` loaded by the Bloom DOM target in a Worker | ≤ 1.2 MB gzip; first decrypt ≤ 400 ms | 502 KB gzip; 3–11 ms |
+| iOS | Static `xcframework` over a C ABI, linked by `bloom build ios`; the same library in the Notification Service Extension | Fits the extension's memory with one conversation | Builds and runs in CI |
+
+Bloom gains, in Bloom (phase 2): a native module that ships a prebuilt `.so` per ABI, a prebuilt static library for
+iOS, and a `.wasm` asset with its loader on the DOM target; `SocketIOClient` auth recomputed per reconnect.
+
+### 2.4 No migration: a clean cut
+
+The existing chats are the owner's tests. At the switch, with his approval at that moment, every old group, key
+package, instance, GroupInfo, message, backup and transfer is deleted; every account starts in the new system. No
+migration, no re-key, no compatibility code.
+
+## 3. Devices and trust
+
+### 3.1 A device registers itself
+
+- On the first sign-in of an app installation (Allo, Mention, a web origin), the engine makes the device's keys in
+  `SecretVault`: an Ed25519 signing key, an X25519 transfer key (for history, 4) and key packages.
+- It registers with `POST /v1/devices`, vouched by **the Oxy session** (the account) and **an Oxy app assertion** of a
+  listed first-party app (`verifyAppAssertion`, oxy ADR 0045: which app, verified, never read from the body). The
+  server writes the device into the account's entry of the Key Transparency log (3.2) and answers with the log's
+  receipt (the epoch it lands in).
+- The device is **active at once**: it can fetch key packages, open and create conversations, and send. It joins each
+  existing conversation of the account by external commit; every member admits the joiner only if it is in the
+  account's verified device list (the engine's admission rule).
+- Senders put every device of every member in the group (MLS leaves), so each message is readable by exactly the
+  devices the log lists.
+- A device is one installation of one app: it carries its app (`client_application_id`, verified), platform, a device
+  name, `notify` (5.2) and its keys. A third-party app is never a device.
+
+### 3.2 Key Transparency
+
+Each account's device list (device id, signing key, transfer key, app, state) is a versioned value in an **auditable
+key directory**, the design WhatsApp deployed: Meta's `akd` (Apache-2.0, Rust; `akd_core` verifies on the client).
+
+- **Directory**: a sparse Merkle tree keyed by account, every change a new version of the account's value; changes are
+  published in **epochs** (every few seconds while there are changes), each with a root hash signed by Allo's log key.
+  The tree and the epochs live in **Allo's existing Postgres**; the directory runs as `allo-kt`, a Rust process beside
+  the backend in the same ECS task (no new service to pay for).
+- **Proofs**: a lookup proof (this is the account's current list at epoch N), a history proof (every version of the
+  account's list, so nothing was added and later hidden), and an audit proof (epoch N+1 only appends to epoch N).
+- **Clients verify**: before admitting a joiner or encrypting to a new device, the engine checks a lookup proof
+  against a signed root it accepts; before trusting a newer root, an audit proof from the root it already holds. A
+  client that sees a proof fail stops trusting that list and says so.
+- **Self-monitoring**: each device checks its own account's history proof at every start and whenever the epoch moves
+  (the socket tells it). That check, not the server's word, is what raises the alert of 3.3.
+- **Gossip**: devices put the root they hold into the encrypted messages they send; a member who sees a different root
+  for the same epoch reports a split view. The signed roots are also published in public (an endpoint, and a mirror
+  in a public git repository written by CI) so anyone can audit that the log only grows.
+- **Contact verification** (optional): two people can compare a code computed from both accounts' current lists and the
+  epoch; it changes only when a device of either account changes.
+
+### 3.3 Alerts and removal
+
+- When a device is added to an account, every other device of that account shows a notice: "Mention en Pixel empezó a
+  usar tus chats", with **Quitar**. It is a notice after the fact, never a step before chatting.
+- Quitar (from any of the person's devices, or from the Oxy session if every device is lost) revokes the device: the
+  log records it, and an elector of each conversation commits the removal of its leaves, which re-keys the group.
+- Members of a shared conversation see a quiet line when a contact's device list changes ("Ana tiene un dispositivo
+  nuevo"), as Signal and WhatsApp do; the contact verification code changes with it.
+
+### 3.4 Lost every device
+
+The person signs in on a new device: it registers (3.1) and receives new messages at once. The old devices are
+revoked from the Oxy session (3.3). History from before is gone unless the optional backup exists (4.3). Contacts see
+the device change.
+
+## 4. History on a new device
+
+### 4.1 Sent by your own devices, with no tap
+
+- When a device sees a new device of its own account in the verified list (3.2), it sends that device the history it
+  holds: per conversation, the decrypted events in the archive format, chunked, each chunk encrypted to the new
+  device's transfer key (HPKE), newest first, uploaded as blobs with an index addressed to the new device.
+- One sender at a time per conversation (the account's elector), so the history is not sent N times; duplicates are
+  harmless (event ids dedupe on import).
+- If none of the person's devices is online, the server keeps a **history request** for the new device; the first of
+  the person's devices to come online serves it.
+- The new device imports as chunks arrive; media keys come with the events, and media stays fetchable while its blob is
+  retained.
+- Secret chats are never sent (6).
+
+### 4.2 What the server sees
+
+Blob sizes and timing, addressed to the new device; never content. Chunks are deleted once the new device acks them,
+or after 30 days.
+
+### 4.3 Optional backup (later)
+
+Only for a person who wants their history after losing every device: an encrypted archive on Oxy Files (free),
+under a key the person keeps (a recovery code shown once, or a passkey where the platform supports it). Off by
+default; nothing in the main flow needs it.
+
+## 5. Every first-party app is a device
+
+### 5.1 Mention
+
+- Mention (Android, web, iOS later) links the engine and registers as a device the first time it needs chat (the share
+  sheet, recent chats, Messages). No prompt: the person is already signed in.
+- **Direct send**, Instagram Direct-like: from the share sheet, a post or story goes to the chosen people at once. With
+  a conversation already there it is a message in it; without one, Mention's device creates the 1:1 conversation with
+  every verified device of both people and sends. The link hand-off stays only as the fallback for a signed-out reader.
+- A full inbox (recent chats, threads, messages) from the same AlloSDK components as Allo's app; calls open Allo.
+
+### 5.2 One phone, two apps: notifications
+
+Mention turns `notify` off for its device when the Allo app is installed (Android package visibility, iOS
+`canOpenURL`) and on otherwise; the person can change it. Chat push goes only to `notify` devices.
+
+### 5.3 The web
+
+Each origin is a device. Mention web runs the engine in a cross-origin iframe from `allo.you` (strict CSP, Trusted
+Types) behind a narrow `postMessage` API, so Mention's scripts never hold a key; Allo's web app runs the engine
+directly.
+
+## 6. Secret chats
+
+- **What**: a 1:1 conversation (groups later, question 10) whose MLS group holds exactly **one instance per person**:
+  the instance that started it and the instance that accepted it. Started only from Allo's Android or iOS app
+  (recommended; not web, not Mention), which is what makes "lives only on this phone" true.
+- **Server**: `conversations.secret = true`. For such a conversation the server stores **no GroupInfo** (so nobody can
+  join by external commit), refuses any commit that adds a leaf after the first two, delivers events only to those two
+  leaves, and deletes each event once both leaves have acked it (or after 7 days). No DM idempotency key: two people can
+  have several.
+- **Start**: A's device sends a `secret_invite` control event (no secret content) to B's account; each of B's eligible
+  instances shows it; the first to accept claims a key package of A's inviting instance and creates the group (B's
+  device commits, Welcome to A's instance), so A need not be online. Other B instances drop the invite.
+- **Clients**: never in a history transfer, never in a backup, never in search sync; excluded by type in the
+  engine's exporter, with a test that exports an account holding one. Revoking or reinstalling either device ends the
+  chat for good ("This secret chat ended because a device left").
+- **Timers**: a `ttl` inside each message's ciphertext (5 s to 1 week), counted from when it is shown on the
+  receiver; both devices delete the message, its media key and the decrypted blob when it expires; the sender's copy
+  expires from send.
+- **Screenshots**: Android sets `FLAG_SECURE` on the secret chat screen (blocks screenshots and recording); iOS cannot
+  block, so it detects `userDidTakeScreenshotNotification` and sends a `screenshot` control message, drawn as "<Name>
+  took a screenshot"; the app says that a camera pointed at the screen is not stopped.
+- **Push**: always the generic notification, never a preview, whatever the person's preview setting.
+- **New AppMessage kinds**: `secret_invite`, `screenshot` (both `ctl: true`), and `ttl` on text and media; only secret
+  groups carry them, and old clients cannot be in one.
+
+## 7. Secure storage in Bloom: `SecretVault`
+
+Bloom's `SecureStore` today is synchronous strings: the keystore on Android, the keychain on iOS, **`localStorage` on
+the web** — forbidden for keys (`lib/allo/secrets.web.ts`). Bloom gains a second API rather than changing what
+`SecureStore` means for existing apps:
+
+```swift
+let vault = SecretVault(name: "allo.<accountId>")
+try await vault.put(bytes, for: "instance-signing", policy: .thisDeviceOnly)   // Bytes, not String
+let key = try await vault.get("instance-signing")                              // Bytes?
+try await vault.delete("instance-signing")
+try await vault.wipe()                                                         // reset(): every key of the vault
+```
+
+| Platform | How |
+| --- | --- |
+| Android | A Keystore AES-256-GCM wrapping key per vault (StrongBox when present, `setUnlockedDeviceRequired` off so push can decrypt in the background); wrapped values in an app-private file; the app's backup rules exclude the vault and the engine's database (`dataExtractionRules`), because a restored copy without its Keystore key is unreadable and would look like corruption |
+| iOS | Keychain items `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (never iCloud), in a shared access group with the Notification Service Extension; a Secure Enclave P-256 key wraps them where present (the Enclave cannot hold Ed25519 or X25519 keys themselves) |
+| Web | IndexedDB: a non-extractable AES-GCM `CryptoKey` (stored by structured clone, never exported) wraps each value; `navigator.storage.persist()` requested at first setup; values unwrapped only into the engine worker's memory. It stops export, not a malicious script of the same origin (said in the docs, as `concepts.md` §12 requires) |
+| Tests | In memory, and the raw bytes inspectable so a test asserts what never reaches disk |
+
+The engine's own database (group states, events, the outbox) is SQLite on Android and iOS and IndexedDB on the web,
+encrypted per record under a storage key from the vault, as `crypto.md` §8 does today; on native a page-encrypted
+SQLite (SQLCipher-compatible) is evaluated in phase 1 because the search index (7.6) holds plaintext tokens. Bloom also
+gets a `bloom check` warning for `SecureStore` holding key-shaped values on the web.
+
+## 8. Backend and the rest of the platform
+
+### 8.1 New endpoints (additive)
+
+- `POST /v1/devices` (Oxy session + app assertion): register; returns the device id and the KT receipt.
+  `GET /v1/accounts/:id/devices` returns the list with its lookup proof. `DELETE /v1/devices/:id` revokes (the device
+  itself, another device of the account, or the Oxy session).
+- KT: `GET /v1/kt/epoch` (latest signed root), `GET /v1/kt/lookup/:account`, `GET /v1/kt/history/:account`,
+  `GET /v1/kt/audit?from=&to=`, and the public mirror of signed roots.
+- Device events on the socket: `device.added`, `device.revoked`, `kt.epoch`.
+- History: `POST /v1/history/requests` (by the new device), `POST /v1/history/chunks` (by a sender, addressed to a
+  device), `GET /v1/history/chunks` (the new device), ack and expiry.
+- Secret chats: `conversations.secret`, the invite route, the two-leaf rule, ack-driven deletion.
+- `notify` on devices; push only to `notify` devices; web push (VAPID).
+- Attachments to Oxy Files (application-owned ciphertext) behind the same `/v1/blobs` contract.
+
+### 8.2 The new contract: B1–B6 (approved, applied at the switch)
+
+| # | The new system |
+| --- | --- |
+| B1 | A new device is registered automatically by the Oxy session and the app's assertion and is active at once; there is no `pending` state, no approval and no first-device bootstrap |
+| B2 | The root of trust is the Key Transparency log of each account's devices; a device absent from the verified list is refused by every client |
+| B3 | No phrase backup and no PIN: history comes from your own devices automatically; an optional encrypted backup later |
+| B4 | Recovery is "remove a device" from any device or the Oxy session (revoke + re-key); `reclaimAccount` and the identity reset go |
+| B5 | Every first-party app's devices are in the `allo` space: one inbox, many apps; AppSpace and bindings only for third parties |
+| B6 | Registration needs a verified app assertion of a listed first-party app; tests and scripts get a test assertion path |
+
+At the switch the old routes (instances, approvals, `account_backups`, `reclaimAccount`), their tables and every row
+go, with the owner's approval then.
+
+### 8.3 Realtime
+
+Bloom's `SocketIOClient.shared` connects to namespace `/v1` with the instance-signed handshake (path `/socket`, empty
+body digest, `crypto.md` §7), the signature produced by the engine on every reconnect. One socket per app instance;
+Mention keeps its own socket to its own backend beside it. Frames go into `engine.handle`; typing and presence stay
+encrypted application messages and server presence as today.
+
+### 8.4 Push without content
+
+The server keeps sending only `{ conversationId, eventId }` (data-only on FCM). Previews, when the person allows them,
+are made on the device: Android wakes a short background job that runs the engine (the `.so`), syncs that
+conversation and posts a local notification; iOS's Notification Service Extension does the same with the shared
+keychain group and app group container; the web's service worker shows the generic text first (the engine in a service
+worker is a later step). Secret chats never preview. One person, one phone, two apps: the `notify` rule of 5.2.
+
+### 8.5 Attachments
+
+Unchanged cryptography (a fresh AES-256-GCM key per file and per thumbnail inside the encrypted message). The bytes
+move to object storage: either an Allo-owned S3 bucket or Oxy Files as application-owned files (`files:app:write`),
+holding ciphertext only under unguessable ids, uploaded through a presigned URL the backend issues after checking size
+and digest. `concepts.md` §9's rule stands: an Oxy Cloud URL is never what makes media private; the key inside the
+message is. Oxy Files (free, application-owned ciphertext) is the default under the zero-cost rule.
+
+### 8.6 Search
+
+On the device only (`concepts.md` §11): the engine keeps an inverted index of decrypted text per account, persisted
+encrypted (page-encrypted SQLite FTS5 on native; the engine's own encrypted index in IndexedDB on the web). A new
+device builds it while its history arrives (4.4). Nothing is sent to Mention, Oxy search or any embedding service.
+
+### 8.7 Multi-account
+
+One engine per signed-in account, each with its own device per app and its own `SecretVault` namespace. Switching
+accounts stops the engine and drops its views; notifications carry the account. Signing out removes that account's
+device (revoke while the token works) and wipes its vault.
+
+### 8.8 Supervision (oxy safety)
+
+The messaging authority of `threat-model.md` §8 applies to every device of every app. History transfer between a
+supervised account's own devices is allowed (it never leaves the account's devices); the optional backup follows the
+owner's later rule.
+
+## 9. Threat model
+
+| Attacker | Can | Stopped or seen by |
+| --- | --- | --- |
+| A thief of an Oxy session (no device) | Register a device of their own and read **new** messages | The device is in the public log and every one of the person's devices alerts at once, with one-tap removal; history goes only to devices the person's own devices verify, so it reaches the attacker's device too unless removed first: the alert is the defence |
+| Allo's backend compromised | Ciphertext and metadata; publish a device for someone | The log's proofs: a hidden device needs a fork, caught by gossip and the public roots; a published one is alerted on every device of the account |
+| Oxy fully compromised (sessions and app assertions) | Add a device to any account | **Not prevented**: visible in the log and alerted on every device; contacts' verification codes change |
+| A stolen unlocked phone | That device's keys and history | OS lock; removal from another device; secret chats self-destruct |
+| Malicious script on a web origin | That origin's device keys | CSP, Trusted Types, the `allo.you` iframe; not fully defended, as today |
+
+Accepted trade-off (the owner's model, as iMessage's): convenience first; the protection is that nobody can add a
+reader **without it being seen**, not that nobody can add one.
+
+## 10. Phases
+
+| Phase | Deliverables | Verification |
+| --- | --- | --- |
+| 0. Verify | OpenMLS numbers on Android, web and iOS; Juicebox checked (dropped) | Decision log: done |
+| 1. Engine | `allo-engine` (done: groups, joins, admission, state), then the KT verifier (`akd_core`), HPKE history transfer, sync, outbox, electors, encrypted store over `SecretVault`, RFC 9420 vectors, fuzzing | `cargo test`, scenario suite against a fake server and the backend |
+| 2. Platform | **Bloom**: prebuilt `.so`, iOS static library and `.wasm` in apps; **backend**: device registration, the KT directory (`allo-kt`, Postgres), alerts and revocation; **Mention**: the share sheet sending directly | An Allo device and a Mention device of one account exchanging messages; a new device alerted on the other; KT proofs checked by the engine |
+| 3. Allo's Bloom app | List, thread, composer, media, receipts, typing, devices screen, alerts | `bloom check`, `bloom test`, side by side where the Expo screens exist |
+| 4. History | Automatic transfer and history requests | Wipe a device, sign in again, history back without a tap |
+| 5. Mention inbox | Recent chats, threads, `notify` rule, web iframe | Send from Mention web, read on Allo Android, reply from Mention Android |
+| 6. Secret chats | Section 6 | Never in a transfer; a third device cannot join; timers; `FLAG_SECURE` |
+| 7. Push previews | Android background decrypt, iOS NSE, generic web push | No content in any push payload or log |
+| 8. Audit | External review of the engine, KT, the web isolation and the routes | Every high and medium finding fixed or accepted by the owner |
+
+## 11. Risks
+
+| Risk | Mitigation |
+| --- | --- |
+| A stolen Oxy session reads new messages until the alert is acted on | Alerts on every device at once; one-tap removal; the session's own protections in Oxy |
+| Nobody watches the log | Self-monitoring by every device is automatic; public roots for third-party auditors |
+| KT directory bugs | `akd` is WhatsApp's production directory; its proofs are verified by the engine; audit in phase 8 |
+| Many devices per person make groups larger | Commit cost measured: 20 members in one commit 11 ms on a Pixel |
+| Web origin script compromise | `allo.you` iframe, CSP, Trusted Types |
+| History never arrives (no other device ever online) | Said in the UI; the optional backup (4.3) |
+
+## 12. Open questions
+
+1. May contacts see which app a person's device is ("on Mention"), or only the person?
+2. The optional backup (4.3): recovery code, passkey, or both, and when?
+3. A per-conversation "do not send my history to new devices"?
+4. The first-party app list: an Allo constant now and a field of Oxy's app registry later (a contract change)?
+
+## 13. What this amends
+
+`docs/platform/concepts.md` §2–3 and §6–7, `threat-model.md` §2, §4 and §6, `crypto.md` §6 and §15, and
+`docs/agent-rules/the-allo-platform.md`: rewritten from the code as each phase lands.
+
+## 14. Decision log
+
+### 2026-12-10: the owner's decisions
+
+- Like X Chat. **OpenMLS** is the one engine, in Rust, for every app (question 1).
+- **PIN backup, Juicebox-style**: three realms, two needed. Proposal: two AWS Nitro-enclave realms in different
+  regions and one on Cloudflare; an independent operator later (question 2).
+- **PIN**: 6 digits, 10 tries (question 3).
+- **Old data**: the internal testers' history (about 150 events) is deleted at the switch, not moved (question 5).
+- **Mention**: a full inbox (send, recent chats, messages) as its own Allo device; **calls only in Allo** (question 7).
+- **Secret chats**: only in Allo's mobile app (question 6).
+- Clean cut from the old Expo frontend.
+- Still open: questions 8–13.
+
+### 2026-12-11: phase 0 (verification)
+
+**Juicebox (3.3).** Checked against its repositories and registries:
+
+| Piece | Found | Consequence |
+| --- | --- | --- |
+| `juicebox-sdk` (MIT) | Tag 0.3.7 (2026-08-01), only Android crash fixes since 2025; bindings Kotlin/JNI (Maven, `.aar` 12 MB, arm64 `.so` 10.5 MB), Swift over C (CocoaPod stale at 0.3.2), WASM (npm); custom realm lists supported; PIN hashing Argon2id m=16 MiB, t=32 | Usable, but unmaintained (Juicebox Systems shut down in 2024) and far over our size budget as a separate library. **We take its MIT protocol crates into `allo-engine`** (sans-I/O, one `.so`), not its binaries |
+| Software realm (Go, **AGPL-3.0**) | Last commit 2024-08-14; DynamoDB/Bigtable/Mongo | Not run |
+| HSM realm (Rust, **AGPL-3.0**) | Last commit 2024-08-15; maintainer: "no active work" (2025-12-25); needs at least 5 Entrust nShield Solo XC with CodeSafe, a key ceremony, GCP Bigtable and Pub/Sub; no Nitro, SGX or Cloudflare variant exists anywhere | **Not production-ready for us**: the fallback applies |
+| Audit | No public audit of the protocol, SDK or realms | Phase 8 covers the realms we run |
+| X's deployment | All realms X's; timing suggests software HSMs (Matthew Green, 2025-06) | Our product text names who runs each realm |
+
+**Plan adjusted, then stopped.** Without a production HSM realm the fallback was realms of our own (AWS Nitro
+Enclaves and Cloudflare, about USD 800 a month). The owner stopped it the same day: no extra cost (below).
+
+**Web (2.3).** `allo_engine_bg.wasm` (OpenMLS + RustCrypto provider, `opt-level = "z"`, LTO): **1.58 MB, 502 KB
+gzip** (budget 1.2 MB gzip; 503 KB on CI's Linux build). Same scenario, same machine (M-series Mac), against the old TypeScript engine for scale:
+
+| | OpenMLS wasm, JavaScriptCore (bun) | OpenMLS wasm, V8 (node) | ts-mls, JavaScriptCore | ts-mls, V8 |
+| --- | --- | --- | --- | --- |
+| load + instantiate the `.wasm` | 3.9 ms | 3.1 ms | — | — |
+| 100 key packages | 43 ms | 34 ms | 87 ms | 271 ms |
+| encrypt 100 messages | 18 ms | 16 ms | 28 ms | 47 ms |
+| open the saved state + decrypt 100 | 24 ms (first decrypt 3.6 ms) | 30 ms (first 11 ms) | 33 ms | 89 ms |
+
+First decrypt after load is far under the 400 ms budget. A browser on a mid-range phone is slower than this desktop;
+Chrome on the Pixel is the next measurement (with the Worker loader, phase 2).
+
+**Android (2.3).** `liballo_engine.so` with NDK r27 (API 26): **arm64-v8a 1.45 MB, armeabi-v7a 1.12 MB, x86_64
+1.77 MB** (budget 3 MB each; about 0.75–0.84 MB deflated in the APK). On the owner's Pixel 10 Pro (Tensor G5), native
+bench, three runs: 100 key packages 63–81 ms; encrypt 100 messages 17 ms; **open the saved state + decrypt 100: 15 ms**
+(budget 150 ms; the Pixel is high-end, so a mid-range phone has roughly a 3–4× margin to spare); a 20-member group in
+one commit 11 ms, a Welcome join 2.5 ms. The bench binary was run from `/data/local/tmp` over adb and deleted; no app
+was touched.
+
+**iOS (2.3).** The engine builds as a static library for `aarch64-apple-ios` and `aarch64-apple-ios-sim` into
+`AlloEngine.xcframework` (`scripts/build-ios.sh`), and the Swift module (`bloom/modules/AlloEngine/ios`) is compiled
+against it and run over the C ABI, in CI only (macOS runner; nothing iOS is built on the owner's Mac). First run
+green (Engine workflow, 2026-12-11): static library 8.7 MB per slice before the app's link strips it; the Swift probe
+created an identity through the C ABI. The Notification
+Service Extension memory budget is measured with the extension in phase 7.
+
+**Bindings.** One JSON request/reply function per platform (`src/api.rs`): wasm-bindgen for the web (run as a pinned
+library crate, `xtask`, so nothing is installed), hand-written JNI for Android, a C ABI for iOS. Not uniffi: the
+surface is three functions, uniffi's Kotlin needs JNA (another native library), and a Bloom `extern native` carries
+strings anyway.
+
+**OpenMLS details that shaped the engine.** Its `StagedCommit` shows an external joiner's leaf before the merge, so
+the admission rule (invariant 6) runs on the parsed commit. It merges an external commit as it builds it, so the
+engine tracks a pending external join itself (refused → the group is dropped). It removes a leaf carrying the
+joiner's own signature key by itself, which is exactly Allo's resync. A saved state holds the engine's unused key
+packages (about 2 KB each), which dominate its size.
+
+### 2026-12-11: phase 1 (foundations), started
+
+- **`allo-engine`** (`packages/engine`, Rust, OpenMLS 0.9.2), for the new system only: identity (the instance's Ed25519 key, given or new), key
+  packages, create group, commit (add/remove) with pending/merge/clear, Welcome join, external join and resync,
+  encrypt, process with epoch gating and admission, members, state export/import, its rules as code. Tests:
+  `cargo test` (9 scenarios); `bench/wasm.ts` measures the web build.
+- **Bindings**: web (`pkg/` via `scripts/build-wasm.sh`, `@allo/engine`'s `web/index.js`), Android
+  (`scripts/build-android.sh`, three ABIs), iOS (`scripts/build-ios.sh`, xcframework, C header `include/allo_engine.h`).
+- **`AlloEngine`**, a Bloom library (`packages/engine/bloom`): `MlsEngine` with the minimal API, over the native module
+  `AlloEngine` (Kotlin over JNI; Swift over the C ABI) on Android and iOS and the binding module `AlloEngineWeb` (the
+  wasm) on the web and in tests. `bloom check` passes for web, Android and iOS; `bloom test` runs 4 scenarios on the
+  wasm. Kept apart from AlloSDK so Mention's build does not need the native library until phase 5.
+- **Bloom `SecretVault`** (Bloom `c44a431107` on `bloom`): bytes, async, beside `SecureStore`. Web: IndexedDB with a
+  non-extractable AES-GCM wrapping key per vault (never `localStorage`); Android: a Keystore AES-GCM key per vault,
+  values in `noBackupFilesDir`; iOS: Keychain, after-first-unlock, this device only. Web and Android tested; its Swift
+  tests wait for CI's `native-swiftui.yml`, which stops earlier on an unrelated iOS island test.
+- **Bloom gaps found (phase 2, in Bloom):** an Android native module cannot ship a prebuilt `.so` yet (no `jniLibs`
+  from `modules/<Name>/android`), `bloom build ios` does not link a prebuilt static library, and the DOM build does not
+  ship a `.wasm` asset with its loader. Until then the wrapper is checked and tested, not run inside an app.
+- Next in phase 1: the scenario suite against a fake server and the new backend, RFC 9420 test vectors,
+  `cargo fuzz` over every decoder, the sans-I/O sync/outbox/electors, and the engine's encrypted store over `SecretVault`.
+
+### 2026-12-11: clean cut, B1–B6, no extra cost
+
+- **Clean cut** (owner): existing chats do not matter. At the switch, with his approval then, every old group, key
+  package, instance and message is deleted. The `@allo/core` ↔ OpenMLS interop suite and every migration or re-key
+  plan are dropped (the interop suite, green except one ts-mls encoding gap, is removed from the repository).
+- **B1–B6 approved**, applied at the switch (7.2).
+- **No extra cost**: no new AWS accounts, Nitro Enclaves or Cloudflare realms. The realm design and its drafts are
+  removed; 3.3's backup of the account key is open again, to be redesigned at zero cost (Allo's existing Postgres
+  and the platforms' own synced credentials), and B1–B4's "PIN" becomes whatever that design unlocks the key with.
+
+### 2026-12-11: the final model
+
+- The owner rejected the PIN, approvals and passkeys: sign in with Oxy and chat at once, synced on every device,
+  unreadable by Oxy, zero cost. The model is iMessage's and WhatsApp's: a device per app installation, registered by
+  itself; Key Transparency (`akd`) over each account's devices; alerts after the fact with one-tap removal; history
+  sent by the person's own devices. Sections 1–13 above are rewritten for it; the PIN vault, the account identity key,
+  the realms and the history log of the first draft are gone.
+- B1–B4 are restated for this model (8.2): no `pending` and no approval (B1), the KT log as the root (B2), no phrase
+  backup and no PIN (B3), recovery by removing devices (B4). B5 and B6 are unchanged.

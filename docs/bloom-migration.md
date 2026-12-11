@@ -121,9 +121,9 @@ secret store on the web (IndexedDB + WebCrypto non-extractable keys) — a Bloom
 
 ## Questions for the owner
 
-Questions 1 to 3 are answered by [ADR 0003](./adr/0003-e2e-everywhere-pin-backup.md), accepted 2026-12-10: one Rust
-OpenMLS engine (`packages/engine`, its Bloom wrapper `packages/engine/bloom`); every first-party app a device after Oxy
-sign-in and a PIN; Mention a full inbox.
+Questions 1 to 3 are answered by [ADR 0003](./adr/0003-e2e-every-app-key-transparency.md), accepted 2026-12-10: one Rust
+OpenMLS engine (`packages/engine`, its Bloom wrapper `packages/engine/bloom`); every first-party app a device the moment
+the person signs in with Oxy, Key Transparency instead of approvals; Mention a full inbox with direct send.
 
 1. **Engine (E2E)**: A (Rust OpenMLS/mls-rs as a Bloom native module), B (port to `.bloom`) or C (web on
    `@allo/core` first)? And may Bloom gain an IndexedDB/WebCrypto secret store for the web?
