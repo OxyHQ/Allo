@@ -255,12 +255,44 @@ public struct AlloPrivateChannelFeed {
   }
 }
 
-/// The host's media: it presents its own picker (and uploads to Oxy's storage, publicly readable for a standard channel), then
-/// hands the chosen media to `done` (none chosen: an empty list).
+/// The host's file picker (in Oxy's apps, Oxy services' file selector over Oxy Files), as a view the SDK places in its own
+/// sheet or in place: `use` is `post` (photos and videos, several) or `avatar` (one image); the host uploads or picks, makes
+/// the files publicly readable for a standard channel, and calls `done` with them (their `https://cloud.oxy.so/…` URLs) or
+/// `cancel`.
 public struct AlloChannelMediaPicker {
-  public let pick: (([AlloChannelMedia]) -> Void) -> Void
+  public let view: (String, ([AlloChannelMedia]) -> Void, () -> Void) -> View
 
-  public init(pick: (([AlloChannelMedia]) -> Void) -> Void) { self.pick = pick }
+  public init(view: (String, ([AlloChannelMedia]) -> Void, () -> Void) -> View) { self.view = view }
+}
+
+/// An Oxy account a channel can belong to: the reader, or an account they operate (its operators are the channel's admins).
+public struct AlloChannelOwner: Equatable, Identifiable {
+  public let id: String
+  /// What the form calls it: its name, else its handle.
+  public let name: String
+  public let handle: String
+
+  public init(id: String, name: String, handle: String) {
+    self.id = id
+    self.name = name
+    self.handle = handle
+  }
+}
+
+/// The host's device of the reader's chats, as creating a private channel needs it: `make` creates the channel's MLS
+/// conversation (AlloChat's `createChannel`, with `key` in its GroupContext and `admins` its first admins) and answers its id,
+/// none when it could not.
+public struct AlloPrivateChannelMaker {
+  public let make: (String, [String]) async -> String?
+
+  public init(make: (String, [String]) async -> String?) { self.make = make }
+}
+
+/// What creating a channel did: the channel, or why not (`invalid_handle`, `handle_taken`, `private_unavailable`, or the
+/// server's code).
+public struct AlloChannelCreated: Equatable {
+  public var channel: AlloChannel? = none
+  public var error: String? = none
 }
 
 /// What the host gives: the reader, one request to Allo's API with their session, and what it can add.
@@ -269,8 +301,10 @@ public struct AlloChannelsHost {
   public let readerId: String?
   /// One request to Allo's API as the reader.
   public let send: (AlloChannelsRequest) async -> AlloChannelsReply
-  /// The Oxy accounts the reader operates, whose channels they publish in ("Yours").
-  public var operatedAccounts: () async -> [String] = { [] }
+  /// The accounts the reader may make a channel for and publish as: themself first, then the accounts they operate.
+  public var operatedAccounts: () async -> [AlloChannelOwner] = { [] }
+  /// Private channels can be created only through the host's device of the reader's chats; none: standard only.
+  public var privateMaker: AlloPrivateChannelMaker? = none
   /// Photos and videos for a post; none: text only.
   public var media: AlloChannelMediaPicker? = none
   /// Private channels' posts; none: a private channel shows its header and follow state only.
@@ -322,6 +356,8 @@ public final class AlloChannels {
   public private(set) var followedPhase: AlloChannelsPhase = AlloChannelsPhase.idle
   /// The channels of the accounts the reader operates.
   public private(set) var yours: [AlloChannel] = []
+  /// The accounts the reader may make a channel for (the host's answer, read with the followed list).
+  public private(set) var owners: [AlloChannelOwner] = []
   /// Discover's answer to `searched` (trimmed; empty: the most followed).
   public private(set) var discovered: [AlloChannel] = []
   public private(set) var discoverPhase: AlloChannelsPhase = AlloChannelsPhase.idle
@@ -417,12 +453,13 @@ public final class AlloChannels {
     } else {
       followedPhase = AlloChannelsPhase.failed
     }
-    let accounts = await host.operatedAccounts()
+    owners = await host.operatedAccounts()
+    let accounts = owners.map { $0.id }
     if accounts.isEmpty {
       yours = []
       return
     }
-    let (mine, owned) = await call("GET", "/v1/channels/admin", query: ["accounts": accounts.joined(",")])
+    let (mine, owned) = await call("GET", "/v1/channels/admin", query: ["accounts": accounts.prefix(25).joined(",")])
     if ok(mine) { yours = keepAll(alloChannelPage(owned).0) }
   }
 
@@ -644,28 +681,32 @@ public final class AlloChannels {
     return true
   }
 
-  /// Creates a standard channel of an account the reader operates.
-  public func create(owner: String, handle: String, name: String, description: String) async -> AlloChannel? {
+  /// Creates a channel of `owner` (the reader or an account they operate). A private one first gets its end-to-end
+  /// conversation from the host's device (`privateMaker`), keyed by its handle, the reader its first admin.
+  public func create(owner: String, handle: String, name: String, description: String, avatarUrl: String? = none, kind: String = "standard") async -> AlloChannelCreated {
     let key = handle.trimmed().lowercased()
-    guard alloChannelHandleValid(key) else { return none }
-    let (status, body) = await call(
-      "POST",
-      "/v1/channels",
-      body: jsonObject([
-        "ownerAccountId": JSONValue.encode(owner),
-        "handle": JSONValue.encode(key),
-        "name": JSONValue.encode(name.trimmed()),
-        "description": JSONValue.encode(description.trimmed()),
-        "kind": JSONValue.encode("standard"),
-      ]),
-    )
-    guard ok(status), let made = alloChannel(alloChannelUnwrap(body, "channel")) else {
-      failed(body)
-      return none
+    guard alloChannelHandleValid(key) else { return AlloChannelCreated(error: "invalid_handle") }
+    var fields: [String: JSONValue] = [
+      "ownerAccountId": JSONValue.encode(owner),
+      "handle": JSONValue.encode(key),
+      "name": JSONValue.encode(name.trimmed()),
+      "description": JSONValue.encode(description.trimmed()),
+      "kind": JSONValue.encode(kind == "private" ? "private" : "standard"),
+    ]
+    if let avatar = avatarUrl { fields["avatarUrl"] = JSONValue.encode(avatar) }
+    if kind == "private" {
+      guard let maker = host.privateMaker, let reader = host.readerId else { return AlloChannelCreated(error: "private_unavailable") }
+      guard let conversation = await maker.make("channel:\(key)", [reader]) else { return AlloChannelCreated(error: "private_unavailable") }
+      fields["conversationId"] = JSONValue.encode(conversation)
+    }
+    let (status, reply) = await call("POST", "/v1/channels", body: jsonObject(fields))
+    guard ok(status), let made = alloChannel(alloChannelUnwrap(reply, "channel")) else {
+      failed(reply)
+      return AlloChannelCreated(error: reply?["error"]?["code"]?.string ?? "failed")
     }
     keep(made)
     yours = [made] + yours.filter { $0.id != made.id }
-    return made
+    return AlloChannelCreated(channel: made)
   }
 }
 

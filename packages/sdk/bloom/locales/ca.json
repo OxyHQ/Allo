@@ -81,7 +81,29 @@
       "feedFailed": "No s'han pogut carregar les publicacions",
       "noPosts": "Encara no hi ha publicacions",
       "notFound": "No s'ha trobat el canal",
-      "notFoundDesc": "Potser és privat o l'enllaç és incorrecte."
+      "notFoundDesc": "Potser és privat o l'enllaç és incorrecte.",
+      "create": {
+        "title": "Canal nou",
+        "owner": "De qui és el canal",
+        "ownerHint": "Qui gestiona aquest compte hi pot publicar.",
+        "addPicture": "Afegeix una imatge",
+        "changePicture": "Canvia la imatge",
+        "name": "Nom",
+        "namePlaceholder": "El que veurà la gent",
+        "handle": "Identificador",
+        "handleRule": "De 3 a 32 lletres a–z, dígits o _",
+        "handleTaken": "Aquest identificador ja està agafat",
+        "about": "Descripció",
+        "aboutPlaceholder": "Què publica aquest canal",
+        "kind": "Qui el pot seguir",
+        "standard": "Qualsevol (estàndard)",
+        "private": "Persones que aproves (privat)",
+        "standardDesc": "Públic: qualsevol el pot seguir, trobar-lo a Descobreix i llegir-lo al web al seu enllaç.",
+        "privateDesc": "Xifrat d'extrem a extrem: només el llegeixen els seguidors que aproves, mai al web, com a màxim 2.000 seguidors.",
+        "privateUnavailable": "Els canals privats necessiten els xats xifrats d'Allo en aquest dispositiu, així que aquí no es poden crear.",
+        "privateFailed": "No s'ha pogut preparar el canal privat en aquest dispositiu. Torna-ho a provar.",
+        "submit": "Crea el canal"
+      }
     }
   }
 }

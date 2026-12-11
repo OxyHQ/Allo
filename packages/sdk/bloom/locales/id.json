@@ -81,7 +81,29 @@
       "feedFailed": "Tidak dapat memuat postingan",
       "noPosts": "Belum ada postingan",
       "notFound": "Saluran tidak ditemukan",
-      "notFoundDesc": "Mungkin saluran ini privat, atau tautannya salah."
+      "notFoundDesc": "Mungkin saluran ini privat, atau tautannya salah.",
+      "create": {
+        "title": "Kanal baru",
+        "owner": "Milik siapa kanal ini",
+        "ownerHint": "Siapa pun yang mengelola akun itu bisa memposting di dalamnya.",
+        "addPicture": "Tambahkan gambar",
+        "changePicture": "Ganti gambar",
+        "name": "Nama",
+        "namePlaceholder": "Yang akan dilihat orang",
+        "handle": "Nama pengguna",
+        "handleRule": "3 sampai 32 huruf a–z, angka, atau _",
+        "handleTaken": "Nama pengguna ini sudah dipakai",
+        "about": "Tentang",
+        "aboutPlaceholder": "Apa yang diposting kanal ini",
+        "kind": "Siapa yang bisa mengikuti",
+        "standard": "Siapa saja (standar)",
+        "private": "Orang yang kamu setujui (privat)",
+        "standardDesc": "Publik: siapa saja bisa mengikuti, menemukannya di Jelajahi, dan membacanya di web lewat tautannya.",
+        "privateDesc": "Terenkripsi end-to-end: hanya pengikut yang kamu setujui yang bisa membacanya, tidak pernah di web, maksimal 2.000 pengikut.",
+        "privateUnavailable": "Kanal privat memerlukan chat terenkripsi Allo di perangkat ini, jadi tidak bisa dibuat di sini.",
+        "privateFailed": "Tidak bisa menyiapkan kanal privat di perangkat ini. Coba lagi.",
+        "submit": "Buat kanal"
+      }
     }
   }
 }

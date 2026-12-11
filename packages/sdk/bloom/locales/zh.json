@@ -81,7 +81,29 @@
       "feedFailed": "无法加载帖子",
       "noPosts": "还没有帖子",
       "notFound": "未找到频道",
-      "notFoundDesc": "它可能是私密的，或链接有误。"
+      "notFoundDesc": "它可能是私密的，或链接有误。",
+      "create": {
+        "title": "新频道",
+        "owner": "频道归属",
+        "ownerHint": "运营该账号的人都可以在其中发布。",
+        "addPicture": "添加图片",
+        "changePicture": "更换图片",
+        "name": "名称",
+        "namePlaceholder": "大家会看到的名字",
+        "handle": "用户名",
+        "handleRule": "3 到 32 个字符：a–z、数字或 _",
+        "handleTaken": "此用户名已被占用",
+        "about": "简介",
+        "aboutPlaceholder": "这个频道发布什么",
+        "kind": "谁可以关注",
+        "standard": "任何人（标准）",
+        "private": "你批准的人（私密）",
+        "standardDesc": "公开：任何人都可以关注、在发现中找到，并通过链接在网页上阅读。",
+        "privateDesc": "端到端加密：只有你批准的关注者可以阅读，从不出现在网页上，最多 2,000 名关注者。",
+        "privateUnavailable": "私密频道需要此设备上的 Allo 加密聊天，因此无法在这里创建。",
+        "privateFailed": "无法在此设备上设置私密频道。请重试。",
+        "submit": "创建频道"
+      }
     }
   }
 }

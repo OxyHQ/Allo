@@ -81,7 +81,29 @@
       "feedFailed": "Gönderiler yüklenemedi",
       "noPosts": "Henüz gönderi yok",
       "notFound": "Kanal bulunamadı",
-      "notFoundDesc": "Gizli olabilir ya da bağlantısı yanlış olabilir."
+      "notFoundDesc": "Gizli olabilir ya da bağlantısı yanlış olabilir.",
+      "create": {
+        "title": "Yeni kanal",
+        "owner": "Kanal kimin",
+        "ownerHint": "O hesabı yöneten herkes burada paylaşım yapabilir.",
+        "addPicture": "Resim ekle",
+        "changePicture": "Resmi değiştir",
+        "name": "Ad",
+        "namePlaceholder": "İnsanların göreceği",
+        "handle": "Kullanıcı adı",
+        "handleRule": "3–32 karakter: a–z, rakam veya _",
+        "handleTaken": "Bu kullanıcı adı alınmış",
+        "about": "Hakkında",
+        "aboutPlaceholder": "Bu kanalın paylaştıkları",
+        "kind": "Kimler takip edebilir",
+        "standard": "Herkes (standart)",
+        "private": "Onayladığın kişiler (özel)",
+        "standardDesc": "Herkese açık: herkes takip edebilir, Keşfet'te bulabilir ve bağlantısından web'de okuyabilir.",
+        "privateDesc": "Uçtan uca şifreli: yalnızca onayladığın takipçiler okuyabilir, asla web'de değil, en fazla 2.000 takipçi.",
+        "privateUnavailable": "Özel kanallar bu cihazda Allo'nun şifreli sohbetlerini gerektirir, bu yüzden burada oluşturulamaz.",
+        "privateFailed": "Özel kanal bu cihazda hazırlanamadı. Tekrar dene.",
+        "submit": "Kanal oluştur"
+      }
     }
   }
 }

@@ -53,6 +53,21 @@ public func alloFollowLabel(_ channel: AlloChannel) -> String {
   return String(localized: "allo.channels.follow", defaultValue: "Follow")
 }
 
+/// A screen's top toolbar as its host places it: a root destination (`root`) has no Back and shows the host's own leading
+/// items (its shell's menu); a pushed screen has Bloom's Back.
+func alloChannelsToolbar(_ title: String, root: Bool, leading: View?, trailing: View?) -> View {
+  if let lead = leading, let end = trailing {
+    return TopToolbar(title).navigationBarBackButtonHidden(root).toolbarLeading(lead).toolbar(end)
+  }
+  if let lead = leading {
+    return TopToolbar(title).navigationBarBackButtonHidden(root).toolbarLeading(lead)
+  }
+  if let end = trailing {
+    return TopToolbar(title).navigationBarBackButtonHidden(root).toolbar(end)
+  }
+  return TopToolbar(title).navigationBarBackButtonHidden(root)
+}
+
 /// Skeleton rows of a channel list.
 struct AlloChannelListSkeleton: View {
   var body: some View {
@@ -129,9 +144,13 @@ public struct AlloChannelsScreen: View {
   var onSignIn: () -> Void = {}
   /// The host's own items at the toolbar's end (its other places), none by default.
   var actions: View? = none
+  /// A root destination of the host (no Back), and the host's leading items (its shell's menu).
+  var root: Bool = false
+  var leading: View? = none
 
   @State private var tab: String = AlloChannelsTab.following.rawValue
   @State private var query: String = ""
+  @State private var creating: Bool = false
 
   func shown() -> String { channels.signedIn ? tab : AlloChannelsTab.discover.rawValue }
 
@@ -204,12 +223,30 @@ public struct AlloChannelsScreen: View {
     .frame(width: .full)
   }
 
+  func newButton() -> View {
+    Button(Icon(.add))
+    .style(.plain)
+    .iconOnly()
+    .label(String(localized: "allo.channels.create.title", defaultValue: "New channel"))
+    .testID("allo-channel-create")
+    .onPress { creating = true }
+  }
+
   func toolbar() -> View {
     let title = String(localized: "allo.channels.title", defaultValue: "Channels")
-    if let items = actions {
-      return TopToolbar(title).toolbar(items)
+    if !(channels.signedIn && !channels.owners.isEmpty) {
+      return alloChannelsToolbar(title, root: root, leading: leading, trailing: actions)
     }
-    return TopToolbar(title)
+    if let items = actions, let lead = leading {
+      return TopToolbar(title).navigationBarBackButtonHidden(root).toolbarLeading(lead).toolbar(items, newButton())
+    }
+    if let items = actions {
+      return TopToolbar(title).navigationBarBackButtonHidden(root).toolbar(items, newButton())
+    }
+    if let lead = leading {
+      return TopToolbar(title).navigationBarBackButtonHidden(root).toolbarLeading(lead).toolbar(newButton())
+    }
+    return TopToolbar(title).navigationBarBackButtonHidden(root).toolbar(newButton())
   }
 
   public var body: some View {
@@ -228,6 +265,22 @@ public struct AlloChannelsScreen: View {
     .emptyState(empty())
     .onEndReached(shown() == AlloChannelsTab.discover.rawValue && channels.discoverCursor != none ? { Task { await channels.discoverMore() } } : none, 0.5)
     .topToolbar(toolbar())
+    .sheet(
+      creating,
+      {
+        BottomSheet {
+          AlloChannelCreateForm(
+            channels: channels,
+            onCreated: { channel in
+              creating = false
+              onOpen(channel)
+            },
+          )
+        }
+        .label(String(localized: "allo.channels.create.title", defaultValue: "New channel"))
+      },
+      { onDismiss: { creating = false } },
+    )
     .task(id: channels.host.readerId ?? "") { await channels.loadFollowed() }
     // Discover's search waits 300 ms after the last key.
     .task(id: "\(shown())|\(query)") {
@@ -406,13 +459,9 @@ public struct AlloChannelComposer: View {
     }
   }
 
-  func pick() {
-    guard let picker = channels.host.media else { return }
-    picking = true
-    picker.pick { more in
-      picking = false
-      media = Array((media + more).prefix(ALLO_CHANNEL_MEDIA_MAX))
-    }
+  func picked(_ more: [AlloChannelMedia]) {
+    picking = false
+    media = Array((media + more).prefix(ALLO_CHANNEL_MEDIA_MAX))
   }
 
   public var body: some View {
@@ -452,9 +501,8 @@ public struct AlloChannelComposer: View {
             .style(.subtle)
             .size(.sm)
             .iconOnly()
-            .loading(picking)
             .label(String(localized: "allo.channels.addMedia", defaultValue: "Add photos or videos"))
-            .onPress { pick() }
+            .onPress { picking = true }
           }
         }
         HStack(alignment: .center, spacing: .sm) {
@@ -472,6 +520,18 @@ public struct AlloChannelComposer: View {
       .frame(width: .full)
     }
     .frame(width: .full)
+    .sheet(
+      picking && channels.host.media != none,
+      {
+        BottomSheet {
+          if let picker = channels.host.media {
+            picker.view("post", { more in picked(more) }, { picking = false })
+          }
+        }
+        .label(String(localized: "allo.channels.addMedia", defaultValue: "Add photos or videos"))
+      },
+      { onDismiss: { picking = false } },
+    )
     .task(id: editing?.id ?? "") { draft = editing?.text ?? "" }
   }
 }
@@ -482,6 +542,9 @@ public struct AlloChannelScreen: View {
   let channels: AlloChannels
   let handle: String
   var onSignIn: () -> Void = {}
+  /// A root destination of the host (no Back), and the host's leading items.
+  var root: Bool = false
+  var leading: View? = none
 
   @State private var editing: AlloChannelPost? = none
   @State private var following: Bool = false
@@ -628,7 +691,7 @@ public struct AlloChannelScreen: View {
     .emptyState(found == none ? notFound() : empty(found!))
     .onEndReached(more(), 0.5)
     .footerContent(VStack(spacing: .none) { if found != none && channels.feedOf(found!).loadingMore { AlloChannelFeedSkeleton() } }.padding(.vertical, .md))
-    .topToolbar(TopToolbar(found?.title ?? String(localized: "allo.channels.title", defaultValue: "Channels")))
+    .topToolbar(alloChannelsToolbar(found?.title ?? String(localized: "allo.channels.title", defaultValue: "Channels"), root: root, leading: leading, trailing: none))
     .task(id: "\(handle)|\(channels.host.readerId ?? "")") { let _ = await channels.open(handle) }
     .task(id: "\(found?.id ?? "")|\(found?.viewer.following ?? false)") {
       if let channel = channels.channel(handle) { await channels.loadFeed(channel) }

@@ -56,7 +56,29 @@
       "feedFailed": "No se pudieron cargar las publicaciones",
       "noPosts": "Aún no hay publicaciones",
       "notFound": "Canal no encontrado",
-      "notFoundDesc": "Puede ser privado, o su enlace es incorrecto."
+      "notFoundDesc": "Puede ser privado, o su enlace es incorrecto.",
+      "create": {
+        "about": "Descripción",
+        "aboutPlaceholder": "Qué publica este canal",
+        "addPicture": "Añadir una imagen",
+        "changePicture": "Cambiar imagen",
+        "handle": "Identificador",
+        "handleRule": "De 3 a 32 letras a–z, dígitos o _",
+        "handleTaken": "Este identificador ya está en uso",
+        "kind": "Quién puede seguirlo",
+        "name": "Nombre",
+        "namePlaceholder": "Lo que verá la gente",
+        "owner": "De quién es el canal",
+        "ownerHint": "Quien opera esa cuenta puede publicar en él.",
+        "private": "Personas que apruebas (privado)",
+        "privateDesc": "Cifrado de extremo a extremo: solo lo leen los seguidores que apruebas, nunca está en la web, como máximo 2.000 seguidores.",
+        "privateFailed": "No se pudo preparar el canal privado en este dispositivo. Inténtalo de nuevo.",
+        "privateUnavailable": "Los canales privados necesitan los chats cifrados de Allo en este dispositivo, así que aquí no se pueden crear.",
+        "standard": "Cualquiera (estándar)",
+        "standardDesc": "Público: cualquiera puede seguirlo, encontrarlo en Descubrir y leerlo en la web en su enlace.",
+        "submit": "Crear canal",
+        "title": "Nuevo canal"
+      }
     },
     "chats": {
       "unavailable": "Los chats aún no están disponibles",

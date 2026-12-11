@@ -1,0 +1,187 @@
+// Creating a channel (ADR 0004 §1, §5): whose it is (the reader or an account they operate: its operators become the admins),
+// its name, handle (checked as it is typed, `handle_taken` said on the field), what it is about, its picture (the host's
+// picker), and standard or private. A private channel is end to end: it needs the host's device of the reader's chats to make
+// its conversation first, followers ask and an admin approves, at most 2,000; without that device it is not offered, and the
+// form says why.
+
+import AlloChannels
+
+/// What the handle field says under itself, none when there is nothing to say.
+public func alloHandleHint(_ handle: String, taken: Bool) -> String? {
+  if taken {
+    return String(localized: "allo.channels.create.handleTaken", defaultValue: "This handle is taken")
+  }
+  let key = handle.trimmed().lowercased()
+  if key.isEmpty || alloChannelHandleValid(key) { return none }
+  return String(localized: "allo.channels.create.handleRule", defaultValue: "3 to 32 letters a–z, digits or _")
+}
+
+/// Whether the form can be sent.
+public func alloCanCreate(owner: String, handle: String, name: String, kind: String, privateAvailable: Bool) -> Bool {
+  if owner.isEmpty || name.trimmed().isEmpty || !alloChannelHandleValid(handle.trimmed().lowercased()) { return false }
+  return kind != "private" || privateAvailable
+}
+
+/// The form, for a sheet (whose own close cancels it): its toolbar says what it is; Create sends it.
+public struct AlloChannelCreateForm: View {
+  let channels: AlloChannels
+  let onCreated: (AlloChannel) -> Void
+
+  @State private var owner: String = ""
+  @State private var name: String = ""
+  @State private var handle: String = ""
+  @State private var about: String = ""
+  @State private var avatar: String? = none
+  @State private var kind: String = "standard"
+  @State private var taken: Bool = false
+  @State private var picking: Bool = false
+  @State private var sending: Bool = false
+  @State private var failure: String? = none
+
+  func chosenOwner() -> String {
+    if !owner.isEmpty { return owner }
+    return channels.owners.first?.id ?? ""
+  }
+
+  func privateAvailable() -> Bool { channels.host.privateMaker != none }
+
+  func picked(_ media: [AlloChannelMedia]) {
+    picking = false
+    if let image = media.first(where: { $0.kind == "image" }) { avatar = image.url }
+  }
+
+  func send() {
+    if sending || !alloCanCreate(owner: chosenOwner(), handle: handle, name: name, kind: kind, privateAvailable: privateAvailable()) { return }
+    sending = true
+    failure = none
+    Task {
+      let result = await channels.create(owner: chosenOwner(), handle: handle, name: name, description: about, avatarUrl: avatar, kind: kind)
+      sending = false
+      if let made = result.channel {
+        onCreated(made)
+        return
+      }
+      if result.error == "handle_taken" {
+        taken = true
+      } else if result.error == "private_unavailable" {
+        failure = String(localized: "allo.channels.create.privateFailed", defaultValue: "Couldn't set up the private channel on this device. Try again.")
+      } else {
+        failure = channels.notice ?? String(localized: "allo.channels.failed", defaultValue: "Something went wrong. Try again.")
+      }
+    }
+  }
+
+  public var body: some View {
+    if picking, let picker = channels.host.media {
+      picker.view("avatar", { media in picked(media) }, { picking = false })
+    } else {
+      form()
+    }
+  }
+
+  func form() -> View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: .md) {
+        if channels.owners.count > 1 {
+          VStack(alignment: .leading, spacing: .xs) {
+            Text(String(localized: "allo.channels.create.owner", defaultValue: "Whose channel")).font(.headline)
+            for account in channels.owners {
+              ListItem(account.name)
+              .supporting(account.handle.isEmpty ? "" : "@\(account.handle)")
+              .trailing(VStack(alignment: .trailing, spacing: .none) { if chosenOwner() == account.id { Icon(.check).foreground(.primary) } })
+              .active(chosenOwner() == account.id)
+              .label(account.name)
+              .testID("allo-channel-create-owner-\(account.id)")
+              .onPress { owner = account.id }
+              .id(account.id)
+            }
+            Text(String(localized: "allo.channels.create.ownerHint", defaultValue: "Whoever operates that account can publish in it."))
+            .font(.caption1)
+            .foreground(.muted)
+          }
+        }
+        HStack(alignment: .center, spacing: .md) {
+          Avatar(avatar, { name: name.isEmpty ? "?" : name }).size(.xl)
+          if channels.host.media != none {
+            Button(
+              avatar == none
+                ? String(localized: "allo.channels.create.addPicture", defaultValue: "Add a picture")
+                : String(localized: "allo.channels.create.changePicture", defaultValue: "Change picture"),
+            )
+            .style(.subtle)
+            .size(.sm)
+            .testID("allo-channel-create-picture")
+            .onPress { picking = true }
+          }
+        }
+        TextField($name, String(localized: "allo.channels.create.name", defaultValue: "Name"))
+        .placeholder(String(localized: "allo.channels.create.namePlaceholder", defaultValue: "What people will see"))
+        .maxLength(80)
+        .testID("allo-channel-create-name")
+        .frame(width: .full)
+        TextField(
+          Binding(get: handle, set: { value in
+            handle = value.lowercased()
+            taken = false
+          }),
+          String(localized: "allo.channels.create.handle", defaultValue: "Handle"),
+        )
+        .prefix("@")
+        .placeholder("handle")
+        .autocapitalize(.none)
+        .autocorrect(false)
+        .maxLength(32)
+        .invalid(alloHandleHint(handle, taken: taken) != none)
+        .testID("allo-channel-create-handle")
+        .frame(width: .full)
+        if let hint = alloHandleHint(handle, taken: taken) {
+          Text(hint).font(.caption1).foreground(.destructive).testID("allo-channel-create-handle-hint")
+        } else if !handle.trimmed().isEmpty {
+          Text("allo.you/ch/" + handle.trimmed().lowercased()).font(.caption1).foreground(.muted)
+        }
+        TextEditor($about, String(localized: "allo.channels.create.about", defaultValue: "About"))
+        .placeholder(String(localized: "allo.channels.create.aboutPlaceholder", defaultValue: "What this channel posts"))
+        .maxLength(500)
+        .autoResize(5)
+        .frame(width: .full)
+        VStack(alignment: .leading, spacing: .xs) {
+          Text(String(localized: "allo.channels.create.kind", defaultValue: "Who can follow")).font(.headline)
+          Segmented(Binding(get: kind, set: { value in kind = value == "private" && !privateAvailable() ? "standard" : value })) {
+            Option("standard", String(localized: "allo.channels.create.standard", defaultValue: "Anyone (standard)"))
+            Option("private", String(localized: "allo.channels.create.private", defaultValue: "People you approve (private)"))
+          }
+          .frame(width: .full)
+          Text(
+            kind == "private"
+              ? String(localized: "allo.channels.create.privateDesc", defaultValue: "End-to-end encrypted: only followers you approve can read it, never on the web, at most 2,000 followers.")
+              : String(localized: "allo.channels.create.standardDesc", defaultValue: "Public: anyone can follow, find it in Discover and read it on the web at its link."),
+          )
+          .font(.caption1)
+          .foreground(.muted)
+          if !privateAvailable() {
+            Text(String(localized: "allo.channels.create.privateUnavailable", defaultValue: "Private channels need Allo's encrypted chats on this device, so they can't be made here."))
+            .font(.caption1)
+            .foreground(.muted)
+            .testID("allo-channel-create-private-unavailable")
+          }
+        }
+        if let message = failure {
+          Text(message).font(.caption1).foreground(.destructive)
+        }
+        Button(String(localized: "allo.channels.create.submit", defaultValue: "Create channel"))
+        .size(.lg)
+        .fullWidth()
+        .loading(sending)
+        .disabled(!alloCanCreate(owner: chosenOwner(), handle: handle, name: name, kind: kind, privateAvailable: privateAvailable()))
+        .testID("allo-channel-create-submit")
+        .onPress { send() }
+      }
+      .padding(.horizontal, .md)
+      .padding(.vertical, .md)
+      .frame(width: .full)
+    }
+    .topToolbar(
+      TopToolbar(String(localized: "allo.channels.create.title", defaultValue: "New channel")).navigationBarBackButtonHidden(true),
+    )
+  }
+}

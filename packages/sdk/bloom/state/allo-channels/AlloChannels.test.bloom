@@ -70,6 +70,7 @@ final class ChannelsWire {
   var bodies: [String: JSONValue] = [:]
   var answers: [String: String] = [:]
   var refuse: [String] = []
+  var taken: [String] = []
 }
 
 func channelsHost(_ wire: ChannelsWire, reader: String? = "me", operated: [String] = []) -> AlloChannelsHost {
@@ -78,11 +79,12 @@ func channelsHost(_ wire: ChannelsWire, reader: String? = "me", operated: [Strin
     let query = request.query.keys.sorted().map { "\($0)=\(request.query[$0] ?? "")" }.joined("&")
     wire.asked.append(query.isEmpty ? key : "\(key)?\(query)")
     if let body = request.body { wire.bodies[key] = body }
+    if wire.taken.contains(key) { return AlloChannelsReply(status: 409, text: "{\"error\":{\"code\":\"handle_taken\",\"message\":\"This handle is taken\"}}") }
     if wire.refuse.contains(key) { return AlloChannelsReply(status: 403, text: "{\"error\":{\"code\":\"forbidden\",\"message\":\"Not an admin\"}}") }
     guard let text = wire.answers[key] else { return AlloChannelsReply(status: 404, text: "") }
     return AlloChannelsReply(status: 200, text: text)
   })
-  host.operatedAccounts = { operated }
+  host.operatedAccounts = { operated.map { AlloChannelOwner(id: $0, name: $0, handle: $0) } }
   return host
 }
 
@@ -229,4 +231,39 @@ func privateFeed() async -> [String] {
 
 test("a private channel's posts come from the host's device, never from the API") {
   #expect(await privateFeed() == ["reads", "sealed", "synced", "hi", "e1👍", "GET /v1/channels/club"])
+}
+
+@MainActor
+func creating() async -> [String] {
+  let wire = ChannelsWire()
+  wire.answers["POST /v1/channels"] = "{\"channel\":\(privateJSON)}"
+  let plain = AlloChannels(host: channelsHost(wire, operated: ["me", "org"]))
+  await plain.loadFollowed()
+  let invalid = await plain.create(owner: "org", handle: "No", name: "X", description: "")
+  let refused = await plain.create(owner: "org", handle: "club", name: "Club", description: "", kind: "private")
+  let made = await plain.create(owner: "org", handle: " Club ", name: " Club ", description: "Ours", avatarUrl: "https://cloud.oxy.so/a.png")
+  let standard = wire.bodies["POST /v1/channels"]
+  wire.taken = ["POST /v1/channels"]
+  let taken = await plain.create(owner: "org", handle: "club", name: "Club", description: "")
+  wire.taken = []
+  var host = channelsHost(wire)
+  var keys: [String] = []
+  host.privateMaker = AlloPrivateChannelMaker(make: { key, admins in
+    keys.append("\(key)|\(admins.joined(","))")
+    return "conv-1"
+  })
+  let secret = AlloChannels(host: host)
+  let made2 = await secret.create(owner: "me", handle: "club", name: "Club", description: "", kind: "private")
+  let privateBody = wire.bodies["POST /v1/channels"]
+  return [
+    plain.owners.map { $0.id }.joined(","),
+    invalid.error ?? "", refused.error ?? "", made.channel?.handle ?? "", taken.error ?? "",
+    standard?["handle"]?.string ?? "", standard?["name"]?.string ?? "", standard?["kind"]?.string ?? "", standard?["avatarUrl"]?.string ?? "",
+    plain.yours.map { $0.handle }.joined(","),
+    made2.channel == none ? "none" : "made", keys.joined(","), privateBody?["conversationId"]?.string ?? "", privateBody?["kind"]?.string ?? "",
+  ]
+}
+
+test("creating: a handle checked first, a private channel only with the host's device, handle_taken said back") {
+  #expect(await creating() == ["me,org", "invalid_handle", "private_unavailable", "club", "handle_taken", "club", "Club", "standard", "https://cloud.oxy.so/a.png", "club", "made", "channel:club|me", "conv-1", "private"])
 }

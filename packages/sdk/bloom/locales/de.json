@@ -81,7 +81,29 @@
       "feedFailed": "Beiträge konnten nicht geladen werden",
       "noPosts": "Noch keine Beiträge",
       "notFound": "Kanal nicht gefunden",
-      "notFoundDesc": "Er ist vielleicht privat, oder der Link ist falsch."
+      "notFoundDesc": "Er ist vielleicht privat, oder der Link ist falsch.",
+      "create": {
+        "title": "Neuer Kanal",
+        "owner": "Wessen Kanal",
+        "ownerHint": "Wer dieses Konto betreibt, kann darin posten.",
+        "addPicture": "Bild hinzufügen",
+        "changePicture": "Bild ändern",
+        "name": "Name",
+        "namePlaceholder": "Was die Leute sehen",
+        "handle": "Handle",
+        "handleRule": "3 bis 32 Zeichen: a–z, Ziffern oder _",
+        "handleTaken": "Dieses Handle ist vergeben",
+        "about": "Info",
+        "aboutPlaceholder": "Was dieser Kanal postet",
+        "kind": "Wer folgen kann",
+        "standard": "Alle (Standard)",
+        "private": "Personen, die du bestätigst (privat)",
+        "standardDesc": "Öffentlich: Alle können folgen, ihn in Entdecken finden und im Web unter seinem Link lesen.",
+        "privateDesc": "Ende-zu-Ende-verschlüsselt: Nur bestätigte Follower können ihn lesen, nie im Web, höchstens 2.000 Follower.",
+        "privateUnavailable": "Private Kanäle brauchen Allos verschlüsselte Chats auf diesem Gerät und können hier daher nicht erstellt werden.",
+        "privateFailed": "Der private Kanal konnte auf diesem Gerät nicht eingerichtet werden. Versuche es erneut.",
+        "submit": "Kanal erstellen"
+      }
     }
   }
 }

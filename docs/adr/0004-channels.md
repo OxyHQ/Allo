@@ -150,10 +150,18 @@ every verified device of its admins (role `admin`) and of each approved follower
   is the host's; no shadows; strings in the SDK's locales.
 - **Hosts** own navigation and theme: Mention's `/channels` and `/channels/<handle>` are thin route wrappers, and so is
   the future Allo app. No app-specific branch inside the SDK; the screens load lazily.
-- **Built** (2026-12-11): the three screens and the logic, 14 `bloom test` cases over a fake host; Mention's
-  `/channels` and `/channels/<handle>` wrap them (its own channel-account management stays behind a toolbar button
-  until the Publication profile type lands). Not yet: a create form, the media picker wired in a host, and the Back
-  arrow the SDK screen shows on Mention's top-level `/channels`.
+- **Built** (2026-12-11): the screens and the logic, 17 `bloom test` cases over a fake host; Mention's `/channels`
+  (a root destination: the drawer's button, no Back) and `/channels/<handle>` (pushed, Back) wrap them; its own
+  channel-account management stays behind a toolbar button until the Publication profile type lands. The create form
+  (`AlloChannelCreateForm`, from the list's toolbar): the owner (the reader or an account they operate), name, handle
+  checked as typed (`handle_taken` said on the field), about, picture, standard or private; private is offered only
+  with a private-channel maker and says why otherwise.
+- **How a host wires the screens** (Mention today, the Allo app later, the same way): `AlloChannelsHost.http` with the
+  Oxy session's `Authorization`; `operatedAccounts` from Oxy's `GET /accounts` with the reader first; `media` as
+  Oxy services' file selector (`FileManagementScreen`, `use: .pick`, Oxy Files, public visibility: `OXY_AVATAR_PICK`
+  for a picture, images and videos for a post) handed back as `https://cloud.oxy.so/…` URLs; `privateMaker` from the
+  host's `AlloChat.createChannel` (the Allo app on Android and iOS; Mention gives none yet); `root` and `leading` for
+  a root destination (its shell's menu instead of Back). The SDK imports nothing of Oxy's or the host's.
 
 ## 7. Threat model additions
 

@@ -81,7 +81,29 @@
       "feedFailed": "Impossible de charger les publications",
       "noPosts": "Aucune publication pour l'instant",
       "notFound": "Chaîne introuvable",
-      "notFoundDesc": "Elle est peut-être privée, ou son lien est erroné."
+      "notFoundDesc": "Elle est peut-être privée, ou son lien est erroné.",
+      "create": {
+        "title": "Nouvelle chaîne",
+        "owner": "À qui est la chaîne",
+        "ownerHint": "Quiconque gère ce compte peut y publier.",
+        "addPicture": "Ajouter une image",
+        "changePicture": "Changer l'image",
+        "name": "Nom",
+        "namePlaceholder": "Ce que les gens verront",
+        "handle": "Identifiant",
+        "handleRule": "De 3 à 32 lettres a–z, chiffres ou _",
+        "handleTaken": "Cet identifiant est déjà pris",
+        "about": "À propos",
+        "aboutPlaceholder": "Ce que publie cette chaîne",
+        "kind": "Qui peut suivre",
+        "standard": "Tout le monde (standard)",
+        "private": "Les personnes que vous approuvez (privée)",
+        "standardDesc": "Publique : tout le monde peut la suivre, la trouver dans Découvrir et la lire sur le web à son lien.",
+        "privateDesc": "Chiffrée de bout en bout : seuls les abonnés que vous approuvez peuvent la lire, jamais sur le web, 2 000 abonnés au maximum.",
+        "privateUnavailable": "Les chaînes privées ont besoin des discussions chiffrées d'Allo sur cet appareil, elles ne peuvent donc pas être créées ici.",
+        "privateFailed": "Impossible de préparer la chaîne privée sur cet appareil. Réessayez.",
+        "submit": "Créer la chaîne"
+      }
     }
   }
 }

@@ -56,7 +56,29 @@
       "feedFailed": "Couldn't load posts",
       "noPosts": "No posts yet",
       "notFound": "Channel not found",
-      "notFoundDesc": "It may be private, or its link may be wrong."
+      "notFoundDesc": "It may be private, or its link may be wrong.",
+      "create": {
+        "handleTaken": "This handle is taken",
+        "handleRule": "3 to 32 letters a–z, digits or _",
+        "privateFailed": "Couldn't set up the private channel on this device. Try again.",
+        "owner": "Whose channel",
+        "ownerHint": "Whoever operates that account can publish in it.",
+        "addPicture": "Add a picture",
+        "changePicture": "Change picture",
+        "name": "Name",
+        "namePlaceholder": "What people will see",
+        "handle": "Handle",
+        "about": "About",
+        "aboutPlaceholder": "What this channel posts",
+        "kind": "Who can follow",
+        "standard": "Anyone (standard)",
+        "private": "People you approve (private)",
+        "privateDesc": "End-to-end encrypted: only followers you approve can read it, never on the web, at most 2,000 followers.",
+        "standardDesc": "Public: anyone can follow, find it in Discover and read it on the web at its link.",
+        "privateUnavailable": "Private channels need Allo's encrypted chats on this device, so they can't be made here.",
+        "submit": "Create channel",
+        "title": "New channel"
+      }
     },
     "chats": {
       "unavailable": "Chats aren't available yet",
