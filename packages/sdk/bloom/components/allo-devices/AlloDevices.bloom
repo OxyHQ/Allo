@@ -1,0 +1,166 @@
+// The person's devices of their chats, for any host's settings (Allo's Settings → Devices; another app's own settings later): every
+// device of the account (`AlloChat.devices()`, the account's list over the Oxy session), this one marked, each other one with
+// Remove after a confirm (`AlloChat.removeDevice`, which signs it out of every conversation and re-keys them without it). Plain
+// content, as a settings page is: no scroll, toolbar or title of its own (the host's settings frame it). Bloom's pieces only:
+// `GroupedSection` rows, `Badge`, `Button`, the skeleton while the list is read, `EmptyState` when it cannot be.
+
+import AlloChat
+
+/// A skeleton row's picture.
+let ALLO_DEVICE_SKELETON_ROWS = 3
+
+/// What a device's row says under its name: its app and platform, and when it was last seen (or that it waits to join).
+public func alloDeviceLine(_ device: AlloDevice) -> String {
+  var parts: [String] = [alloAppName(device.app)]
+  if !device.platform.isEmpty {
+    parts.append(alloPlatformName(device.platform))
+  }
+  if !device.active {
+    parts.append(String(localized: "allo.devices.waiting", defaultValue: "Waiting to join"))
+  } else if device.lastSeen > 0.0 && !device.this {
+    parts.append(
+      String(
+        localized: "allo.devices.lastSeen",
+        args: ["when": Date(millisecondsSince1970: device.lastSeen).formatted(.relative)],
+        defaultValue: "Last seen {when}",
+      ),
+    )
+  }
+  return parts.joined(" · ")
+}
+
+/// A platform as a person reads it.
+public func alloPlatformName(_ platform: String) -> String {
+  if platform == "android" { return "Android" }
+  if platform == "ios" { return "iOS" }
+  if platform == "web" { return String(localized: "allo.devices.web", defaultValue: "Web") }
+  return platform
+}
+
+/// The list's skeleton: a few rows of a title line over a shorter one.
+struct AlloDevicesSkeleton: View {
+  var body: some View {
+    SkeletonGroup {
+      VStack(alignment: .leading, spacing: .lg) {
+        for i in 0..<ALLO_DEVICE_SKELETON_ROWS {
+          VStack(alignment: .leading, spacing: .xs) {
+            Skeleton("text").frame(width: "1/2")
+            Skeleton("text").frame(width: "1/3")
+          }
+          .frame(width: .full)
+          .id("\(i)")
+        }
+      }
+      .padding(.all, .lg)
+      .frame(width: .full)
+    }
+  }
+}
+
+/// One device's row: its name, its line, and "This device" or Remove.
+struct AlloDeviceRow: View {
+  let device: AlloDevice
+  let removing: Bool
+  let onRemove: (AlloDevice) -> Void
+
+  func trailing() -> View {
+    if device.this {
+      return Badge(String(localized: "allo.devices.thisDevice", defaultValue: "This device"))
+    }
+    return Button(String(localized: "allo.devices.remove", defaultValue: "Remove"))
+      .size(.compact)
+      .style(.outline)
+      .tint(.danger)
+      .disabled(removing)
+      .label(String(localized: "allo.devices.removeNamed", args: ["name": alloDeviceTitle(device)], defaultValue: "Remove {name}"))
+      .testID("allo-device-remove-\(device.id)")
+      .onPress { onRemove(device) }
+  }
+
+  var body: some View {
+    GroupedSectionItem(alloDeviceTitle(device))
+    .description(alloDeviceLine(device))
+    .lines(0)
+    .descriptionLines(0)
+    .wrapControl()
+    .trailing(trailing())
+  }
+}
+
+/// The account's devices: this one first, then the others, each other one with Remove.
+public struct AlloDevicesList: View {
+  let chat: AlloChat
+
+  @State private var devices: [AlloDevice]? = none
+  @State private var failed: Bool = false
+  @State private var removing: String? = none
+
+  func load() async {
+    failed = false
+    if let list = await chat.devices() {
+      devices = list
+    } else {
+      failed = true
+    }
+  }
+
+  /// Asks, then removes the device; a removal that fails leaves it listed and says so.
+  func remove(_ device: AlloDevice) {
+    Task {
+      let sure = await confirm(
+        title: String(localized: "allo.devices.removeTitle", args: ["name": alloDeviceTitle(device)], defaultValue: "Remove {name}?"),
+        message: String(
+          localized: "allo.devices.removeMessage",
+          defaultValue: "It will be signed out of your chats at once. Your conversations are re-keyed without it.",
+        ),
+        confirmLabel: String(localized: "allo.devices.remove", defaultValue: "Remove"),
+        cancelLabel: String.common(.cancel),
+        destructive: true,
+      )
+      if !sure { return }
+      removing = device.id
+      let ok = await chat.removeDevice(device.id)
+      removing = none
+      if ok {
+        devices = (devices ?? []).filter { $0.id != device.id }
+      } else {
+        toast(String(localized: "allo.devices.removeFailed", defaultValue: "Couldn't remove the device. Try again."))
+      }
+    }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .md) {
+      if let list = devices {
+        if list.isEmpty {
+          EmptyState(String(localized: "allo.devices.empty", defaultValue: "No devices yet"))
+          .description(String(localized: "allo.devices.emptyHint", defaultValue: "A device joins your chats when you sign in to Allo or Mention on it."))
+          .style(.compact)
+        } else {
+          GroupedSection {
+            for device in list {
+              AlloDeviceRow(device: device, removing: removing == device.id, onRemove: { found in remove(found) }).id(device.id)
+            }
+          }
+          .separator(.line)
+        }
+      } else if failed {
+        EmptyState(String(localized: "allo.devices.loadFailed", defaultValue: "Couldn't load your devices"))
+        .style(.compact)
+        .action(Button(String.common(.retry)).testID("allo-devices-retry").onPress { Task { await load() } })
+      } else {
+        AlloDevicesSkeleton()
+      }
+      Text(
+        String(
+          localized: "allo.devices.about",
+          defaultValue: "Every device where you use Allo or Mention is a device of your chats. Remove one you don't recognise: it can no longer read new messages.",
+        ),
+      )
+      .font(.caption1)
+      .foreground(.muted)
+    }
+    .frame(width: .full)
+    .task(id: chat.accountId) { await load() }
+  }
+}

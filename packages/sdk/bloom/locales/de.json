@@ -100,6 +100,21 @@
         "privateFailed": "Der private Kanal konnte auf diesem Gerät nicht eingerichtet werden. Versuche es erneut.",
         "submit": "Kanal erstellen"
       }
+    },
+    "devices": {
+      "waiting": "Wartet auf Beitritt",
+      "lastSeen": "Zuletzt gesehen {when}",
+      "web": "Web",
+      "thisDevice": "Dieses Gerät",
+      "remove": "Entfernen",
+      "removeNamed": "{name} entfernen",
+      "removeTitle": "{name} entfernen?",
+      "removeMessage": "Es wird sofort von deinen Chats abgemeldet. Deine Unterhaltungen erhalten neue Schlüssel ohne es.",
+      "removeFailed": "Das Gerät konnte nicht entfernt werden. Versuch es erneut.",
+      "empty": "Noch keine Geräte",
+      "emptyHint": "Ein Gerät tritt deinen Chats bei, wenn du dich darauf bei Allo oder Mention anmeldest.",
+      "loadFailed": "Deine Geräte konnten nicht geladen werden",
+      "about": "Jedes Gerät, auf dem du Allo oder Mention nutzt, ist ein Gerät deiner Chats. Entferne eines, das du nicht kennst: Es kann keine neuen Nachrichten mehr lesen."
     }
   }
 }

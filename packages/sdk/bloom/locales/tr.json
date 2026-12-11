@@ -100,6 +100,21 @@
         "privateFailed": "Özel kanal bu cihazda hazırlanamadı. Tekrar dene.",
         "submit": "Kanal oluştur"
       }
+    },
+    "devices": {
+      "waiting": "Katılmayı bekliyor",
+      "lastSeen": "Son görülme {when}",
+      "web": "Web",
+      "thisDevice": "Bu cihaz",
+      "remove": "Kaldır",
+      "removeNamed": "{name} cihazını kaldır",
+      "removeTitle": "{name} kaldırılsın mı?",
+      "removeMessage": "Sohbetlerinden hemen çıkarılır. Konuşmaların onsuz yeni anahtarlar alır.",
+      "removeFailed": "Cihaz kaldırılamadı. Tekrar dene.",
+      "empty": "Henüz cihaz yok",
+      "emptyHint": "Bir cihazda Allo veya Mention'a giriş yaptığında o cihaz sohbetlerine katılır.",
+      "loadFailed": "Cihazların yüklenemedi",
+      "about": "Allo veya Mention kullandığın her cihaz sohbetlerinin bir cihazıdır. Tanımadığını kaldır: artık yeni mesajları okuyamaz."
     }
   }
 }

@@ -178,6 +178,58 @@ public struct AlloDeviceAlert: Codable, Equatable, Identifiable {
   public var name: String = ""
 }
 
+/// One device of the person's account, as the account's own list says it (`GET /v1/instances`).
+public struct AlloDevice: Equatable, Identifiable {
+  public let id: String
+  /// The Oxy application it is (`ALLO_APP_ALLO`, `ALLO_APP_MENTION`).
+  public let app: String
+  /// `android`, `ios` or `web`.
+  public let platform: String
+  /// What it calls itself ("Allo en Pixel"); empty when it gave no name.
+  public let name: String
+  /// Whether it is in the person's chats now (not removed, not waiting).
+  public let active: Bool
+  /// When it was last seen, in milliseconds since 1970; 0 for never.
+  public let lastSeen: Double
+  /// This installation.
+  public let this: Bool
+}
+
+/// One entry of `GET /v1/instances` as a device, none when it names no id or was removed (the list keeps removed devices for
+/// the chain's verifiers, never for a person). One still waiting is listed as not active.
+public func alloDevice(_ item: JSONValue, this: String?) -> AlloDevice? {
+  guard let id = item["id"]?.string else {
+    return none
+  }
+  if item["status"]?.string == "revoked" {
+    return none
+  }
+  let seen = item["lastSeenAt"]?.string.flatMap { Date.parse(iso8601: $0) }
+  return AlloDevice(
+    id: id,
+    app: item["appId"]?.string ?? "",
+    platform: item["platform"]?.string ?? "",
+    name: item["displayName"]?.string ?? "",
+    active: item["status"]?.string == "active",
+    lastSeen: seen.map { $0.millisecondsSince1970 } ?? 0.0,
+    this: id == this,
+  )
+}
+
+/// The devices as a page lists them: this one first, then the other active ones, the latest seen first, then the rest.
+public func alloDevicesOrdered(_ list: [AlloDevice]) -> [AlloDevice] {
+  list.sorted { a, b in
+    if a.this != b.this { return a.this }
+    if a.active != b.active { return a.active }
+    return a.lastSeen > b.lastSeen
+  }
+}
+
+/// What a device is called where it is listed: its own name, else its app ("Mention"; its row's line says the platform).
+public func alloDeviceTitle(_ device: AlloDevice) -> String {
+  device.name.isEmpty ? alloAppName(device.app) : device.name
+}
+
 /// Where the chat is.
 public enum AlloChatPhase: Equatable {
   case idle
@@ -539,9 +591,33 @@ public final class AlloChat {
   /// Quitar: removes the device the alert names from the account (`DELETE /v1/instances/:id`, the Oxy session), which
   /// re-keys every conversation it was in.
   public func remove(_ alert: AlloDeviceAlert) async -> Bool {
-    do {
-      let _ = try await self.plain("DELETE", "/v1/instances/\(percentEncoded(alert.id))")
+    if await self.removeDevice(alert.id) {
       self.dismiss(alert)
+      return true
+    }
+    return false
+  }
+
+  /// Every device of the account, active first and then by when it was last seen (`GET /v1/instances`, the Oxy session): what
+  /// a host's devices page lists. None when the list could not be read.
+  public func devices() async -> [AlloDevice]? {
+    do {
+      let body = try await self.plain("GET", "/v1/instances")
+      let list = (body["instances"]?.array ?? []).compactMap { alloDevice($0, this: self.deviceId) }
+      return alloDevicesOrdered(list)
+    } catch {
+      return none
+    }
+  }
+
+  /// Removes one device of the account (`DELETE /v1/instances/:id`, the Oxy session): it is signed out of every conversation,
+  /// which is re-keyed without it. Removing this device itself forgets it here too, and the next start registers it anew.
+  public func removeDevice(_ id: String) async -> Bool {
+    do {
+      let _ = try await self.plain("DELETE", "/v1/instances/\(percentEncoded(id))")
+      if id == self.deviceId {
+        await self.forgetDevice()
+      }
       return true
     } catch {
       return false

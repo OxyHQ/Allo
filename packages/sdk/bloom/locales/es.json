@@ -100,6 +100,21 @@
       "title": "Tus chats están en Allo",
       "hint": "Tienes Allo en este teléfono, así que tus chats se abren allí.",
       "open": "Abrir Allo"
+    },
+    "devices": {
+      "waiting": "Esperando para unirse",
+      "lastSeen": "Visto {when}",
+      "web": "Web",
+      "thisDevice": "Este dispositivo",
+      "remove": "Quitar",
+      "removeNamed": "Quitar {name}",
+      "removeTitle": "¿Quitar {name}?",
+      "removeMessage": "Saldrá de tus chats al momento. Tus conversaciones cambian de claves sin él.",
+      "removeFailed": "No se pudo quitar el dispositivo. Inténtalo de nuevo.",
+      "empty": "Aún no hay dispositivos",
+      "emptyHint": "Un dispositivo se une a tus chats cuando inicias sesión en Allo o Mention en él.",
+      "loadFailed": "No se pudieron cargar tus dispositivos",
+      "about": "Cada dispositivo donde usas Allo o Mention es un dispositivo de tus chats. Quita el que no reconozcas: ya no podrá leer mensajes nuevos."
     }
   }
 }

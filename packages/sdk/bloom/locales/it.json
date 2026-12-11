@@ -100,6 +100,21 @@
         "privateFailed": "Impossibile preparare il canale privato su questo dispositivo. Riprova.",
         "submit": "Crea canale"
       }
+    },
+    "devices": {
+      "waiting": "In attesa di unirsi",
+      "lastSeen": "Visto {when}",
+      "web": "Web",
+      "thisDevice": "Questo dispositivo",
+      "remove": "Rimuovi",
+      "removeNamed": "Rimuovi {name}",
+      "removeTitle": "Rimuovere {name}?",
+      "removeMessage": "Verrà disconnesso subito dalle tue chat. Le tue conversazioni cambiano chiavi senza di lui.",
+      "removeFailed": "Impossibile rimuovere il dispositivo. Riprova.",
+      "empty": "Ancora nessun dispositivo",
+      "emptyHint": "Un dispositivo si unisce alle tue chat quando accedi ad Allo o Mention su di esso.",
+      "loadFailed": "Impossibile caricare i tuoi dispositivi",
+      "about": "Ogni dispositivo su cui usi Allo o Mention è un dispositivo delle tue chat. Rimuovi quello che non riconosci: non potrà più leggere nuovi messaggi."
     }
   }
 }

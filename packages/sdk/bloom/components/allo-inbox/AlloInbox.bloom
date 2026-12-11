@@ -264,9 +264,43 @@ public struct AlloInboxScreen: View {
   let onOpen: (String) -> Void
   /// The quiet invitation to get Allo under the chats (the host's choice: `alloChatPlaceHere() == .inApp`).
   var invitation: Bool = false
+  /// A root destination of the host (no Back: Allo's own app opens on the chats), and the host's leading items (its shell's
+  /// menu), as `AlloChannelsScreen` takes them.
+  var root: Bool = false
+  var leading: View? = none
 
   @State private var names = AlloInboxPeople()
   @State private var composing: Bool = false
+
+  /// New message, at the toolbar's end.
+  func newButton(_ view: AlloChatsView) -> View {
+    Button(Icon(.chatNewLine))
+    .style(.plain)
+    .label(String(localized: "allo.inbox.new", defaultValue: "New message"))
+    .disabled(view != AlloChatsView.ready)
+    .testID("allo-inbox-new")
+    .onPress { composing = true }
+  }
+
+  /// The toolbar: Chat, the host's leading items when it gives them, and New message.
+  func toolbar(_ view: AlloChatsView) -> View {
+    let title = String(localized: "allo.inbox.title", defaultValue: "Chat")
+    if let lead = leading {
+      return TopToolbar(title)
+        .presentation(.floating)
+        .backLabel(String.common(.back))
+        .navigationBarBackButtonHidden(root)
+        .toolbarLeading(lead)
+        .toolbar(newButton(view))
+        .inPage()
+    }
+    return TopToolbar(title)
+      .presentation(.floating)
+      .backLabel(String.common(.back))
+      .navigationBarBackButtonHidden(root)
+      .toolbar(newButton(view))
+      .inPage()
+  }
 
   public var body: some View {
     let view = alloChatsView(chat.phase, holding: !chat.conversations.isEmpty)
@@ -286,20 +320,7 @@ public struct AlloInboxScreen: View {
       .frame(width: .full)
     }
     .frame(width: .full)
-    .topToolbar(
-      TopToolbar(String(localized: "allo.inbox.title", defaultValue: "Chat"))
-        .presentation(.floating)
-        .backLabel(String.common(.back))
-        .toolbar(
-          Button(Icon(.chatNewLine))
-            .style(.plain)
-            .label(String(localized: "allo.inbox.new", defaultValue: "New message"))
-            .disabled(view != AlloChatsView.ready)
-            .testID("allo-inbox-new")
-            .onPress { composing = true },
-        )
-        .inPage(),
-    )
+    .topToolbar(toolbar(view))
     .sheet(
       composing,
       {

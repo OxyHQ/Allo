@@ -100,6 +100,21 @@
       "title": "Your chats are in Allo",
       "hint": "Allo is on this phone, so your chats open there.",
       "open": "Open Allo"
+    },
+    "devices": {
+      "waiting": "Waiting to join",
+      "lastSeen": "Last seen {when}",
+      "web": "Web",
+      "thisDevice": "This device",
+      "remove": "Remove",
+      "removeNamed": "Remove {name}",
+      "removeTitle": "Remove {name}?",
+      "removeMessage": "It will be signed out of your chats at once. Your conversations are re-keyed without it.",
+      "removeFailed": "Couldn't remove the device. Try again.",
+      "empty": "No devices yet",
+      "emptyHint": "A device joins your chats when you sign in to Allo or Mention on it.",
+      "loadFailed": "Couldn't load your devices",
+      "about": "Every device where you use Allo or Mention is a device of your chats. Remove one you don't recognise: it can no longer read new messages."
     }
   }
 }

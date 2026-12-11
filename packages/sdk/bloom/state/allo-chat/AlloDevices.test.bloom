@@ -1,0 +1,100 @@
+import AlloChat
+
+// The account's devices (`AlloChat.devices()`, `removeDevice`): the account's list over the Oxy session, read and changed with no
+// engine, as a settings page does before the device has started.
+
+func instance(_ id: String, _ status: String, seen: String?, name: String = "", app: String = ALLO_APP_ALLO) -> JSONValue {
+  var fields: [String: JSONValue] = [
+    "id": String.encode(id),
+    "accountId": String.encode("alice"),
+    "appId": String.encode(app),
+    "platform": String.encode("android"),
+    "displayName": String.encode(name),
+    "status": String.encode(status),
+  ]
+  if let at = seen {
+    fields["lastSeenAt"] = String.encode(at)
+  }
+  return jsonObject(fields)
+}
+
+/// A server that answers the account's list and records each removal and the bearer it came with.
+final class DevicesServer {
+  var removed: [String] = []
+  var bearers: [String] = []
+  var failing = false
+
+  var transport: AlloTransport {
+    AlloTransport(
+      target: { path, _ in path },
+      send: { request in self.handle(request) },
+    )
+  }
+
+  func handle(_ request: AlloRequest) -> AlloReply {
+    self.bearers.append(request.headers["authorization"] ?? "")
+    if self.failing {
+      return AlloReply(status: 503, text: "")
+    }
+    if request.method == "GET" && request.path == "/v1/instances" {
+      let list = Array.encode(
+        [
+          instance("old", "active", seen: "2026-12-01T10:00:00.000Z", name: "Allo en Pixel"),
+          instance("gone", "revoked", seen: "2026-11-01T10:00:00.000Z"),
+          instance("new", "active", seen: "2026-12-10T10:00:00.000Z", app: ALLO_APP_MENTION),
+          instance("wait", "pending", seen: none),
+        ],
+        { $0 },
+      )
+      return AlloReply(status: 200, text: JSON.stringify(jsonObject(["instances": list])))
+    }
+    if request.method == "DELETE" && request.path.hasPrefix("/v1/instances/") {
+      self.removed.append(request.path.replacingOccurrences(of: "/v1/instances/", with: ""))
+      return AlloReply(status: 200, text: "{}")
+    }
+    return AlloReply(status: 404, text: "")
+  }
+}
+
+@MainActor
+func devicesChat(_ server: DevicesServer) -> AlloChat {
+  AlloChat(
+    host: AlloChatHost(
+      accountId: "alice",
+      apiURL: "https://allo.test",
+      platform: "web",
+      deviceName: "Allo (web)",
+      authorization: { "Bearer token-alice" },
+      appAssertion: { none },
+    ),
+    transport: server.transport,
+    store: KeyValueStore(name: "test.chat.devices"),
+  )
+}
+
+@MainActor
+func listAndRemove() async -> [String] {
+  let server = DevicesServer()
+  let chat = devicesChat(server)
+  let listed = await chat.devices() ?? []
+  var out: [String] = [listed.map { "\($0.id):\($0.active)" }.joined(","), alloDeviceTitle(listed[1])]
+  out.append("\(await chat.removeDevice("old")) \(server.removed.joined(",")) \(server.bearers.allSatisfy { $0 == "Bearer token-alice" })")
+  server.failing = true
+  out.append("\(await chat.devices() == none) \(await chat.removeDevice("new"))")
+  return out
+}
+
+test("the account's devices: removed ones left out, the active ones by when they were last seen, then the one waiting") {
+  #expect(await listAndRemove() == ["new:true,old:true,wait:false", "Allo en Pixel", "true old true", "true false"])
+}
+
+test("a device without a name is called by its app") {
+  let device = AlloDevice(id: "d", app: ALLO_APP_MENTION, platform: "web", name: "", active: true, lastSeen: 0.0, this: false)
+  #expect(alloDeviceTitle(device) == "Mention")
+}
+
+test("this device comes first, whatever was seen last") {
+  let here = AlloDevice(id: "here", app: ALLO_APP_ALLO, platform: "web", name: "", active: true, lastSeen: 1.0, this: true)
+  let other = AlloDevice(id: "other", app: ALLO_APP_ALLO, platform: "android", name: "", active: true, lastSeen: 5.0, this: false)
+  #expect(alloDevicesOrdered([other, here]).map { $0.id } == ["here", "other"])
+}
