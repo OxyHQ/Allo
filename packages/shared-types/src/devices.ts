@@ -1,8 +1,9 @@
 /**
  * Devices of the new system (ADR 0003, 3.1): every installation of a first-party app registers itself with the
- * account's Oxy session and an Oxy app assertion and is active at once. A device is a client instance (its keys, its
- * MLS leaves, its signed requests) whose application Oxy vouched for; every other device of the account hears
- * `device.added` and may remove it (`DELETE /v1/instances/:id`, which re-keys every conversation).
+ * account's Oxy session and is active at once: a web page with an Oxy app assertion (its origin), an Android app with
+ * its public Oxy client id, read in Oxy's registry (B6, Telegram's model: no attestation). A device is a client
+ * instance (its keys, its MLS leaves, its signed requests); every other device of the account hears `device.added` and
+ * may remove it (`DELETE /v1/instances/:id`, which re-keys every conversation).
  */
 import { z } from 'zod';
 import {
@@ -20,18 +21,25 @@ export const APP_ASSERTION_HEADER = 'x-oxy-app-assertion';
 /** An Oxy application id, as an app assertion names it. */
 export const applicationIdSchema = z.string().min(1).max(200);
 
-/** `POST /v1/devices`: no `appId` (every first-party device is in the `allo` space) and no approval. */
+/** A public Oxy client id (`oxy_dk_…`), as an app declares itself. */
+export const oxyClientIdSchema = z.string().regex(/^oxy_dk_[0-9a-f]{16,64}$/);
+
+/**
+ * `POST /v1/devices`: no `appId` (every first-party device is in the `allo` space) and no approval. An Android device
+ * without an app assertion names its app by `clientId` (B6).
+ */
 export const registerDeviceRequestSchema = z.object({
   platform: platformSchema,
   displayName: displayNameSchema,
   signingPublicKey: ed25519PublicKeySchema,
   transferPublicKey: x25519PublicKeySchema,
+  clientId: oxyClientIdSchema.optional(),
 });
 export type RegisterDeviceRequest = z.infer<typeof registerDeviceRequestSchema>;
 
 export const registerDeviceResponseSchema = z.object({
   device: clientInstanceSchema,
-  /** The application Oxy's assertion named: what the device list says this device is. */
+  /** The application Oxy's assertion, or the registry for the client id, named: what the device list says this device is. */
   applicationId: applicationIdSchema,
   /** The device's entry in the account's directory, published in the next Key Transparency epoch. */
   directoryUpdateId: idSchema,

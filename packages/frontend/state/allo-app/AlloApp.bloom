@@ -62,6 +62,7 @@ public final class AlloApp {
       deviceName: alloDeviceName(app: "Allo"),
       authorization: { await session.authorization() },
       appAssertion: { await session.appAssertion() },
+      clientId: alloOxyClientId,
     ))
     self.chats[account] = made
     return made

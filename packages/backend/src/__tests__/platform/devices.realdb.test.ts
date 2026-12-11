@@ -26,6 +26,14 @@ const ISSUER = 'https://api.oxy.so';
 const KEY_ID = 'test-app-assertion-key';
 const ALLO_APP = 'app-allo';
 const MENTION_APP = 'app-mention';
+/** Public client ids as Oxy's registry answers them (`GET /auth/oauth/client/:clientId`). */
+const MENTION_CLIENT = 'oxy_dk_ba07b16e89bd180d2b58c09b02db550e727fa598ed73e2f2';
+const STRANGER_CLIENT = 'oxy_dk_0000000000000000000000000000000000000000000000aa';
+const UNKNOWN_CLIENT = 'oxy_dk_ffffffffffffffffffffffffffffffffffffffffffffffff';
+const REGISTRY: Record<string, string> = {
+  [MENTION_CLIENT]: MENTION_APP,
+  [STRANGER_CLIENT]: 'app-stranger',
+};
 const signing = generateKeyPairSync('ed25519');
 
 function assertion(
@@ -63,6 +71,7 @@ beforeAll(async () => {
           issuer: ISSUER,
           resolvePublicKey: async (kid) => (kid === KEY_ID ? signing.publicKey : undefined),
         }),
+      resolveClient: async (clientId) => REGISTRY[clientId] ?? null,
     },
   });
 }, 180_000);
@@ -153,6 +162,57 @@ describe('POST /v1/devices', () => {
       .set(APP_ASSERTION_HEADER, assertion(accountId(), ALLO_APP))
       .send(body());
     expect(otherPerson.status).toBe(403);
+    const rows = await h.db
+      .select()
+      .from(schema.clientInstances)
+      .where(eq(schema.clientInstances.accountId, account));
+    expect(rows).toHaveLength(0);
+  });
+
+  it('an Android device with no assertion registers as the app its client id names in Oxy, and the account hears it', async () => {
+    const account = accountId();
+    await register(account, ALLO_APP);
+    h.realtime.reset();
+    const res = await request(h.app)
+      .post('/v1/devices')
+      .set(USER_HEADER, account)
+      .send({ ...body('android', 'Mention en Pixel'), clientId: MENTION_CLIENT });
+    expect(res.status).toBe(201);
+    const out = expectParses(registerDeviceResponseSchema, res.body);
+    expect(out.device.status).toBe('active');
+    expect(out.applicationId).toBe(MENTION_APP);
+    expect(h.realtime.devicesAdded.map((added) => added.event.applicationId)).toEqual([
+      MENTION_APP,
+    ]);
+    const updates = await h.db
+      .select()
+      .from(schema.deviceDirectoryUpdates)
+      .where(eq(schema.deviceDirectoryUpdates.instanceId, out.device.id));
+    expect(updates.map((u) => [u.action, u.applicationId])).toEqual([['added', MENTION_APP]]);
+  });
+
+  it('a client id alone is refused off Android, for an app Oxy does not know, and for an app outside the list', async () => {
+    const account = accountId();
+    const web = await request(h.app)
+      .post('/v1/devices')
+      .set(USER_HEADER, account)
+      .send({ ...body('web'), clientId: MENTION_CLIENT });
+    expect(web.status).toBe(403);
+    const ios = await request(h.app)
+      .post('/v1/devices')
+      .set(USER_HEADER, account)
+      .send({ ...body('ios'), clientId: MENTION_CLIENT });
+    expect(ios.status).toBe(403);
+    const unknown = await request(h.app)
+      .post('/v1/devices')
+      .set(USER_HEADER, account)
+      .send({ ...body(), clientId: UNKNOWN_CLIENT });
+    expect(unknown.status).toBe(403);
+    const stranger = await request(h.app)
+      .post('/v1/devices')
+      .set(USER_HEADER, account)
+      .send({ ...body(), clientId: STRANGER_CLIENT });
+    expect(stranger.status).toBe(403);
     const rows = await h.db
       .select()
       .from(schema.clientInstances)

@@ -2,7 +2,7 @@
 //
 //     let chat = AlloChat(host: AlloChatHost(accountId: id, apiURL: ALLO_API_URL, platform: "android",
 //       deviceName: "Mention en Pixel", authorization: { await account.authorization() },
-//       appAssertion: { await account.appAssertion()?.assertion }))
+//       appAssertion: { await account.appAssertion()?.assertion }, clientId: mentionOxyClientId))
 //     .task { _ = await chat.start() }                    // registers the device the first time, silently
 //     let outcome = await chat.send("look https://mention.earth/p/1", to: personId)   // .sent, or .noDevice: hand Allo a link
 //     ForEach(chat.alerts) { alert in ... chat.remove(alert) }   // "Mention en Pixel empezó a usar tus chats" · Quitar
@@ -10,7 +10,7 @@
 // What it does, with the engine (`MlsEngine`, the Rust OpenMLS core) holding every key:
 //
 // - **The device**: the first start makes the device's keys, registers them (`POST /v1/devices`, the Oxy session and the
-//   app's Oxy assertion: no PIN, no approval) and uploads key packages. The engine's state, the verified device lists and
+//   app's Oxy assertion on the web, its public Oxy client id on Android: no PIN, no approval) and uploads key packages. The engine's state, the verified device lists and
 //   this device's record of its chats are sealed (AES-256-GCM) under a storage key kept in a `SecretVault`
 //   (`allo.<accountId>`); only the sealed bytes reach `KeyValueStore`.
 // - **Trust**: every device it encrypts to is checked against Key Transparency first (`GET /v1/kt/epoch`, then the
@@ -53,8 +53,10 @@ public struct AlloChatHost {
   public let deviceName: String
   /// The `Authorization` value of the person's Oxy session ("Bearer …"), none signed out.
   public let authorization: () async -> String?
-  /// This app's Oxy app assertion (`X-Oxy-App-Assertion`), none when the app cannot prove itself.
+  /// This app's Oxy app assertion (`X-Oxy-App-Assertion`), none when the app cannot prove itself (Android has none).
   public let appAssertion: () async -> String?
+  /// This app's public Oxy client id (`oxy_dk_…`): what an Android device with no assertion registers as (ADR 0003, B6).
+  public var clientId: String = ""
   /// Whether this device takes the person's chat notifications (ADR 0003, 5.2's `notify`): an app beside an installed Allo says
   /// false (`alloChatNotifiesHere()`), so they come only from Allo. No device registers for chat push yet; the push registration
   /// reads this when it lands.
@@ -415,7 +417,8 @@ public final class AlloChat {
     return headers?["X-Allo-Instance"]
   }
 
-  /// `POST /v1/devices` with the Oxy session and the app's assertion, then the identity the server named.
+  /// `POST /v1/devices` with the Oxy session and the app's assertion, or on Android with no assertion its client id (B6), then
+  /// the identity the server named.
   func register(_ engine: MlsEngine) async throws {
     var signing = ""
     var transfer = ""
@@ -431,16 +434,21 @@ public final class AlloChat {
     guard let bearer = await self.host.authorization() else {
       throw AlloStepError(code: "signed_out")
     }
-    guard let assertion = await self.host.appAssertion() else {
-      throw AlloStepError(code: "no_app_assertion")
-    }
-    let body = jsonObject([
+    var headers: [String: String] = ["authorization": bearer]
+    var fields: [String: JSONValue] = [
       "platform": String.encode(self.host.platform),
       "displayName": String.encode(self.host.deviceName),
       "signingPublicKey": String.encode(signing),
       "transferPublicKey": String.encode(transfer),
-    ])
-    let reply = await self.transport.send(AlloRequest(method: "POST", path: "/v1/devices", query: [:], headers: ["authorization": bearer, "X-Oxy-App-Assertion": assertion], body: body))
+    ]
+    if let assertion = await self.host.appAssertion() {
+      headers["X-Oxy-App-Assertion"] = assertion
+    } else if self.host.platform == "android" && !self.host.clientId.isEmpty {
+      fields["clientId"] = String.encode(self.host.clientId)
+    } else {
+      throw AlloStepError(code: "no_app_assertion")
+    }
+    let reply = await self.transport.send(AlloRequest(method: "POST", path: "/v1/devices", query: [:], headers: headers, body: jsonObject(fields)))
     let answer = try self.answer(reply)
     guard let id = answer["device"]?["id"]?.string else {
       throw AlloStepError(code: "invalid_answer")
