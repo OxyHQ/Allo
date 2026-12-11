@@ -1,0 +1,6 @@
+import AlloApp
+
+test("a channel can belong to the accounts the reader operates, never twice to the reader, named by their name else their handle") {
+  let payload = JSON.parse("{\"accounts\":[{\"accountId\":\"me\",\"account\":{\"username\":\"me\"}},{\"accountId\":\"news\",\"kind\":\"organization\",\"account\":{\"username\":\"oxynews\",\"name\":{\"displayName\":\"Oxy News\"}}},{\"accountId\":\"bare\",\"account\":{\"username\":\"bare\"}}]}")
+  #expect(operatedOwners(payload, reader: "me").map { "\($0.id):\($0.name):\($0.handle)" } == ["news:Oxy News:oxynews", "bare:bare:bare"])
+}

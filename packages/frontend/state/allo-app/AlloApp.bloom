@@ -1,0 +1,135 @@
+// What the app hands AlloSDK: this installation as a device of the person's chats (`AlloChat`, one per signed-in account), the
+// channels over the Oxy session (`AlloChannels`, one per account and one signed out), and the people as Oxy says them
+// (`AlloPeople`). The screens are AlloSDK's; the app's routes only place them (app/), as Mention's do. Every key stays in Allo's
+// engine (AlloSDK's `AlloChat`, sealed under a `SecretVault` key: the Keystore on a phone, a non-extractable WebCrypto key in
+// IndexedDB on the web); the app hands it the person's Oxy session and Oxy's assertion that this is Allo (Play Integrity on
+// Android, the page's own origin, https://allo.you, on the web). Signed in, the device registers itself the first time the chats
+// open, with no prompt (ADR 0003).
+
+import AlloChannels
+import AlloChat
+import AlloLinks
+import AlloShare
+import OxyAccountCenter
+import OxyClient
+import OxyCore
+import OxyHost
+import PrivacyKit
+import Session
+
+/// A post's media picker options: images and videos, several, public once picked (a standard channel is read by anyone).
+let ALLO_CHANNEL_MEDIA_PICK = OxyFilePickOptions(multiSelect: true, maxSelection: 10, disabledMimeTypes: ["audio/", "application/"], defaultVisibility: "public")
+
+/// One picked Oxy file as a channel post's medium: its Oxy Cloud address (an image at its large rendition).
+func alloChannelMedium(_ file: OxyFile) -> AlloChannelMedia {
+  let kind = file.contentType.hasPrefix("image/") ? "image" : (file.contentType.hasPrefix("video/") ? "video" : "file")
+  let url = kind == "image" ? (oxyImageURL(file.id, variant: "w1280") ?? "") : "https://cloud.oxy.so/\(percentEncoded(file.id))"
+  return AlloChannelMedia(kind: kind, url: url, mime: file.contentType)
+}
+
+/// The accounts the reader operates, as Oxy's `GET /accounts` lists them (the reader excluded): who a channel can belong to.
+public func operatedOwners(_ payload: JSONValue?, reader: String) -> [AlloChannelOwner] {
+  (payload?["accounts"]?.array ?? []).compactMap { node in
+    guard let id = node["accountId"]?.string else { return none }
+    if id == reader { return none }
+    let row = node["account"] ?? JSONValue.null
+    let handle = row["username"]?.string ?? ""
+    let name = row["name"]?["displayName"]?.string ?? ""
+    return AlloChannelOwner(id: id, name: name.isEmpty ? handle : name, handle: handle)
+  }
+}
+
+@MainActor
+public final class AlloApp {
+  public static let shared = AlloApp()
+
+  var chats: [String: AlloChat] = [:]
+  var channelSets: [String: AlloChannels] = [:]
+  var privacyStores: [String: PrivacyStore] = [:]
+
+  /// The signed-in account's device of its chats, none signed out.
+  public func chat() -> AlloChat? {
+    let session = Session.shared
+    guard let account = session.accountId else {
+      return none
+    }
+    if let held = self.chats[account] {
+      return held
+    }
+    let made = AlloChat(host: AlloChatHost(
+      accountId: account,
+      platform: ALLO_DEVICE_PLATFORM,
+      deviceName: alloDeviceName(app: "Allo"),
+      authorization: { await session.authorization() },
+      appAssertion: { await session.appAssertion() },
+    ))
+    self.chats[account] = made
+    return made
+  }
+
+  /// The people of the chats and of New message, as Oxy says them, read as the person.
+  public func people() -> AlloPeople {
+    let session = Session.shared
+    return AlloPeople(
+      readerId: session.accountId,
+      fetch: { request in try await session.oxyClient().send(.get, request.path, query: request.query).json() },
+      picture: { avatar in oxyImageURL(avatar, variant: "thumb") ?? "" },
+    )
+  }
+
+  /// The reader's channels, the public reads signed out.
+  public func channels() -> AlloChannels {
+    let session = Session.shared
+    let key = session.accountId ?? ""
+    if let held = self.channelSets[key] {
+      return held
+    }
+    var host = AlloChannelsHost.http(readerId: session.accountId, authorization: { await session.authorization() })
+    if let reader = session.accountId {
+      host.operatedAccounts = {
+        let me = await session.account.user
+        let handle = me?.username ?? ""
+        let you = AlloChannelOwner(id: reader, name: (me.flatMap { accountDisplayName($0) }) ?? (handle.isEmpty ? reader : handle), handle: handle)
+        let payload = try? authPayload(await session.account.send(.get, "/accounts"))
+        return [you] + operatedOwners(payload, reader: reader)
+      }
+      host.media = AlloChannelMediaPicker(view: { use, done, cancel in
+        FileManagementScreen(
+          account: session.account,
+          use: .pick,
+          options: use == "avatar" ? OXY_AVATAR_PICK : ALLO_CHANNEL_MEDIA_PICK,
+          close: { cancel() },
+          picked: { files in done(files.map { alloChannelMedium($0) }) },
+        )
+      })
+      // Private channels are groups of this device's chats (ADR 0004, 5): made on Android and iOS, where the device is the phone's.
+      if ALLO_DEVICE_PLATFORM != "web" {
+        host.privateMaker = AlloPrivateChannelMaker(make: { channelId, admins in
+          guard let chat = await self.chat() else { return none }
+          if !(await chat.start()) { return none }
+          return (try? await chat.createChannel(channelId, admins: admins))?.id
+        })
+      }
+    }
+    let made = AlloChannels(host: host)
+    self.channelSets[key] = made
+    return made
+  }
+
+  /// The signed-in person's privacy settings (online status, blocked), none signed out.
+  public func privacy() -> PrivacyStore? {
+    let session = Session.shared
+    guard let account = session.accountId else {
+      return none
+    }
+    if let held = self.privacyStores[account] {
+      return held
+    }
+    let made = PrivacyStore(host: PrivacyHost(
+      allo: { method, path, body in try await session.alloClient().send(method, path, json: body).json() },
+      oxy: { path in try await session.oxyClient().send(.get, path).json() },
+    ))
+    self.privacyStores[account] = made
+    return made
+  }
+}

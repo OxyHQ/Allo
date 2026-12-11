@@ -1,23 +1,37 @@
 name: Android release
 
-# Builds and releases the signed Android app on Oxy's build machine whenever
-# packages/frontend's `version` has no GitHub release yet (`android-v<version>`);
-# any other push ends after reading the version, because a JS-only change ships
-# as an OTA update (publish-update.yml). The build environment is the eas.json
-# `production` profile's `env`. oxy docs/engineering/build-and-deploy.md#native-android-releases.
+# Builds and releases Allo for Android on Oxy's build machine: Bloom's Kotlin/Compose host from `.bloom`
+# (`bloomc build android --target native --store`) of `packages/frontend` (docs/allo-bloom-app.md), as `you.allo.app` with the
+# ecosystem signing key (`OXY_UPLOAD_*` on the runner, never the repository), the same id and key as the Expo app it replaces. Its
+# version is bloom.json's `app` (`version`, `build`), above every versionCode the Expo app released (2.2.0, 2002000); its tags
+# `android-native-v<version>`. It runs ONLY when someone dispatches it: a push to main never uploads to Play.
+# oxy docs/engineering/build-and-deploy.md#native-android-releases.
+#
+# The app packs Allo's engine (`liballo_engine.so` per ABI, packages/engine/scripts/build-android.sh), which the build machine
+# must build before the Bloom build, as Mention's release needs it too.
 
 on:
-  push:
-    branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      native-track:
+        description: The Play track (`none` builds and archives on seldon only).
+        type: choice
+        options: [internal, beta, none]
+        default: internal
 
 permissions:
   contents: read
 
 jobs:
-  release:
+  release-native:
+    if: github.event_name == 'workflow_dispatch'
     permissions:
       contents: write
     uses: OxyHQ/oxy/.github/workflows/android-release.yml@main
     with:
       app-dir: packages/frontend
+      builder: bloom-native
+      tag-prefix: android-native
+      play-track: ${{ inputs.native-track || 'internal' }}
+      public-apks: false
+      expect-package: you.allo.app

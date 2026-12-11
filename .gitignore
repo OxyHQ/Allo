@@ -112,4 +112,3 @@ temp/
 # Agent worktrees (see AGENTS.md) — one per agent, never in /tmp.
 .worktrees/
 
-/packages/frontend/public/call-encryption.worker.js

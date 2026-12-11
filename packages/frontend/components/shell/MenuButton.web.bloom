@@ -1,0 +1,21 @@
+import ShellKit
+
+/// The web's menu button: in a regular window (768 and wider) the sidebar is on screen all the time, docked or folded to its rail,
+/// so there is no button to open it; in a narrow one it is the phone's.
+public struct MenuButton: View {
+  private let viewport = Viewport.shared
+
+  public init() {}
+
+  public var body: some View {
+    if viewport.regular {
+      ZStack {}
+    } else {
+      ButtonGroup {
+        Button(Icon(.menuLine))
+        .label(String(localized: "navigation.menu", defaultValue: "Navigation menu"))
+        .onPress { MenuState.shared.show() }
+      }
+    }
+  }
+}

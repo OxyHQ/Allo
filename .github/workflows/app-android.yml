@@ -1,0 +1,116 @@
+name: Allo app Android (Bloom)
+
+# The Allo app's Android build, compiled: `bloom build android --check-only` writes the Gradle project of `packages/frontend` and
+# compiles its Kotlin (`:app:compileDebugKotlin`, no APK). `bloom check --platform android` runs no kotlinc, so a change could pass CI
+# and still break the APK. It builds against the HEAD of OxyHQ/Bloom's `main` and OxyHQ/oxy's `bloom`, laid out as the owner's tree,
+# with a compiler built from that Bloom (cached by its commit), as Mention's android-kotlin-bloom.yml does. The engine's `.so` is
+# not needed to compile the Kotlin. Gradle's dependencies and build cache are kept by setup-gradle (written on pushes to main, read
+# by pull requests).
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'packages/frontend/**'
+      - 'packages/sdk/bloom/**'
+      - 'packages/engine/bloom/**'
+      - '.github/workflows/app-android.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-android-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  BLOOM_RUST_TOOLCHAIN: 1.99.0
+  # What the generated project builds with (Bloom's android.rs): Gradle 9.4.1, compileSdk 37.
+  GRADLE_VERSION: 9.4.1
+  ANDROID_PACKAGES: platforms;android-37.0 build-tools;37.0.0
+
+jobs:
+  compile:
+    name: The Android app's Kotlin compiles
+    if: github.repository == 'OxyHQ/Allo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: Allo
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: OxyHQ/Bloom
+          ref: main
+          path: Bloom
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: OxyHQ/oxy
+          ref: bloom
+          path: oxy
+          persist-credentials: false
+      - name: Record what is built
+        id: sources
+        run: |
+          set -euo pipefail
+          bloom_sha="$(git -C Bloom rev-parse HEAD)"
+          echo "bloom=$bloom_sha" >>"$GITHUB_OUTPUT"
+          {
+            echo "### Allo's Android Kotlin"
+            echo
+            echo "| repository | commit |"
+            echo "| --- | --- |"
+            echo "| OxyHQ/Allo | \`$(git -C Allo rev-parse HEAD)\` |"
+            echo "| OxyHQ/Bloom | \`$bloom_sha\` |"
+            echo "| OxyHQ/oxy | \`$(git -C oxy rev-parse HEAD)\` |"
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Restore the compiler of this Bloom commit
+        id: bloom-bin
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bloom-bin
+          key: bloomc-bin-${{ runner.os }}-${{ env.BLOOM_RUST_TOOLCHAIN }}-${{ steps.sources.outputs.bloom }}
+      - name: Build the Bloom compiler from source
+        if: steps.bloom-bin.outputs.cache-hit != 'true'
+        working-directory: Bloom
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$BLOOM_RUST_TOOLCHAIN" --profile minimal
+          RUSTUP_TOOLCHAIN="$BLOOM_RUST_TOOLCHAIN" cargo build -p bloomc --bins --locked --release
+          mkdir -p "$RUNNER_TEMP/bloom-bin"
+          install -m 755 target/release/bloom target/release/bloomc "$RUNNER_TEMP/bloom-bin/"
+      - name: Save the compiler of this Bloom commit
+        if: steps.bloom-bin.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bloom-bin
+          key: bloomc-bin-${{ runner.os }}-${{ env.BLOOM_RUST_TOOLCHAIN }}-${{ steps.sources.outputs.bloom }}
+      - name: Put the compiler on PATH
+        run: echo "$RUNNER_TEMP/bloom-bin" >>"$GITHUB_PATH"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: The Android SDK packages
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          # Word splitting is the package list.
+          # shellcheck disable=SC2086
+          "$sdkmanager" --install $ANDROID_PACKAGES >/dev/null
+      - name: Compile the Android app's Kotlin
+        working-directory: Allo/packages/frontend
+        env:
+          GRADLE_OPTS: -Dorg.gradle.caching=true
+        run: bloom build android --check-only

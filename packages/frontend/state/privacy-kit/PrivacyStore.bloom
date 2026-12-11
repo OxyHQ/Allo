@@ -1,0 +1,111 @@
+// The two privacy settings Allo enforces, and nothing else (the Expo app's privacy page): whether the person shows their online
+// status (one switch: off, nobody sees them and they see nobody; Allo's presence honours it) and who they blocked (a block stops new
+// direct messages and conversation invitations both ways). Both live on Allo's API as the person (`/api/profile/settings/me`,
+// `PUT /api/profile/settings`, `/api/profile/blocks`); the blocked people's names and pictures come from Oxy.
+
+/// The person's blocked accounts, by id, with their name and picture once Oxy said them.
+public struct BlockedPerson: Equatable, Identifiable {
+  public let id: String
+  public var name: String = ""
+  public var handle: String = ""
+  public var avatar: String? = none
+}
+
+/// Where a read is.
+public enum PrivacyPhase: Equatable {
+  case idle
+  case loading
+  case ready
+  case failed
+}
+
+/// What the privacy page needs of the app: Allo's API and Oxy's, as the person.
+public struct PrivacyHost {
+  /// One request to Allo's API as the person: the reply's JSON body, throwing when it failed.
+  public let allo: (HTTPMethod, String, JSONValue?) async throws -> JSONValue?
+  /// A GET on Oxy's API as the person.
+  public let oxy: (String) async throws -> JSONValue?
+}
+
+/// `showOnlineStatus` of `GET /api/profile/settings/me`'s `{ data }`, true when the answer does not say.
+public func privacyOnlineStatus(_ body: JSONValue?) -> Bool {
+  body?["data"]?["privacy"]?["showOnlineStatus"]?.bool ?? true
+}
+
+/// The ids of `GET /api/profile/blocks`'s `{ data: { blockedUsers } }`.
+public func privacyBlockedIds(_ body: JSONValue?) -> [String] {
+  (body?["data"]?["blockedUsers"]?.array ?? []).compactMap { $0.string }
+}
+
+/// An Oxy user (`GET /users/:id`, its `{ data }` or the user itself) as a blocked person.
+public func blockedPerson(_ id: String, _ body: JSONValue?) -> BlockedPerson {
+  let user = body?["data"] ?? body ?? JSONValue.null
+  let name = user["name"]?["displayName"]?.string ?? user["name"]?["full"]?.string ?? ""
+  return BlockedPerson(id: id, name: name, handle: user["username"]?.string ?? "", avatar: user["avatar"]?.string)
+}
+
+@Observable
+@MainActor
+public final class PrivacyStore {
+  public private(set) var phase: PrivacyPhase = PrivacyPhase.idle
+  public private(set) var showOnlineStatus: Bool = true
+  public private(set) var blockedPhase: PrivacyPhase = PrivacyPhase.idle
+  public private(set) var blocked: [BlockedPerson] = []
+
+  @ObservationIgnored let host: PrivacyHost
+
+  public init(host: PrivacyHost) { self.host = host }
+
+  /// Reads the person's settings.
+  public func load() async {
+    if phase == PrivacyPhase.idle { phase = PrivacyPhase.loading }
+    do {
+      showOnlineStatus = privacyOnlineStatus(try await host.allo(.get, "/api/profile/settings/me", none))
+      phase = PrivacyPhase.ready
+    } catch {
+      phase = PrivacyPhase.failed
+    }
+  }
+
+  /// Saves the online-status switch; the switch goes back when it could not be saved. True when saved.
+  public func setOnlineStatus(_ on: Bool) async -> Bool {
+    let before = showOnlineStatus
+    showOnlineStatus = on
+    do {
+      let body = jsonObject(["privacy": jsonObject(["showOnlineStatus": Bool.encode(on)])])
+      showOnlineStatus = privacyOnlineStatus(try await host.allo(.put, "/api/profile/settings", body))
+      return true
+    } catch {
+      showOnlineStatus = before
+      return false
+    }
+  }
+
+  /// Reads who the person blocked, then each one's name from Oxy (a person Oxy cannot say stays by id).
+  public func loadBlocked() async {
+    if blockedPhase == PrivacyPhase.idle { blockedPhase = PrivacyPhase.loading }
+    do {
+      let ids = privacyBlockedIds(try await host.allo(.get, "/api/profile/blocks", none))
+      var people: [BlockedPerson] = []
+      for id in ids {
+        let user = try? await host.oxy("/users/\(percentEncoded(id))")
+        people.append(blockedPerson(id, user ?? none))
+      }
+      blocked = people
+      blockedPhase = PrivacyPhase.ready
+    } catch {
+      blockedPhase = PrivacyPhase.failed
+    }
+  }
+
+  /// Unblocks one person. True when done; they stay listed when it failed.
+  public func unblock(_ id: String) async -> Bool {
+    do {
+      let _ = try await host.allo(.delete, "/api/profile/blocks/\(percentEncoded(id))", none)
+      blocked = blocked.filter { $0.id != id }
+      return true
+    } catch {
+      return false
+    }
+  }
+}

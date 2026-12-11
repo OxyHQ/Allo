@@ -1,0 +1,27 @@
+import AlloApp
+import AlloInbox
+import Shell
+
+/// One conversation (`/c/<id>`): AlloSDK's messages and messaging bar over this installation's device, pushed over the chats (the
+/// stack draws Back). Signed out it is the invitation to sign in.
+struct ConversationScreen: View {
+  let id: String
+
+  var body: some View {
+    SessionGate(
+      title: String(localized: "tabs.chats", defaultValue: "Chats"),
+      description: String(localized: "auth.description", defaultValue: "Sign in with your Oxy account. Your chats are end-to-end encrypted on every device you use."),
+      content: ConversationThread(id: id),
+    )
+  }
+}
+
+private struct ConversationThread: View {
+  let id: String
+
+  var body: some View {
+    if let chat = AlloApp.shared.chat() {
+      AlloConversationScreen(chat: chat, people: AlloApp.shared.people(), conversationId: id)
+    }
+  }
+}

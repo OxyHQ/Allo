@@ -1,0 +1,28 @@
+// The menu (the sidebar, docked from 768 and a reveal drawer below): whether the drawer is open, and whether the docked sidebar is
+// folded to its rail, kept between launches. One observable store: the menu button of a root screen opens the drawer, the sidebar
+// drawn once over the whole app (components/shell) reads it.
+
+/// What the shell keeps between launches.
+let shellStore = KeyValueStore(name: "allo.shell")
+
+@Observable
+public final class MenuState {
+  /// The app's one menu.
+  public static let shared = MenuState()
+
+  /// The narrow window's drawer is open.
+  public private(set) var open: Bool = false
+  /// The docked sidebar is folded to its rail.
+  public private(set) var collapsed: Bool = shellStore.bool("sidebar.collapsed") ?? false
+
+  public init() {}
+
+  public func show() { open = true }
+
+  public func hide() { open = false }
+
+  public func setCollapsed(_ next: Bool) {
+    collapsed = next
+    shellStore.setBool(next, for: "sidebar.collapsed")
+  }
+}

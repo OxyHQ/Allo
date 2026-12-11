@@ -1,0 +1,71 @@
+// The app's root view (a top `_layout` without `content`, as Expo's root layout), Gemies' shell: the sidebar (docked from 768, the
+// reveal drawer below it) around the stack of app/'s screens, and the settings dialog; and what the whole app does once (the Oxy
+// session, the theme). The two tabs are Chats and Channels; every other screen is a file of app/. Calls come with Allo's engine
+// (docs/allo-bloom-app.md), so there is no tab for them yet.
+
+import Navigation
+import OxyAccountSheet
+import Routes
+import Session
+import SettingsDialog
+import SettingsPages
+import Shell
+import ShellKit
+
+struct RootLayout: View {
+  private let menu = MenuState.shared
+  private let session = Session.shared
+  /// The docked sidebar's fold, which the shell's column and the sidebar both read.
+  private let sidebarState = alloSidebarState
+
+  var body: some View {
+    // Oxy's sign-in dialog, once for the whole app: every "Sign in" opens it (`Session.signIn()`).
+    OxyAccountSheet(account: session.account) {
+      ZStack {
+        AiChatShell(
+          AppStack(),
+          {
+            sidebar: AlloSidebar(form: .docked),
+            mobileSidebar: AlloSidebar(form: .drawer),
+            sidebarCollapsed: sidebarState.collapsed,
+            collapsedSidebarWidth: alloSidebarWidth(true),
+            labels: { closeNavigation: String(localized: "navigation.close", defaultValue: "Close menu") },
+          },
+        )
+        .navOpen(Binding(get: menu.open, set: { on in if on { menu.show() } else { menu.hide() } }))
+        // The settings: a dialog over the page on the web, opened by `alloSettings`; nothing on Android, where they are the stack's screens.
+        SettingsDialog(
+          state: alloSettings,
+          title: String(localized: "settings.title", defaultValue: "Settings"),
+          groups: alloSettingsGroups(),
+          page: { id in SettingsPageContent(id: id) },
+          pageTitle: { id in alloSettingsExtraTitle(id) },
+          labels: alloSettingsLabels(),
+        )
+      }
+    }
+    // The cold boot of the Oxy session: the app's own credential, else the device's. It never signs in by itself.
+    .task { await session.start() }
+    // The folded sidebar is kept between launches.
+    .onChange(of: sidebarState.collapsed) {
+      _, folded in
+      menu.setCollapsed(folded)
+    }
+    // The account's own colour is the one every Oxy app wears; the theme is set here once and every screen inherits it.
+    .colorPreset(session.colorPreset)
+  }
+}
+
+/// The tabs and the screens pushed over them.
+private struct AppStack: View {
+  var body: some View {
+    NavigationStack(
+      root: Route.chats,
+      tabs: [
+        Tab(route: Route.chats, title: String(localized: "tabs.chats", defaultValue: "Chats"), icon: "chat3"),
+        Tab(route: Route.channels, title: String(localized: "tabs.channels", defaultValue: "Channels"), icon: "broadcast"),
+      ],
+    ) { route in RouteScreen(route: route) }
+    .tabBarStyle(.bare)
+  }
+}

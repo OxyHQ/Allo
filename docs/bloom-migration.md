@@ -1,6 +1,6 @@
 # Allo on Bloom
 
-Status: plan, 2026-12-10. Branch `bloom` (created from `main` on 2026-12-10; Allo keeps only `main` and `bloom`).
+Status: plan, 2026-12-10. The app itself is built: [`allo-bloom-app.md`](./allo-bloom-app.md) (2026-12-11). Branch `bloom` (created from `main` on 2026-12-10; Allo keeps only `main` and `bloom`).
 Owner decisions this plan follows (binding):
 
 1. Build an Allo SDK so Mention and the other Oxy apps can send posts and stories to people in Allo, and give

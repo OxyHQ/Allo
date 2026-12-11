@@ -52,11 +52,9 @@ passes the gate. `bun run db:clean-cut --target-database=allo --mode=report`
 is the dry run alone. Not reversible: the deleted rows are gone (only the
 owner's tests lived there).
 
-**Native apps.** `android-release.yml` (oxy's reusable workflow, on `seldon`)
-builds and releases the signed AAB + APK as `android-v<version>` whenever
-`packages/frontend` `version` has no release yet; `publish-update.yml` publishes
-every other push to main as an OTA update (Oxy Updates, channel `production`,
-GitHub trusted publishing, no secret). `version` is the OTA runtime and the
-derived store build number (2.0.0 -> 2000000): bump it for a native change only.
-Both builds take their environment from eas.json's `production` `env`.
-
+**The app (docs/allo-bloom-app.md).** The web app is `deploy-web.yml`: after CI passes on main it builds `packages/frontend`
+(`deploy/web/build.sh`, pure Bloom, against Bloom's `main` and oxy's `bloom`, the engine's wasm from the same commit) and uploads the
+Worker `allo-frontend` on allo.you (`deploy/web/wrangler.toml`); nothing is released until the repository variable
+`BLOOM_WEB_DEPLOY` is `true`, and `wrangler rollback --name allo-frontend` goes back a version. Android is `android-release.yml`, by
+hand only: oxy's reusable workflow with the `bloom-native` builder, `you.allo.app` signed with the ecosystem key, its version and
+build from `bloom.json`'s `app` (above the Expo app's 2.2.0, 2002000). There is no OTA: a Bloom native app has no JavaScript bundle.

@@ -1,0 +1,17 @@
+import Routes
+
+/// Any address the app has no screen for: Bloom's empty state centred in the page, with the way back to the chats.
+struct NotFoundScreen: View {
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .center, spacing: .none) {
+        EmptyState(String(localized: "notFound.title", defaultValue: "This page doesn't exist"))
+        .description(String(localized: "notFound.description", defaultValue: "The link may be broken, or the page may have been removed."))
+        .action(Button(String(localized: "notFound.home", defaultValue: "Go to your chats")).onPress { replace(Route.chats) })
+      }
+      .justify(.center)
+      .padding("2xl")
+      .frame(width: .full, height: .full)
+    }
+  }
+}

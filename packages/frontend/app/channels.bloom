@@ -1,0 +1,19 @@
+import AlloApp
+import AlloChannelScreens
+import Routes
+import Session
+import Shell
+
+/// Channels (`/channels`): AlloSDK's channels, the ones the person follows and runs and Discover, with New channel. A channel opens at
+/// `/ch/<handle>`. Signed out it is Discover, and following asks for sign-in. A root of the stack: the app's menu, no Back.
+struct ChannelsScreen: View {
+  var body: some View {
+    AlloChannelsScreen(
+      channels: AlloApp.shared.channels(),
+      onOpen: { channel in push(Route.channel(handle: channel.handle)) },
+      onSignIn: { Session.shared.signIn() },
+      root: true,
+      leading: MenuButton(),
+    )
+  }
+}

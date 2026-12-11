@@ -1,0 +1,27 @@
+# The Allo web app on https://allo.you: pure Bloom, compiled by `bloom build web --renderer dom --release` (deploy/web/build.sh) to
+# static files and the Worker Bloom writes beside them (Bloom ADR 0013: the build's files, each address's status from the app's
+# routes, a real 404 for an address no route has). Released by deploy-web.yml from main, behind `vars.BLOOM_WEB_DEPLOY`.
+#
+# The same Worker, `allo-frontend`, that served the Expo app (never launched publicly) on the same custom domain: a Worker, not a
+# Pages project, because a Pages project always serves `<project>.pages.dev` (the Expo app's wrangler.toml said why). Rollback is
+# `wrangler rollback` of this Worker to its previous version. `workers_dev = false` and `preview_urls = false` leave allo.you the
+# only name that reaches it.
+name = "allo-frontend"
+main = "../../packages/frontend/.bloom/dist/web-worker/index.js"
+compatibility_date = "2026-09-09"
+
+workers_dev = false
+preview_urls = false
+
+# The build's output: one `index.html` (`<base href="/">`, absolute `/entry.js` and `/chunk-*.js`) and public/ (robots.txt,
+# `/.well-known/assetlinks.json` for Android App Links). No single-page fallback: an address that is no file is the Worker's.
+[assets]
+binding = "ASSETS"
+directory = "../../packages/frontend/.bloom/dist/web"
+run_worker_first = true
+not_found_handling = "none"
+
+# allo.you is the zone apex and this Worker's custom domain already (the Expo app's), so a deploy keeps it.
+[[routes]]
+pattern = "allo.you"
+custom_domain = true

@@ -14,12 +14,8 @@
   "files": [],
 
   // Only the dependency that exists is modelled. The backend imports
-  // @allo/shared-types and so must see its declarations; nothing imports the
-  // frontend, which is a leaf app. Referencing it here would also mean
-  // `tsc --build` emitting .js next to every .tsx in packages/frontend, since a
-  // referenced project has to be composite and composite forbids noEmit. The
-  // frontend is typechecked on its own instead — see the "typecheck" scripts in
-  // package.json.
+  // @allo/shared-types and so must see its declarations. The app
+  // (packages/frontend) is Bloom, not TypeScript: `bloom check` checks it.
   "references": [
     {
       "path": "./packages/shared-types"

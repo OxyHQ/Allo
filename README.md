@@ -2,13 +2,11 @@
 
 <p align="center">
   <b>A cross platform chat app with end to end encrypted direct messages.</b><br>
-  One Expo codebase for iOS, Android and web, an Express backend on PostgreSQL, and identity from Oxy.
+  One Bloom app for the web and Android, an Express backend on PostgreSQL, and identity from Oxy.
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-440151?style=flat-square"></a>
-  <img alt="Expo" src="https://img.shields.io/badge/Expo-57-440151?style=flat-square&logo=expo&logoColor=white">
-  <img alt="React Native" src="https://img.shields.io/badge/React%20Native-0.86-440151?style=flat-square&logo=react&logoColor=white">
   <img alt="Bun" src="https://img.shields.io/badge/bun-1.0+-440151?style=flat-square&logo=bun&logoColor=white">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-440151?style=flat-square&logo=typescript&logoColor=white">
 </p>
@@ -56,14 +54,16 @@ The repo is a Bun workspace monorepo. Everything lives under `packages/`.
 
 | Package | What it is |
 |---|---|
-| [`@allo/frontend`](packages/frontend/) | The Expo app for iOS, Android and web. Expo Router, NativeWind, Zustand, TanStack Query |
+| [`packages/frontend`](packages/frontend/) | The app for the web (allo.you) and Android, 100% Bloom: a thin host over AlloSDK's screens ([`docs/allo-bloom-app.md`](docs/allo-bloom-app.md)) |
+| [`packages/sdk`](packages/sdk/) | `@oxy.so/allo-sdk` for other apps, and AlloSDK's Bloom screens (`bloom/`) every Oxy app shows |
+| [`packages/engine`](packages/engine/) | The end-to-end engine (Rust, OpenMLS), for Android, iOS and the web (wasm) |
 | [`@allo/backend`](packages/backend/) | Express API and Socket.IO server — PostgreSQL via drizzle, for every domain |
 | [`@allo/shared-types`](packages/shared-types/) | TypeScript types shared by both |
 
 Identity and sessions come from the Oxy platform rather than from a login system in this
-repo: [`@oxy.so/services`](https://github.com/OxyHQ/oxy) on the frontend,
+repo: oxy's Bloom packages (`OxyCore`, `OxyServices`) in the app,
 `@oxy.so/core/server` for the backend's auth, CORS and rate limit middleware, and
-`@oxy.so/bloom` for shared UI.
+Bloom for the app's UI.
 
 There is no `controllers/`, `middleware/` or `sockets/` directory in the backend. Routes
 hold their own handlers and the Socket.IO wiring sits directly in `server.ts`.
@@ -74,22 +74,16 @@ You need Node 20.19+, Bun and a PostgreSQL instance. The root `engines` field pi
 `>=20.19.0` and Bun `>=1.0.0`.
 
 ```bash
-bun install          # postinstall builds @allo/shared-types for you
-bun run dev          # frontend and backend together
-```
-
-Or one at a time:
-
-```bash
-bun run dev:frontend   # Expo on Metro port 8140, then press w, i or a
+bun install            # postinstall builds @allo/shared-types for you
 bun run dev:backend    # bun --watch with hot reload
 ```
 
-iOS needs macOS and Xcode. Android needs Android Studio. The per platform scripts have no
-root aliases, so reach them through the workspace filter:
+The app is Bloom (the `bloom` compiler, built from OxyHQ/Bloom beside this checkout, with OxyHQ/oxy beside it too):
 
 ```bash
-bun run --filter @allo/frontend web     # or ios, or android
+packages/engine/scripts/build-wasm.sh                   # the engine for the web, once
+cd packages/frontend && bloom dev web --port 8140       # the web app
+bloom check && bloom test                               # its checks
 ```
 
 Before opening a pull request, run what CI runs:
@@ -108,16 +102,13 @@ bun run typecheck && bun run test
 | Script | What it does |
 |---|---|
 | `bun run dev` | Start every package in dev mode |
-| `bun run dev:frontend` / `dev:backend` | Start one of them |
+| `bun run dev:backend` | Start the backend |
 | `bun run build` | Build every package |
-| `bun run build:shared-types` / `build:frontend` / `build:backend` | Build one of them |
-| `bun run typecheck` | `tsc --noEmit` over backend then frontend |
+| `bun run build:shared-types` / `build:backend` | Build one of them |
+| `bun run typecheck` | `tsc --noEmit` over the backend and the SDK packages |
 | `bun run test` | Tests across all packages |
-| `bun run start:frontend` / `start:backend` | Production start |
+| `bun run start:backend` | Production start |
 | `bun run clean` | Remove build artifacts and `node_modules` |
-
-**`@allo/frontend`**: `start`, `dev`, `android`, `ios`, `web`, `build`, `build-web`,
-`test` (Jest), `lint` (`expo lint .`, the minimal Expo-only ESLint config), `clean`, plus `clear-cache` and `reset-project`.
 
 **`@allo/backend`**: `dev`, `start`, `build`, `test` (`bun test`, which needs a real Postgres
 server — each `*.realdb.test.ts` suite creates its own throwaway, fully-migrated
@@ -135,18 +126,16 @@ the rollout it lands on.
 </details>
 
 > [!NOTE]
-> Formatting and linting are Biome (`biome.jsonc`): `bun run lint` runs `biome check .`
-> plus the frontend's minimal Expo ESLint (`expo lint .`), `bun run lint:fix` applies safe
-> fixes and `bun run format` formats. CI runs the same in its `lint` job.
+> Formatting and linting are Biome (`biome.jsonc`): `bun run lint` runs `biome check .`,
+> `bun run lint:fix` applies safe fixes and `bun run format` formats. CI runs the same in its
+> `lint` job. The app is checked by `bloom check`.
 
 ## The Allo platform
 
 The chat transport was replaced, not extended. The decision and the design are in
 [`docs/adr/0001-clean-break-platform.md`](docs/adr/0001-clean-break-platform.md) and
-[`docs/platform/`](docs/platform/). The frontend reaches it through `@allo/react` and one
-seam, `packages/frontend/lib/allo/`, which constructs the client with the platform's
-storage (SQLite on a phone, IndexedDB on the web), secret store and Oxy session; see
-[`packages/frontend/README.md`](packages/frontend/README.md#the-messaging-seam-liballo).
+[`docs/platform/`](docs/platform/). The app reaches it through AlloSDK's `AlloChat` (each installation a device of the
+person's chats, ADR 0003) over the Rust engine, whose keys stay in the engine.
 
 ## Documentation
 
@@ -160,7 +149,7 @@ Describing the system as it runs today:
 | [API reference](docs/api.mdx) | The REST and Socket.IO surface |
 
 Per package detail lives in [`packages/backend/README.md`](packages/backend/README.md) and
-[`packages/frontend/README.md`](packages/frontend/README.md).
+[`packages/sdk/README.md`](packages/sdk/README.md).
 
 ## Contributing
 

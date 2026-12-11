@@ -1,0 +1,9 @@
+// The person's settings, which any module opens. `Route` is the enum Bloom writes from app/ (module `Routes`), so any module
+// navigates with types: `push(Route.conversation(id:))`, never a helper that turns an address into a route.
+
+import Routes
+import SettingsDialog
+
+/// The person's settings (BloomUI's `SettingsDialog`): a dialog over the page on the web, the stack's screens (`/settings`,
+/// `/settings/<page>`) on Android. Every place that opens them calls `alloSettings.open(page)`.
+public let alloSettings = SettingsDialogState(route: { page in Route.settings(page: page) }, home: Route.chats)

@@ -1,0 +1,33 @@
+import AlloApp
+import AlloInbox
+import Routes
+import Shell
+
+/// Chats (`/`), the app's first screen: AlloSDK's recent chats over this installation's device, with New message and the notice of a
+/// device that started using the person's chats. A root of the stack, so its toolbar leads with the app's menu. Signed out it is the
+/// invitation to sign in.
+struct ChatsScreen: View {
+  var body: some View {
+    SessionGate(
+      title: String(localized: "tabs.chats", defaultValue: "Chats"),
+      description: String(localized: "auth.description", defaultValue: "Sign in with your Oxy account. Your chats are end-to-end encrypted on every device you use."),
+      leading: MenuButton(),
+      content: ChatsInbox(),
+    )
+  }
+}
+
+/// The signed-in person's chats: a conversation is pushed over the list.
+private struct ChatsInbox: View {
+  var body: some View {
+    if let chat = AlloApp.shared.chat() {
+      AlloInboxScreen(
+        chat: chat,
+        people: AlloApp.shared.people(),
+        onOpen: { conversation in push(Route.conversation(id: conversation)) },
+        root: true,
+        leading: MenuButton(),
+      )
+    }
+  }
+}

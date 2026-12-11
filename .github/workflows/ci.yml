@@ -10,8 +10,8 @@
 # no matrix. The point is that the guards RUN on every PR; anything more is a
 # second thing to keep green.
 #
-# Two jobs rather than two steps: the frontend needs no database and the backend
-# needs no expo tree, so neither should wait on the other's failure.
+# Separate jobs: the app (packages/frontend, pure Bloom) needs no database and the
+# backend needs no Bloom compiler, so neither should wait on the other's failure.
 name: CI
 
 on:
@@ -63,7 +63,7 @@ jobs:
       image: ${{ steps.filter.outputs.image }}
       backend: ${{ steps.filter.outputs.backend }}
       sdk: ${{ steps.filter.outputs.sdk }}
-      frontend: ${{ steps.filter.outputs.frontend }}
+      app: ${{ steps.filter.outputs.app }}
     steps:
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
@@ -109,11 +109,14 @@ jobs:
               - 'packages/engine/Cargo.toml'
               - 'packages/engine/Cargo.lock'
               - 'packages/engine/kt/**'
-            frontend:
-              - *sdk
+            # The Bloom app and what it builds from: AlloSDK's Bloom package and the engine (its Bloom wrapper and the
+            # Rust it compiles to wasm for the web).
+            app:
+              - *shared
               - 'packages/frontend/**'
-              - 'scripts/**'
-              - 'performance-budgets.json'
+              - 'packages/sdk/bloom/**'
+              - 'packages/engine/**'
+              - 'deploy/web/**'
 
   # The Seldon race (OxyHQ/oxy docs/engineering/build-and-deploy.md, CI on
   # Seldon), opt-in with the repository variable CI_SELDON_RACE=true, on
@@ -121,7 +124,7 @@ jobs:
   # gain it) only: push and dispatch runs stay hosted, because the deploy
   # trusts a push run that concluded `success`. Unset, every job runs hosted
   # as before and none of these takes a runner. Set, the heavy jobs (backend,
-  # sdk, frontend: each runs a full tsc) run on the self-hosted seldon-ci pool;
+  # sdk: each runs a full tsc) run on the self-hosted seldon-ci pool;
   # a lane still queued 3 minutes after it was created gets its hosted twin
   # (the `-hosted` jobs), the lane that starts first wins and the finish job
   # cancels the other through its job-level concurrency group. A Seldon lane
@@ -130,7 +133,7 @@ jobs:
   # genuine failure. CI complete takes the raced jobs' verdict from the race.
   race:
     needs: changes
-    if: ${{ !cancelled() && vars.CI_SELDON_RACE == 'true' && github.run_attempt == 1 && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !github.event.pull_request.head.repo.fork && (github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.sdk == 'true' || needs.changes.outputs.frontend == 'true') }}
+    if: ${{ !cancelled() && vars.CI_SELDON_RACE == 'true' && github.run_attempt == 1 && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !github.event.pull_request.head.repo.fork && (github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.sdk == 'true') }}
     uses: OxyHQ/oxy/.github/workflows/seldon-race-start.yml@main
     permissions:
       actions: read
@@ -138,7 +141,6 @@ jobs:
       names: |
         Backend typecheck + tests
         SDK typecheck + tests (@allo/shared-types, @allo/core, @allo/react)
-        Frontend typecheck
 
   race-finish:
     needs: race
@@ -151,7 +153,6 @@ jobs:
       names: |
         Backend typecheck + tests
         SDK typecheck + tests (@allo/shared-types, @allo/core, @allo/react)
-        Frontend typecheck
 
   # Gates the rollout logic deploy-aws.yml runs against production.
   #
@@ -365,160 +366,121 @@ jobs:
     permissions: *race-lane-permissions
     steps: *sdk-steps
 
-  frontend:
-    name: Frontend typecheck
+  # The Allo app (packages/frontend, pure Bloom; docs/allo-bloom-app.md): `bloom check` for the web and Android, `bloom test`,
+  # and the production web build (deploy/web/build.sh, which deploy-web.yml releases). `bloom.json` reads its siblings by the
+  # paths of the owner's tree (OxyHQ/Allo, OxyHQ/Bloom and OxyHQ/oxy side by side), so the job lays them out the same way:
+  # Bloom's `main` (its only line) and oxy's `bloom` (where its Bloom packages live until oxy#2560), with a compiler built from
+  # that Bloom (cached by its commit). The engine's wasm is built first: the web build bundles it and the tests load it. The
+  # Android app's Kotlin is compiled by app-android.yml.
+  app:
+    name: Allo app (Bloom)
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.frontend == 'true') }}
-    runs-on: *seldon-lane
-    concurrency:
-      group: seldon-race-${{ github.run_id }}-${{ github.run_attempt }}-seldon-Frontend typecheck
-    permissions: *race-lane-permissions
-    # Measured 3-4 min on main, the web export included; same reason as above.
-    timeout-minutes: 30
-    steps: &frontend-steps
-      - *race-guard
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.app == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BLOOM_RUST_TOOLCHAIN: 1.99.0
+      ENGINE_RUST_TOOLCHAIN: 1.100.1
+    steps:
       - uses: actions/checkout@v7
-
-      # The Expo SDK 58 CLI (export, lint) supports Node 22.13+ / 24.3+ only.
-      - uses: actions/setup-node@v7
         with:
-          node-version: '24'
-
-      - uses: oven-sh/setup-bun@v2
+          path: Allo
+          persist-credentials: false
+      - uses: actions/checkout@v7
         with:
-          bun-version-file: package.json
-
-      - name: Install
-        run: bun install --frozen-lockfile
-
-      - name: Verify Android device session module autolinking
+          repository: OxyHQ/Bloom
+          ref: main
+          path: Bloom
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: OxyHQ/oxy
+          ref: bloom
+          path: oxy
+          persist-credentials: false
+      - name: Record what is built
+        id: sources
         run: |
-          node -e '
-            const { createRequire } = require("node:module");
-            const { resolve } = require("node:path");
-            const semver = require("semver");
-            const fromApp = createRequire(resolve("packages/frontend/package.json"));
-            const declared = fromApp("./package.json").dependencies?.["@oxy.so/services"];
-            const installed = fromApp("@oxy.so/services/package.json").version;
-            if (typeof declared !== "string" || !semver.validRange(declared) ||
-                !semver.valid(installed) || !semver.satisfies(installed, declared)) {
-              console.error("Installed Oxy Services does not satisfy the app declaration");
-              process.exit(1);
-            }
-          '
-          bun run oxy-doctor-expo-android --project-root=packages/frontend \
-            --require-source=SharedDeviceSessionPublish.kt \
-            --require-source=SharedDeviceSessionSweep.kt \
-            --require-source=OxyDeviceSessionStore.kt
+          set -euo pipefail
+          bloom_sha="$(git -C Bloom rev-parse HEAD)"
+          echo "bloom=$bloom_sha" >>"$GITHUB_OUTPUT"
+          {
+            echo "### Allo app"
+            echo
+            echo "| repository | commit |"
+            echo "| --- | --- |"
+            echo "| OxyHQ/Allo | \`$(git -C Allo rev-parse HEAD)\` |"
+            echo "| OxyHQ/Bloom | \`$bloom_sha\` |"
+            echo "| OxyHQ/oxy | \`$(git -C oxy rev-parse HEAD)\` |"
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: Restore the compiler of this Bloom commit
+        id: bloom-bin
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bloom-bin
+          key: bloomc-bin-${{ runner.os }}-${{ env.BLOOM_RUST_TOOLCHAIN }}-${{ steps.sources.outputs.bloom }}
+      - name: Build the Bloom compiler from source
+        if: steps.bloom-bin.outputs.cache-hit != 'true'
+        working-directory: Bloom
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$BLOOM_RUST_TOOLCHAIN" --profile minimal
+          RUSTUP_TOOLCHAIN="$BLOOM_RUST_TOOLCHAIN" cargo build -p bloomc --bins --locked --release
+          mkdir -p "$RUNNER_TEMP/bloom-bin"
+          install -m 755 target/release/bloom target/release/bloomc "$RUNNER_TEMP/bloom-bin/"
+      - name: Save the compiler of this Bloom commit
+        if: steps.bloom-bin.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bloom-bin
+          key: bloomc-bin-${{ runner.os }}-${{ env.BLOOM_RUST_TOOLCHAIN }}-${{ steps.sources.outputs.bloom }}
+      - name: Put the compiler on PATH
+        run: echo "$RUNNER_TEMP/bloom-bin" >>"$GITHUB_PATH"
+      - name: Restore the engine's cargo cache
+        id: engine-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            Allo/packages/engine/target
+          key: allo-engine-wasm-${{ runner.os }}-${{ env.ENGINE_RUST_TOOLCHAIN }}-${{ hashFiles('Allo/packages/engine/Cargo.lock') }}
+          restore-keys: allo-engine-wasm-${{ runner.os }}-${{ env.ENGINE_RUST_TOOLCHAIN }}-
+      - name: Build the engine for the web
+        working-directory: Allo/packages/engine
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$ENGINE_RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          RUSTUP_TOOLCHAIN="$ENGINE_RUST_TOOLCHAIN" ./scripts/build-wasm.sh
+      - name: Save the engine's cargo cache
+        if: steps.engine-cache.outputs.cache-hit != 'true' && github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            Allo/packages/engine/target
+          key: allo-engine-wasm-${{ runner.os }}-${{ env.ENGINE_RUST_TOOLCHAIN }}-${{ hashFiles('Allo/packages/engine/Cargo.lock') }}
+      - name: Check the app (web and Android)
+        working-directory: Allo/packages/frontend
+        run: bloom check --platform web,android
+      - name: Test the app
+        working-directory: Allo/packages/frontend
+        run: bloom test
+      - name: Build the web app (production)
+        working-directory: Allo
+        run: deploy/web/build.sh
 
-      # KNOWN GAP, so nobody reads a green tick as more than it is: typed routes
-      # are NOT covered here. `experiments.typedRoutes` is on, but the route
-      # union lives in packages/frontend/.expo/types/router.d.ts, which is
-      # generated by `expo start`/`expo export` and gitignored — so on a fresh
-      # checkout it is absent and every `router.push()` argument degrades to
-      # plain `string`. Expo ships no standalone typegen command to generate it
-      # here, and running a full web export just to typecheck costs minutes.
-      #
-      # Generating it locally no longer closes the gap either, so do not reach for
-      # that as a workaround. Since app/(chat)/[username].tsx exists, a dynamic
-      # segment sits at the root of a group and emits `/${SingleRoutePart<T>}`
-      # into the href union, which with T = string collapses to `/${string}` —
-      # satisfied by every path. Measured both ways: with that file present tsc
-      # accepts router.push('/definitely/not/a/route'); with it moved aside tsc
-      # rejects it.
-      #
-      # What covers routes instead is a test, and it runs in the job below:
-      # __tests__/routes/navigationTargets.test.ts reads the routes off app/ and
-      # the destinations out of the source and compares them.
-      # One copy of every package one version can serve and of every package
-      # that must be single (@oxy.so/*, react, expo, ...), Oxy releases inside
-      # their upgrade window, and the native peers @oxy.so/services requires.
-      - name: Oxy dependency health (oxy-doctor)
-        run: bun run doctor:oxy
-
-      - name: Typecheck frontend
-        run: bun run typecheck:frontend
-
-      # The frontend had a `test` script that nothing ran, so its tests were green
-      # only on the machine of whoever launched them by hand — the same state as
-      # having none. Coverage that does not run is not coverage.
-      #
-      # `bun run --filter`, and not `bun test`: they are different runners and only
-      # one of them works here. The script is jest under the jest-expo preset,
-      # which is what strips the Flow types off React Native's entrypoint and
-      # applies the `__mocks__` stand-ins for native modules no test process can
-      # load. Bun's own runner does neither, so `bun test` parses
-      # `react-native/index.js` raw and dies on `import typeof`.
-      - name: Test frontend
-        run: bun run --filter @allo/frontend test
-
-      # The allo-frontend Worker (`packages/frontend/worker/`): asset pass-through
-      # and `/.well-known` routing of the composed Worker. Bun's own runner, not
-      # jest: the Worker is plain ESM with no React Native in it.
-      - name: Test edge Worker
-        run: bun run test:edge
-
-      - name: Guard bundle imports
-        run: bun run check:bundle-imports
-
-      - name: Export frontend
-        run: bun run build:frontend
-
-      # The export succeeds and the budget passes even when every page ships
-      # without a <script> (SDK 58's +html contract); this fails that build.
-      - name: Every exported page loads the app
-        run: bun run check:web-export-html
-
-      - name: Enforce web bundle budget
-        run: bun run check:web-bundle-budget
-
-      - name: Mutation-test performance gates
-        run: bun run test:performance-gates
-
-  # frontend's hosted twin in the Seldon race: the same name and steps.
-  frontend-hosted:
-    # The real job's name only while the race is on: a skipped twin or rescue
-    # sharing it would become that name's newest check run and could mask a
-    # failed required check.
-    name: ${{ vars.CI_SELDON_RACE == 'true' && 'Frontend typecheck' || 'Frontend typecheck (seldon twin, off)' }}
-    needs: [changes, race]
-    if: ${{ !cancelled() && needs.race.outputs.race == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.frontend == 'true') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    concurrency:
-      group: seldon-race-${{ github.run_id }}-${{ github.run_attempt }}-hosted-Frontend typecheck
-    permissions: *race-lane-permissions
-    steps: *frontend-steps
-
-  # frontend's rescue: reruns it hosted when its Seldon lane failed (the house
-  # network drops connections); a genuine failure fails again.
-  frontend-rescue:
-    # The real job's name only while the race is on: a skipped twin or rescue
-    # sharing it would become that name's newest check run and could mask a
-    # failed required check.
-    name: ${{ vars.CI_SELDON_RACE == 'true' && 'Frontend typecheck' || 'Frontend typecheck (seldon rescue, off)' }}
-    needs: [changes, frontend]
-    if: ${{ !cancelled() && needs.frontend.result == 'failure' && vars.CI_SELDON_RACE == 'true' && github.run_attempt == 1 && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !github.event.pull_request.head.repo.fork }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions: *race-lane-permissions
-    steps: *frontend-steps
-
-  # Biome formats and lints the whole repository (`biome.jsonc`); the frontend's
-  # minimal ESLint config keeps only the eslint-plugin-expo rules Biome has no
-  # equivalent for. Cheap and repo-wide, so it runs on every PR regardless of
-  # which paths changed.
+  # Biome formats and lints the whole repository (`biome.jsonc`). Cheap and
+  # repo-wide, so it runs on every PR regardless of which paths changed.
   lint:
-    name: Lint (Biome + Expo ESLint)
+    name: Lint (Biome)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-
-      # The Expo SDK 58 CLI (export, lint) supports Node 22.13+ / 24.3+ only.
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -543,9 +505,6 @@ jobs:
       # namespace, every locale shaped like English. Missing translations warn.
       - name: Translation keys (ADR 0055)
         run: bun run i18n:check
-
-      - name: Expo ESLint (frontend)
-        run: bun run --filter @allo/frontend lint
 
       # package.json's `packageManager` is the one bun pin: every setup-bun step
       # reads it, and this fails when the backend Dockerfile's BUN_VERSION (a
@@ -799,9 +758,7 @@ jobs:
       - sdk
       - sdk-hosted
       - sdk-rescue
-      - frontend
-      - frontend-hosted
-      - frontend-rescue
+      - app
       - image-smoke
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -831,7 +788,7 @@ jobs:
             esac
           }
 
-          for job in changes race lint deploy-script-test image-smoke; do
+          for job in changes race lint deploy-script-test app image-smoke; do
             judge "$job" "$(result "$job")"
           done
 
@@ -839,7 +796,7 @@ jobs:
           # skipped) or its rescue ran; otherwise the job's own result, with its
           # twin and rescue skipped.
           raced="$(jq -r '.race.outputs.race // ""' <<<"$RESULTS")"
-          for job in backend sdk frontend; do
+          for job in backend sdk; do
             own="$(result "$job")"
             twin="$(result "$job-hosted")"
             rescue="$(result "$job-rescue")"
