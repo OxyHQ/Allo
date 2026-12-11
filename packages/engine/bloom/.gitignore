@@ -3,3 +3,5 @@
 # The engine's prebuilt libraries (packages/engine/scripts/build-android.sh, build-ios.sh): build outputs.
 /modules/AlloEngine/android/jniLibs/
 /modules/AlloEngine/ios/*.xcframework/
+# The engine's web build beside its loader (packages/engine/scripts/build-wasm.sh): the glue and the bytes.
+/bindings/AlloEngineWeb/web/

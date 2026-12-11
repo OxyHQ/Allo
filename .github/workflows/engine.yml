@@ -102,13 +102,15 @@ jobs:
         run: |
           bloom check
           bloom build web --base /frame/
-          ls .bloom/dist/web | grep -E '^allo_engine_bg-.*\.wasm$'
+          grep -l -F '__wbg_alloengine_free' .bloom/dist/web/chunk-*.js
           grep -q '<base href="/frame/">' .bloom/dist/web/index.html
       - name: The probe app packs the engine for the web and Android
         working-directory: Allo/packages/engine/probe
         run: |
           bloom build web
-          ls .bloom/dist/web | grep -E '^allo_engine_bg-.*\.wasm$'
+          # The engine (its glue and its bytes) is a chunk of its own, never the entry's: it loads when the first engine is made.
+          grep -l -F '__wbg_alloengine_free' .bloom/dist/web/chunk-*.js
+          ! grep -q -F '__wbg_alloengine_free' .bloom/dist/web/entry.js
           mkdir -p ../bloom/modules/AlloEngine/android/jniLibs/arm64-v8a
           printf 'probe' > ../bloom/modules/AlloEngine/android/jniLibs/arm64-v8a/liballo_engine.so
           bloom build android --generate

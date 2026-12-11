@@ -2,15 +2,17 @@
   "$schema": "https://unpkg.com/@oxy.so/bloom-language-compiler/schema/bloom.schema.json",
   // Allo's end-to-end encryption engine for Bloom apps (ADR 0003): the Rust engine (`packages/engine`, OpenMLS) behind
   // one Bloom API, `MlsEngine`. Android and iOS reach it through the native module `AlloEngine` (JNI over
-  // `liballo_engine.so`; the C ABI of the static library), the web and the tests through the binding module
-  // `AlloEngineWeb` (the wasm build, `@allo/engine`). Every call is one JSON request and reply (`src/api.rs`).
+  // `liballo_engine.so`; the C ABI of the static library), the web and the tests through the binding module `AlloEngineWeb`
+  // (`bindings/AlloEngineWeb/engine-web.ts`: the wasm build, loaded only when the first engine is made). Every call is one
+  // JSON request and reply (`src/api.rs`).
   //
-  // Apps take it as a path dependency on the Allo checkout, as they take AlloSDK. It depends on Bloom alone.
+  // Apps take it as a path dependency on the Allo checkout, as they take AlloSDK. It depends on Bloom alone. A web build of
+  // an app that uses it needs the engine built first (`scripts/build-wasm.sh`, which writes `bindings/AlloEngineWeb/web/`).
   "name": "AlloEngine",
   "dependencies": {
     "Bloom": "24.3.0",
   },
   "bindings": {
-    "AlloEngineWeb": "@allo/engine@0.1.0",
+    "AlloEngineWeb": "./engine-web@0.1.0",
   },
 }
