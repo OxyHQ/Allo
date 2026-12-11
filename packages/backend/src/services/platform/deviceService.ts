@@ -20,6 +20,7 @@ import { appendDeviceDirectoryUpdate } from '../../db/platform/deviceDirectoryRe
 import { insertInstance, type InstanceRow } from '../../db/platform/instanceRepository';
 import { readFirstPartyDeviceApps } from '../../config/firstPartyDevices';
 import { getRealtime } from '../../runtime/realtime';
+import { announceEpoch, schedulePublish } from '../kt/ktDirectory';
 import { AlloHttpError, forbidden, unauthorized } from '../../utils/httpErrors';
 import { nudgeConversationsAwaitingAccount } from './instanceService';
 import { toClientInstance } from './wire';
@@ -103,6 +104,7 @@ export async function registerDevice(
     displayName: request.displayName,
   });
   await nudgeConversationsAwaitingAccount(session.userId, db);
+  schedulePublish(announceEpoch);
   return {
     device: toClientInstance(row),
     applicationId: app.applicationId,

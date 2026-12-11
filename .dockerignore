@@ -16,6 +16,8 @@ packages/core/*
 !packages/core/package.json
 packages/react/*
 !packages/react/package.json
+packages/engine/*
+!packages/engine/package.json
 
 # Tests never run in the image; nothing at runtime imports them.
 **/__tests__

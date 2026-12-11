@@ -8,6 +8,7 @@
 
 pub mod api;
 pub mod engine;
+pub mod kt;
 
 #[cfg(any(feature = "capi", target_os = "ios"))]
 pub mod capi;

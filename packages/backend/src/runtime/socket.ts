@@ -173,6 +173,9 @@ export function createSocketServer(server: http.Server, deps: SocketServerDeps):
     deviceAdded(accountId, event) {
       delivery.enqueue('device.added', event, [accountRoom(accountId)]);
     },
+    ktEpoch(accountIds, event) {
+      delivery.enqueue('kt.epoch', event, accountIds.map(accountRoom));
+    },
     keyPackagesLow(instanceId, event) {
       delivery.enqueue('keypackages.low', event, [instanceRoom(instanceId)]);
     },

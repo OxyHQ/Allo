@@ -1,0 +1,27 @@
+[package]
+name = "allo-kt"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Allo's Key Transparency directory (ADR 0003, 3.2): Meta's akd over each account's device list, epochs signed by Allo's log key, run by the backend as a child process"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "allo-kt"
+path = "src/main.rs"
+
+[dependencies]
+akd = { version = "=0.13.0", default-features = false, features = ["whatsapp_v1", "public_auditing"] }
+akd_core = { version = "=0.13.0", default-features = false, features = ["whatsapp_v1", "protobuf", "vrf"] }
+protobuf = "3"
+async-trait = "0.1"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+serde_json = "1"
+base64 = "0.22"
+tokio = { version = "1", features = ["rt", "macros", "io-std", "io-util"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }

@@ -46,3 +46,28 @@ export const deviceAddedEventSchema = z.object({
   displayName: displayNameSchema,
 });
 export type DeviceAddedEvent = z.infer<typeof deviceAddedEventSchema>;
+
+/** Server → client, to the sockets of the accounts whose device list an epoch changed: check your own list now. */
+export const ktEpochEventSchema = z.object({
+  epoch: z.number().int().positive(),
+});
+export type KtEpochEvent = z.infer<typeof ktEpochEventSchema>;
+
+/** A Key Transparency epoch: its root hash and Allo's log signature over it (`allo-kt`'s `epoch_message`), base64. */
+export const ktSignedEpochSchema = z.object({
+  epoch: z.number().int().nonnegative(),
+  rootHash: z.base64(),
+  signature: z.base64(),
+});
+export type KtSignedEpoch = z.infer<typeof ktSignedEpochSchema>;
+
+/** `GET /v1/kt/epoch`: the latest epoch and the keys a client verifies with. */
+export const ktEpochResponseSchema = ktSignedEpochSchema.extend({
+  vrfPublicKey: z.base64(),
+  signingPublicKey: z.base64(),
+});
+export type KtEpochResponse = z.infer<typeof ktEpochResponseSchema>;
+
+/** `GET /v1/kt/lookup/:accountId` and `/history/:accountId`: the proof (protobuf, base64) at a signed epoch. */
+export const ktProofResponseSchema = ktSignedEpochSchema.extend({ proof: z.base64() });
+export type KtProofResponse = z.infer<typeof ktProofResponseSchema>;

@@ -22,6 +22,7 @@ import {
 } from '../../db/platform/conversationRepository';
 import { appendControlEvent } from '../../db/platform/eventRepository';
 import { appendDeviceDirectoryUpdate } from '../../db/platform/deviceDirectoryRepository';
+import { announceEpoch, schedulePublish } from '../kt/ktDirectory';
 import {
   activateInstance,
   clearPushToken,
@@ -286,6 +287,7 @@ export async function revokeInstance(
   realtime.instanceRevoked(target.accountId, { instanceId: target.id });
   for (const [conversationId, recipients] of nudges) realtime.nudge(recipients, { conversationId });
   await realtime.disconnectInstance(target.id);
+  if (target.clientApplicationId) schedulePublish(announceEpoch);
   return toClientInstance(row);
 }
 

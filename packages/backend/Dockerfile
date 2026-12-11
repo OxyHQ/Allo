@@ -53,6 +53,7 @@ COPY packages/shared-types/package.json ./packages/shared-types/
 COPY packages/core/package.json ./packages/core/
 COPY packages/react/package.json ./packages/react/
 COPY packages/frontend/package.json ./packages/frontend/
+COPY packages/engine/package.json ./packages/engine/
 
 # The root manifest's `patchedDependencies` is read and RESOLVED before --filter
 # narrows anything, so every patch file it names must exist even when the patched

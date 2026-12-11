@@ -36,3 +36,16 @@ export const deviceDirectoryUpdates = pgTable(
     checkOneOf('device_directory_updates_action_check', t.action, DEVICE_DIRECTORY_ACTIONS),
   ],
 );
+
+/**
+ * The published epochs of the Key Transparency directory: each epoch's root hash and Allo's log signature over it
+ * (`allo-kt`'s `epoch_message`). `epoch` is the directory's own counter (1, 2, 3…), the natural key: the directory
+ * rebuilds itself at start by publishing every epoch again in this order and checks each root hash against this table.
+ * Never updated, never deleted.
+ */
+export const ktEpochs = pgTable('kt_epochs', {
+  epoch: integer().primaryKey(),
+  rootHash: text().notNull(),
+  signature: text().notNull(),
+  createdAt: createdAt(),
+});

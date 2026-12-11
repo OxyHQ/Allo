@@ -517,3 +517,26 @@ packages (about 2 KB each), which dominate its size.
   every registration).
 - Next: the Key Transparency directory itself (`akd`, publishing these rows in signed epochs, with the lookup,
   history and audit routes) and the engine's verifier.
+
+### 2026-12-11: phase 2, milestone 2 (second part): the Key Transparency directory
+
+- **`allo-kt`** (`packages/engine/kt`, Rust): Meta's `akd` 0.13 (`WhatsAppV1Configuration`), each account a label whose
+  value is its device list (canonical JSON: id, app, platform, signing and transfer keys, sorted by id). Every epoch's
+  root hash is signed by Allo's log key (Ed25519 over `allo-kt-epoch-v1\n<epoch>\n<root>`). It runs as a child process
+  of the backend (`allo-kt serve`, JSON lines), holding the directory in memory: Allo's Postgres stays the only store.
+- **Backend**: `kt_epochs` (migration `0014`, `pre`); `KtDirectory` publishes the queued `device_directory_updates`
+  as one epoch (an advisory lock makes one publisher across tasks), in the same transaction that records the epoch and
+  marks the rows; a directory that is behind (a restart, another task) rebuilds every stored epoch and refuses to serve
+  if a root differs. A device change schedules a publish within a quarter second; a worker sweeps every 5 s.
+  `GET /v1/kt/epoch` (head + the VRF and log public keys), `/v1/kt/lookup/:account`, `/v1/kt/history/:account`,
+  `/v1/kt/audit?from&to`; `kt.epoch` on the socket to each account an epoch changed (self-monitoring).
+- **Engine**: `ktVerifyEpoch`, `ktVerifyLookup`, `ktVerifyHistory` (`akd_core`'s verifiers, in every app; the wasm grew
+  to 532 KB gzip). Tests: the directory's own (`kt/tests/directory.rs`: publish, lookup, history, audit, rebuild to the
+  same roots), the engine verifying it and refusing a forged root, another account's proof or another log key
+  (`tests/kt.rs`), and the backend end to end with the real binary (`kt.realdb.test.ts`).
+- **First-party apps**: `ALLO_DEVICE_APPLICATION_IDS` defaults to Allo (`6a2f851751b784a86fd0e92b`) and Mention
+  (`6a2f851751b784a86fd0e916`), the ids Oxy's public client endpoint gives for their client ids.
+- **Not yet in production** (it deploys from `main` only, and stays off without its keys): the log's two keys
+  (`ALLO_KT_VRF_KEY`, `ALLO_KT_SIGNING_KEY`, 32-byte secrets in SSM, no cost) and `allo-kt` in the backend image (a Rust
+  build stage, which needs a reviewed, pinned builder image under the image review rules). The image's install now
+  carries `packages/engine/package.json`, which the frozen lockfile needs since the engine became a workspace.

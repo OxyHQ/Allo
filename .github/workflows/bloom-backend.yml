@@ -10,6 +10,7 @@ on:
       - 'packages/backend/**'
       - 'packages/shared-types/**'
       - 'packages/contracts/**'
+      - 'packages/engine/kt/**'
       - 'bun.lock'
       - '.github/workflows/bloom-backend.yml'
   workflow_dispatch:
@@ -49,6 +50,14 @@ jobs:
           bun-version-file: package.json
       - name: Install
         run: bun install --frozen-lockfile
+      # The Key Transparency directory the backend runs as a child process (kt.realdb.test.ts).
+      - name: Build allo-kt
+        working-directory: packages/engine
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          cargo build -p allo-kt --release --locked
+          echo "ALLO_KT_BIN=$PWD/target/release/allo-kt" >> "$GITHUB_ENV"
       - name: Typecheck backend
         run: bun run typecheck:backend
       - name: Test shared types

@@ -24,6 +24,10 @@ openmls_basic_credential = "=0.6.0"
 openmls_traits = "=0.6.0"
 serde_json = "1"
 base64 = "0.22"
+# Key Transparency verification (ADR 0003, 3.2): the client half of the directory `kt/` runs.
+akd_core = { version = "=0.13.0", default-features = false, features = ["whatsapp_v1", "protobuf", "vrf"] }
+protobuf = "3"
+ed25519-dalek = "2"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { version = "=0.2.130", optional = true }
@@ -33,6 +37,10 @@ getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] 
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
+
+[dev-dependencies]
+allo-kt = { path = "kt" }
+tokio = { version = "1", features = ["rt", "macros"] }
 
 [profile.release]
 opt-level = "z"
@@ -47,4 +55,4 @@ path = "src/bin/bench.rs"
 required-features = ["capi"]
 
 [workspace]
-members = [".", "xtask"]
+members = [".", "xtask", "kt"]

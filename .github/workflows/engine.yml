@@ -59,10 +59,10 @@ jobs:
         working-directory: Allo/packages/engine
         run: |
           cargo fmt --check
-          cargo clippy -p allo-engine --all-targets --features capi --locked -- -D warnings
+          cargo clippy -p allo-engine -p allo-kt --all-targets --features capi --locked -- -D warnings
       - name: Engine tests
         working-directory: Allo/packages/engine
-        run: cargo test -p allo-engine --locked
+        run: cargo test -p allo-engine -p allo-kt --locked
       - name: Native bench (CI runner, for the record)
         working-directory: Allo/packages/engine
         run: cargo run --release --locked --features capi --bin allo-engine-bench | tee -a "$GITHUB_STEP_SUMMARY"

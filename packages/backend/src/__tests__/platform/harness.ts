@@ -63,6 +63,7 @@ export interface RecordedRealtime extends Realtime {
   approved: string[];
   revoked: { accountId: string; instanceId: string }[];
   devicesAdded: { accountId: string; event: DeviceAddedEvent }[];
+  ktEpochs: { accountIds: string[]; epoch: number }[];
   low: { instanceId: string; available: number }[];
   historyOffers: { instanceId: string; offerId: string }[];
   statusPosts: { instanceId: string; statusId: string }[];
@@ -81,6 +82,7 @@ export function recordedRealtime(): RecordedRealtime {
     approved: [],
     revoked: [],
     devicesAdded: [],
+    ktEpochs: [],
     low: [],
     historyOffers: [],
     statusPosts: [],
@@ -100,6 +102,9 @@ export function recordedRealtime(): RecordedRealtime {
     },
     deviceAdded(accountId, event) {
       r.devicesAdded.push({ accountId, event });
+    },
+    ktEpoch(accountIds, event) {
+      r.ktEpochs.push({ accountIds: [...accountIds], epoch: event.epoch });
     },
     keyPackagesLow(instanceId, event) {
       r.low.push({ instanceId, available: event.available });
@@ -133,6 +138,7 @@ export function recordedRealtime(): RecordedRealtime {
     reset() {
       r.nudges = [];
       r.devicesAdded = [];
+      r.ktEpochs = [];
       r.approved = [];
       r.revoked = [];
       r.low = [];

@@ -50,6 +50,10 @@ Every `oxyUserId`, `accountId`, `reporter`, `createdBy` and `userId` is a foreig
 SERVICE's primary key — Oxy owns identity — so none of them carries a foreign
 key. A FK there would claim this database can answer whether a person exists.
 
+The second is `kt_epochs.epoch` (`deviceDirectory.ts`): the Key Transparency directory's own epoch counter, which
+`akd` assigns (1, 2, 3…) and every proof names. It is a natural key, not a surrogate: the directory is rebuilt at start
+by publishing the epochs again in this order, so the order and the numbers are the data.
+
 ## Closed value sets are `text` + an explicit CHECK
 
 `text({ enum })` emits **no DDL**. It narrows the TypeScript type and accepts

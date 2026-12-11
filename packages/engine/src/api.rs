@@ -25,6 +25,9 @@
 //! | `epoch` / `ownLeafIndex` / `isActive` | `groupId` | number / number / bool |
 //! | `groups` | | `[base64]` |
 //! | `exportState` | | base64 |
+//! | `ktVerifyEpoch` | `signingPublicKey`, `epoch`, `rootHash`, `signature` | `true` |
+//! | `ktVerifyLookup` | `vrfPublicKey`, `epoch`, `rootHash`, `account`, `proof` | `{version, devices}` |
+//! | `ktVerifyHistory` | the same | `[{epoch, version, devices}]` |
 //!
 //! A new engine with a saved state is [`Session::from_state`] (the hosts' `importState`).
 
@@ -75,6 +78,16 @@ fn bytes_list(req: &Map<String, Value>, name: &str) -> Result<Vec<Vec<u8>>, Engi
             })
             .collect(),
         Some(_) => Err(bad(&format!("`{name}` is not a list"))),
+    }
+}
+
+/// A directory value: the account's device list as `allo-kt` writes it (a JSON array).
+fn device_list(value: &[u8]) -> Result<Value, EngineError> {
+    match serde_json::from_slice::<Value>(value) {
+        Ok(Value::Array(items)) => Ok(Value::Array(items)),
+        _ => Err(EngineError::Decrypt(
+            "key transparency: the device list is not a JSON array".into(),
+        )),
     }
 }
 
@@ -259,6 +272,48 @@ impl Session {
             "isActive" => Ok(json!(e.is_active(&bytes(req, "groupId")?)?)),
             "groups" => Ok(Value::Array(e.group_ids().iter().map(|g| b64(g)).collect())),
             "exportState" => Ok(b64(&e.export_state())),
+            "ktVerifyEpoch" => {
+                let epoch = field(req, "epoch")?
+                    .as_u64()
+                    .ok_or_else(|| bad("`epoch` is not a number"))?;
+                crate::kt::verify_epoch(
+                    &bytes(req, "signingPublicKey")?,
+                    epoch,
+                    &bytes(req, "rootHash")?,
+                    &bytes(req, "signature")?,
+                )?;
+                Ok(json!(true))
+            }
+            "ktVerifyLookup" => {
+                let epoch = field(req, "epoch")?
+                    .as_u64()
+                    .ok_or_else(|| bad("`epoch` is not a number"))?;
+                let (value, version) = crate::kt::verify_lookup(
+                    &bytes(req, "vrfPublicKey")?,
+                    epoch,
+                    &bytes(req, "rootHash")?,
+                    text(req, "account")?,
+                    &bytes(req, "proof")?,
+                )?;
+                Ok(json!({ "version": version, "devices": device_list(&value)? }))
+            }
+            "ktVerifyHistory" => {
+                let epoch = field(req, "epoch")?
+                    .as_u64()
+                    .ok_or_else(|| bad("`epoch` is not a number"))?;
+                let versions = crate::kt::verify_history(
+                    &bytes(req, "vrfPublicKey")?,
+                    epoch,
+                    &bytes(req, "rootHash")?,
+                    text(req, "account")?,
+                    &bytes(req, "proof")?,
+                )?;
+                let mut out = Vec::with_capacity(versions.len());
+                for (epoch, version, value) in versions {
+                    out.push(json!({ "epoch": epoch, "version": version, "devices": device_list(&value)? }));
+                }
+                Ok(Value::Array(out))
+            }
             other => Err(bad(&format!("unknown op `{other}`"))),
         }
     }
