@@ -33,7 +33,7 @@ const html = (value) =>
 
 /** Escaped text with its http(s) links made links, and line breaks kept. */
 function richText(text) {
-  return escape(text)
+  return html(text)
     .replace(
       /\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g,
       (url) => `<a href="${url}" rel="nofollow ugc noopener">${url}</a>`,
@@ -59,7 +59,7 @@ function postHtml(channel, post, { permalink }) {
     .filter((m) => m.kind === 'image')
     .map(
       (m) =>
-        `<img src="${escape(m.url)}" alt="${escape(m.alt ?? '')}" loading="lazy"${
+        `<img src="${html(m.url)}" alt="${html(m.alt ?? '')}" loading="lazy"${
           m.width && m.height ? ` width="${m.width}" height="${m.height}"` : ''
         }>`,
     )
@@ -68,20 +68,20 @@ function postHtml(channel, post, { permalink }) {
     .filter((m) => m.kind !== 'image')
     .map(
       (m) =>
-        `<a class="file" href="${escape(m.url)}" rel="noopener">${escape(m.kind)}: ${escape(m.mime)}</a>`,
+        `<a class="file" href="${html(m.url)}" rel="noopener">${html(m.kind)}: ${html(m.mime)}</a>`,
     )
     .join('');
   const reactions = post.reactions.length
     ? `<p class="reactions">${post.reactions
-        .map((r) => `<span>${escape(r.emoji)} ${r.count}</span>`)
+        .map((r) => `<span>${html(r.emoji)} ${r.count}</span>`)
         .join('')}</p>`
     : '';
-  const date = `<time datetime="${escape(post.publishedAt)}">${formatDate(post.publishedAt)}</time>${
+  const date = `<time datetime="${html(post.publishedAt)}">${formatDate(post.publishedAt)}</time>${
     post.editedAt ? ' · edited' : ''
   }`;
   return `<article>
 <p class="text">${richText(post.text)}</p>${media ? `<div class="media">${media}</div>` : ''}${others}${reactions}
-<p class="meta">${permalink ? date : `<a href="${escape(post.url)}">${date}</a>`}</p>
+<p class="meta">${permalink ? date : `<a href="${html(post.url)}">${date}</a>`}</p>
 </article>`;
 }
 
@@ -89,19 +89,19 @@ function page({ title, description, canonical, image, type, jsonLd, body }) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escape(title)}</title>
-<meta name="description" content="${escape(description)}">
-<link rel="canonical" href="${escape(canonical)}">
+<title>${html(title)}</title>
+<meta name="description" content="${html(description)}">
+<link rel="canonical" href="${html(canonical)}">
 <meta property="og:site_name" content="Allo">
 <meta property="og:type" content="${type}">
-<meta property="og:title" content="${escape(title)}">
-<meta property="og:description" content="${escape(description)}">
-<meta property="og:url" content="${escape(canonical)}">
-${image ? `<meta property="og:image" content="${escape(image)}">` : ''}
+<meta property="og:title" content="${html(title)}">
+<meta property="og:description" content="${html(description)}">
+<meta property="og:url" content="${html(canonical)}">
+${image ? `<meta property="og:image" content="${html(image)}">` : ''}
 <meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}">
-<meta name="twitter:title" content="${escape(title)}">
-<meta name="twitter:description" content="${escape(description)}">
-${image ? `<meta name="twitter:image" content="${escape(image)}">` : ''}
+<meta name="twitter:title" content="${html(title)}">
+<meta name="twitter:description" content="${html(description)}">
+${image ? `<meta name="twitter:image" content="${html(image)}">` : ''}
 <script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, '\\u003c')}</script>
 <style>
 :root{color-scheme:light dark}
@@ -128,9 +128,9 @@ ${body}
 
 function headerHtml(channel) {
   return `<header>
-<div class="who">${channel.avatarUrl ? `<img src="${escape(channel.avatarUrl)}" alt="">` : ''}<div>
-<h1><a href="${escape(channel.url)}" style="color:inherit;text-decoration:none">${escape(channel.name)}</a></h1>
-<p class="handle">@${escape(channel.handle)} · <span class="count">${followers(channel.followerCount)}</span></p>
+<div class="who">${channel.avatarUrl ? `<img src="${html(channel.avatarUrl)}" alt="">` : ''}<div>
+<h1><a href="${html(channel.url)}" style="color:inherit;text-decoration:none">${html(channel.name)}</a></h1>
+<p class="handle">@${html(channel.handle)} · <span class="count">${followers(channel.followerCount)}</span></p>
 </div></div>
 ${channel.description ? `<p>${richText(channel.description)}</p>` : ''}
 <a class="follow" href="${SITE}/">Follow in Allo</a>
@@ -140,7 +140,7 @@ ${channel.description ? `<p>${richText(channel.description)}</p>` : ''}
 function channelPage(channel, items, nextCursor) {
   const firstImage = items.flatMap((p) => p.media).find((m) => m.kind === 'image')?.url;
   const older = nextCursor
-    ? `<p><a href="${escape(channel.url)}?cursor=${encodeURIComponent(nextCursor)}" rel="next">Older posts</a></p>`
+    ? `<p><a href="${html(channel.url)}?cursor=${encodeURIComponent(nextCursor)}" rel="next">Older posts</a></p>`
     : '';
   return page({
     title: `${channel.name} (@${channel.handle}) · Allo channel`,
@@ -194,7 +194,7 @@ function postPage(channel, post) {
     },
     body: `${headerHtml(channel)}
 ${postHtml(channel, post, { permalink: true })}
-<p><a href="${escape(channel.url)}">More from ${escape(channel.name)}</a></p>`,
+<p><a href="${html(channel.url)}">More from ${html(channel.name)}</a></p>`,
   });
 }
 
