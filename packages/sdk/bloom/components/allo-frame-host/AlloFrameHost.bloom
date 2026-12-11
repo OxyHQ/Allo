@@ -129,7 +129,7 @@ public struct AlloFrameHost: View {
 }
 
 /// The chats on the web, a screen: the visible chats frame (AlloSDK's chat screens on Allo's origin, their own toolbars), or, until
-/// Allo serves it, the toolbar's "Messages" over the card that says the chats open in Allo.
+/// Allo serves it, the toolbar's "Chat" over the card that says the chats open in Allo.
 public struct AlloFrameInboxScreen: View {
   /// The line to the chats frame, none while Allo does not serve it.
   let frame: AlloFrameChat?
@@ -147,7 +147,7 @@ public struct AlloFrameInboxScreen: View {
         url: URL(string: start.isEmpty ? alloFrameChatURL(conversationId) : start)!,
         channel: line.channel,
         allowedOrigins: [ALLO_FRAME_ORIGIN],
-        title: String(localized: "allo.inbox.title", defaultValue: "Messages"),
+        title: String(localized: "allo.inbox.title", defaultValue: "Chat"),
         onMessage: { message in line.receive(message.data) },
       )
       .frame(width: .full)

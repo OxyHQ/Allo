@@ -659,13 +659,13 @@ Mention can only send in place once it is a device that encrypts, so the milesto
 
 ### 2026-12-11: milestone 3, step 5b: the chat screens in AlloSDK, and where the chats live
 
-- **The owner's call** (2026-12-11): Mention gets a Messages destination (`/chat`, `/chat/<id>`). On the web the chats
+- **The owner's call** (2026-12-11): Mention gets a Chat destination (`/chat`, `/chat/<id>`). On the web the chats
   are always inside Mention's page (Allo's frame once served). On Android and iOS, with the Allo app installed, `/chat`
   hands off to Allo at the same place and Mention's device takes no chat notifications; without Allo, AlloSDK's screens
   run inside Mention with a quiet "Get Allo". The share sheet always sends directly from Mention. The decision is one
   helper, `alloChatPlaceHere()` (`components/allo-place`), over Bloom's `InstalledApps.isInstalled(android:ios:)`
   (Allo's package `you.allo.app` in the host's `<queries>`, the `allo` scheme in its `LSApplicationQueriesSchemes`).
-- **The screens are AlloSDK's, whole** (`components/allo-inbox`): `AlloInboxScreen` (the TopToolbar's "Messages" and New
+- **The screens are AlloSDK's, whole** (`components/allo-inbox`): `AlloInboxScreen` (the TopToolbar's "Chat" and New
   message, the device notices, the chats, the skeleton while the device starts, "Chats aren't available yet" with Try
   again, the empty chats) and `AlloConversationScreen` (the other person in the toolbar, the bubbles in a `VirtualList`
   opened at the newest, Bloom's Composer as the screen's bottom toolbar, "This chat isn't here"). New message is a sheet

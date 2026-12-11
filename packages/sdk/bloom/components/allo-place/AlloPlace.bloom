@@ -88,7 +88,7 @@ struct AlloChatsInAllo: View {
   }
 }
 
-/// The chats where they are in Allo, a screen: the toolbar's "Messages" over the card (`AlloChatsInAllo`).
+/// The chats where they are in Allo, a screen: the toolbar's "Chat" over the card (`AlloChatsInAllo`).
 public struct AlloChatsInAlloScreen: View {
   /// Where the chats are (`alloChatPlaceHere()`): `.allo` opens Allo at once, `.notYet` waits for a press.
   let place: AlloChatPlace
@@ -101,7 +101,7 @@ public struct AlloChatsInAlloScreen: View {
     }
     .frame(width: .full)
     .topToolbar(
-      TopToolbar(String(localized: "allo.inbox.title", defaultValue: "Messages"))
+      TopToolbar(String(localized: "allo.inbox.title", defaultValue: "Chat"))
         .presentation(.floating)
         .backLabel(String.common(.back))
         .inPage(),

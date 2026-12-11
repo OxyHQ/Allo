@@ -287,7 +287,7 @@ public struct AlloInboxScreen: View {
     }
     .frame(width: .full)
     .topToolbar(
-      TopToolbar(String(localized: "allo.inbox.title", defaultValue: "Messages"))
+      TopToolbar(String(localized: "allo.inbox.title", defaultValue: "Chat"))
         .presentation(.floating)
         .backLabel(String.common(.back))
         .toolbar(

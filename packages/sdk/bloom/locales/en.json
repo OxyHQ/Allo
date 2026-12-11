@@ -16,7 +16,7 @@
       "newDevice": "A new device started using your chats",
       "empty": "No messages yet",
       "emptyHint": "Messages you send and receive show up here, end-to-end encrypted.",
-      "title": "Messages",
+      "title": "Chat",
       "new": "New message"
     },
     "channels": {
