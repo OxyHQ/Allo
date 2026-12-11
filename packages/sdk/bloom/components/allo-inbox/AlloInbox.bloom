@@ -413,15 +413,13 @@ public struct AlloConversationScreen: View {
   let conversationId: String
   /// The other person's profile (their Oxy account, handle and name); none when the host has no place for it.
   var onProfile: ((AlloRecipient) -> Void)? = none
-  /// Back, when the host has no stack to go back with (Allo's frame); none: the host's stack's own Back.
-  var onBack: (() -> Void)? = none
 
   @State private var names = AlloInboxPeople()
 
   public var body: some View {
     let person = chat.conversations.first { $0.id == conversationId }?.peer
     let view = alloChatsView(chat.phase, holding: person != none)
-    let chrome = AlloConversationChrome(people: people, names: names, person: person, onProfile: onProfile, onBack: onBack)
+    let chrome = AlloConversationChrome(people: people, names: names, person: person, onProfile: onProfile)
     if view == AlloChatsView.ready && person != none {
       AlloConversationLive(chat: chat, people: people, names: names, conversationId: conversationId, person: person, chrome: chrome)
     } else {
@@ -436,10 +434,9 @@ struct AlloConversationChrome {
   let names: AlloInboxPeople
   let person: String?
   let onProfile: ((AlloRecipient) -> Void)?
-  let onBack: (() -> Void)?
 }
 
-/// The toolbar: the other person's picture and name (a press opens them, when the host can), and Back.
+/// The toolbar: the other person's picture and name (a press opens them, when the host can), and the host's stack's Back.
 @MainActor
 func alloConversationToolbar(_ chrome: AlloConversationChrome) -> View {
   let person = chrome.person
@@ -447,16 +444,6 @@ func alloConversationToolbar(_ chrome: AlloConversationChrome) -> View {
   let picture = chrome.people.picture(person.flatMap { chrome.names.known[$0]?.avatar })
   let who = person.flatMap { chrome.names.known[$0] }
   let opens = chrome.onProfile != none && who != none
-  if let back = chrome.onBack {
-    return TopToolbar(name)
-      .presentation(.floating)
-      .backLabel(String.common(.back))
-      .titleAlign(.center)
-      .titleVisual { if person != none { Avatar(picture, { name: name }) } }
-      .titleAction(opens ? name : none, { if let found = who { chrome.onProfile?(found) } })
-      .onBack(back)
-      .inPage()
-  }
   return TopToolbar(name)
     .presentation(.floating)
     .backLabel(String.common(.back))

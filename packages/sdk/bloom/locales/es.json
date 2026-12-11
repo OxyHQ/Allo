@@ -96,14 +96,10 @@
       "nobody": "Busca a alguien a quien escribir",
       "noDevice": "{name} aún no está en Allo."
     },
-    "web": {
-      "title": "Tus chats se abren en Allo",
-      "hint": "Los chats están cifrados de extremo a extremo. En la web, por ahora, se abren en Allo; pronto estarán aquí mismo.",
-      "open": "Abrir Allo"
-    },
     "handoff": {
       "title": "Tus chats están en Allo",
-      "hint": "Tienes Allo en este teléfono, así que tus chats se abren allí."
+      "hint": "Tienes Allo en este teléfono, así que tus chats se abren allí.",
+      "open": "Abrir Allo"
     }
   }
 }

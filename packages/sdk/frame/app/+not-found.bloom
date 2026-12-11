@@ -1,8 +1,0 @@
-import AlloFramePage
-
-/// Any other address of the frame's app: the frame itself.
-struct NotFoundScreen: View {
-  var body: some View {
-    AlloFramePage()
-  }
-}

@@ -35,14 +35,10 @@
       "nobody": "搜索要发消息的人",
       "noDevice": "{name} 还没有使用 Allo。"
     },
-    "web": {
-      "title": "你的聊天会在 Allo 中打开",
-      "hint": "聊天经过端到端加密。目前在网页上会在 Allo 中打开，很快就能直接在这里使用。",
-      "open": "打开 Allo"
-    },
     "handoff": {
       "title": "你的聊天在 Allo 中",
-      "hint": "这部手机上装有 Allo，所以你的聊天会在那里打开。"
+      "hint": "这部手机上装有 Allo，所以你的聊天会在那里打开。",
+      "open": "打开 Allo"
     },
     "channels": {
       "title": "频道",

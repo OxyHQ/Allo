@@ -23,20 +23,21 @@ The rules it keeps:
 2. **The host owns navigation and theme**: no screen knows a route. They take callbacks (open a conversation, open a
    person, back) and inherit the host's theme as any view does; nothing paints a background of its own.
 3. **No app-specific branches**: nothing says "if Mention". What differs between hosts is an option or a callback the
-   host fills (`invitation`, `onProfile`, `onBack`).
+   host fills (`invitation`, `onProfile`).
 4. **A small, stable public API**. The screens and the rule:
    - `AlloInboxScreen(chat:people:onOpen:invitation:)`: the recent chats, New message, the device notices.
-   - `AlloConversationScreen(chat:people:conversationId:onProfile:onBack:)`: the messages, the messaging bar.
-   - `AlloChatsInAlloScreen(place:conversationId:)`: the card that says the chats are in Allo, with the link.
-   - `AlloFrameInboxScreen(frame:conversationId:onOpen:)`: the chats on the web, in Allo's frame.
-   - `alloChatPlaceHere()` / `alloChatPlace(web:alloInstalled:frameLive:)`: where the chats go, decided once:
-     the web always in the page (the frame, or the card until Allo serves it); a phone with Allo installed opens
-     Allo at the same place; without it the screens run in the app with a quiet "Get Allo".
+   - `AlloConversationScreen(chat:people:conversationId:onProfile:)`: the messages, the messaging bar.
+   - `AlloChatsInAlloScreen(conversationId:)`: the card that says the chats are in Allo, opening Allo at once.
+   - `alloChatPlaceHere()` / `alloChatPlace(web:alloInstalled:)`: where the chats go, decided once: the web
+     always in the page (`.web`, the screens over the page's own device, as X Chat is part of x.com); a phone
+     with Allo installed opens Allo at the same place; without it the screens run in the app with a quiet "Get Allo".
      `alloChatNotifiesHere()`: an app beside an installed Allo takes no chat notifications.
    - `AlloSendSheet`: "Send to" in a share sheet. It always sends directly from the app, Allo installed or not.
-5. **Loaded only when needed**: an app imports the chat screens only where the chats are shown, and the web never
-   imports `AlloChat` at all (the frame is Allo's page), so the engine's wasm never reaches a web app's bundle; on a
-   phone the engine starts on the first `start()`, when the chats open or the share sheet sends.
+5. **Loaded only when needed**: an app imports the chat screens only where the chats are shown, and the engine
+   starts on the first `start()`, when the chats open or the share sheet sends. On the web its wasm (and its glue)
+   is a chunk of its own that loads only then, never with the app's first page; a web build of the host needs the
+   engine built first (`packages/engine/scripts/build-wasm.sh`), and its pages need `'wasm-unsafe-eval'` in
+   `script-src`.
 
 ## Reading a team snapshot
 

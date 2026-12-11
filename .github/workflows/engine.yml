@@ -14,7 +14,6 @@ on:
     paths: &paths
       - 'packages/engine/**'
       - 'packages/sdk/bloom/**'
-      - 'packages/sdk/frame/**'
       - 'bun.lock'
       - '.github/workflows/engine.yml'
   push:
@@ -97,13 +96,6 @@ jobs:
         run: |
           bloom check
           bloom test
-      - name: Allo's frame builds for the web (packages/sdk/frame), under allo.you/frame as deploy-frontends.yml builds it
-        working-directory: Allo/packages/sdk/frame
-        run: |
-          bloom check
-          bloom build web --base /frame/
-          grep -l -F '__wbg_alloengine_free' .bloom/dist/web/chunk-*.js
-          grep -q '<base href="/frame/">' .bloom/dist/web/index.html
       - name: The probe app packs the engine for the web and Android
         working-directory: Allo/packages/engine/probe
         run: |

@@ -35,14 +35,10 @@
       "nobody": "Yazacağın birini ara",
       "noDevice": "{name} henüz Allo'da değil."
     },
-    "web": {
-      "title": "Sohbetlerin Allo'da açılır",
-      "hint": "Sohbetler uçtan uca şifrelidir. Web'de şimdilik Allo'da açılırlar; yakında tam burada olacaklar.",
-      "open": "Allo'yu aç"
-    },
     "handoff": {
       "title": "Sohbetlerin Allo'da",
-      "hint": "Allo bu telefonda yüklü, bu yüzden sohbetlerin orada açılır."
+      "hint": "Allo bu telefonda yüklü, bu yüzden sohbetlerin orada açılır.",
+      "open": "Allo'yu aç"
     },
     "channels": {
       "title": "Kanallar",

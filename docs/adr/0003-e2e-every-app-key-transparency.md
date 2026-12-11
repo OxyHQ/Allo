@@ -89,7 +89,7 @@ suite is a later, per-group choice.
 | Platform | How | Budget | Measured (phase 0) |
 | --- | --- | --- | --- |
 | Android | JNI `liballo_engine.so` per ABI, a Bloom `extern native` module | `.so` ≤ 3 MB per ABI; open + decrypt 100 ≤ 150 ms on a mid-range phone | 1.1–1.8 MB; 15 ms on a Pixel 10 Pro |
-| Web | wasm-bindgen; the `.wasm` loaded by the Bloom DOM target in a Worker | ≤ 1.2 MB gzip; first decrypt ≤ 400 ms | 502 KB gzip; 3–11 ms |
+| Web | wasm-bindgen; the engine's glue and bytes a chunk of the page's own, loaded when the first engine is made (never with the first page) | ≤ 1.2 MB gzip; first decrypt ≤ 400 ms | 502 KB gzip; 3–11 ms |
 | iOS | Static `xcframework` over a C ABI, linked by `bloom build ios`; the same library in the Notification Service Extension | Fits the extension's memory with one conversation | Builds and runs in CI |
 
 Bloom gains, in Bloom (phase 2): a native module that ships a prebuilt `.so` per ABI, a prebuilt static library for
@@ -200,9 +200,15 @@ Mention turns `notify` off for its device when the Allo app is installed (Androi
 
 ### 5.3 The web
 
-Each origin is a device. Mention web runs the engine in a cross-origin iframe from `allo.you` (strict CSP, Trusted
-Types) behind a narrow `postMessage` API, so Mention's scripts never hold a key; Allo's web app runs the engine
-directly.
+Each origin is a device. Mention's web is a device of its own, as its Android and iOS apps are and as X Chat is part of
+x.com: AlloSDK's chat screens run inside Mention's page over Mention's own `AlloChat`, its keys sealed under this
+origin's `SecretVault` (a non-extractable WebCrypto key in IndexedDB), its app assertion the page's own origin, its
+engine (the wasm) loaded only when the chats open or a post is sent. Allo's web app runs the engine the same way. No
+origin frames another (the owner's call of 2026-12-11, which replaced the `allo.you` iframe of the first draft; the
+decision log says why). What defends a web device is its own page's: a strict Content Security Policy on every page
+of its origin (`script-src` with no `'unsafe-inline'` and no `'unsafe-eval'`, only `'wasm-unsafe-eval'` for the
+engine; Trusted Types; no third-party script), non-extractable keys, and the alert on every other device of the
+person.
 
 ## 6. Secret chats
 
@@ -334,7 +340,7 @@ owner's later rule.
 | Allo's backend compromised | Ciphertext and metadata; publish a device for someone | The log's proofs: a hidden device needs a fork, caught by gossip and the public roots; a published one is alerted on every device of the account |
 | Oxy fully compromised (sessions and app assertions) | Add a device to any account | **Not prevented**: visible in the log and alerted on every device; contacts' verification codes change |
 | A stolen unlocked phone | That device's keys and history | OS lock; removal from another device; secret chats self-destruct |
-| Malicious script on a web origin | That origin's device keys | CSP, Trusted Types, the `allo.you` iframe; not fully defended, as today |
+| Malicious script on a web origin (an XSS on mention.org) | That origin's device: its keys cannot be exported, but the script can use them while it runs, and read the messages the page shows | A strict CSP on every page of the origin (no inline or eval script, no third-party script) and Trusted Types make an XSS hard to run at all; not fully defended, as on any web client (WhatsApp Web, X Chat) |
 
 Accepted trade-off (the owner's model, as iMessage's): convenience first; the protection is that nobody can add a
 reader **without it being seen**, not that nobody can add one.
@@ -348,7 +354,7 @@ reader **without it being seen**, not that nobody can add one.
 | 2. Platform | **Bloom**: prebuilt `.so`, iOS static library and `.wasm` in apps; **backend**: device registration, the KT directory (`allo-kt`, Postgres), alerts and revocation; **Mention**: the share sheet sending directly | An Allo device and a Mention device of one account exchanging messages; a new device alerted on the other; KT proofs checked by the engine |
 | 3. Allo's Bloom app | List, thread, composer, media, receipts, typing, devices screen, alerts | `bloom check`, `bloom test`, side by side where the Expo screens exist |
 | 4. History | Automatic transfer and history requests | Wipe a device, sign in again, history back without a tap |
-| 5. Mention inbox | Recent chats, threads, `notify` rule, web iframe | Send from Mention web, read on Allo Android, reply from Mention Android |
+| 5. Mention inbox | Recent chats, threads, `notify` rule, the web in Mention's own page | Send from Mention web, read on Allo Android, reply from Mention Android |
 | 6. Secret chats | Section 6 | Never in a transfer; a third device cannot join; timers; `FLAG_SECURE` |
 | 7. Push previews | Android background decrypt, iOS NSE, generic web push | No content in any push payload or log |
 | 8. Audit | External review of the engine, KT, the web isolation and the routes | Every high and medium finding fixed or accepted by the owner |
@@ -361,7 +367,7 @@ reader **without it being seen**, not that nobody can add one.
 | Nobody watches the log | Self-monitoring by every device is automatic; public roots for third-party auditors |
 | KT directory bugs | `akd` is WhatsApp's production directory; its proofs are verified by the engine; audit in phase 8 |
 | Many devices per person make groups larger | Commit cost measured: 20 members in one commit 11 ms on a Pixel |
-| Web origin script compromise | `allo.you` iframe, CSP, Trusted Types |
+| Web origin script compromise | A strict CSP on every page (no inline or eval script, no third-party script), Trusted Types, non-extractable keys, the new-device alert |
 | History never arrives (no other device ever online) | Said in the UI; the optional backup (4.3) |
 
 ## 12. Open questions
@@ -697,3 +703,39 @@ Mention can only send in place once it is a device that encrypts, so the milesto
 - **The frame**: `packages/sdk/frame` is built with `--base /frame/` (routes `/` and `/chat[/<id>]` under it) and
   served by allo.you's Worker (`worker/frame.js`) with `frame-ancestors https://mention.org https://beta.mention.org
   http://localhost:4350`, the same list as `ALLO_FRAME_PARENTS`. `ALLO_FRAME_LIVE` flips once the frame is served.
+
+### 2026-12-11: Mention's web runs the chats in its own page; the frame is gone (the owner's call)
+
+- **Why**: the owner wants the chats to be part of Mention on the web as they are on Android, as X Chat is part of
+  x.com: the same AlloSDK screens inside Mention's page, not Allo's page framed inside it. Mention's web becomes an Allo
+  device of its own (5.3): `MentionAllo` (one file for every platform) makes the reader's `AlloChat` with Mention's Oxy
+  session and `OxyAccount.appAssertion()` (on the web the page's own `Origin` is the proof, so only Mention's listed
+  origins register; a dev server on `localhost` is refused and shows "Chats aren't available yet"), and the share sheet
+  sends through it at once. `alloChatPlaceHere()` answers `.web` on the web (the screens in the page, no invitation),
+  and keeps the phones' rule: Allo installed hands off to Allo, otherwise the screens with "Get Allo".
+- **What the frame cost us to drop**: the frame kept Mention's scripts from ever holding a key. Now a script running in
+  Mention's origin (an XSS anywhere on mention.org, since the page navigates in place) can use the device's keys while it
+  runs and read the messages the page draws; it still cannot export the keys (the vault's wrapping key is a
+  non-extractable `CryptoKey`), and a device it registered elsewhere would be alerted on every other device. Accepted, as
+  every web messenger accepts it, with the page held to:
+  - **A strict Content Security Policy on every page of mention.org** (the page moves in place, so a policy only on
+    `/chat` would not hold): `script-src 'self' 'wasm-unsafe-eval'` plus the hashes of the build's own inline scripts
+    (no `'unsafe-inline'`, no `'unsafe-eval'`, no other origin's script), `object-src 'none'`, `base-uri 'self'`,
+    `require-trusted-types-for 'script'`. Bloom's edge Worker sends it through its shared security headers (bloom.json
+    `web.security`: the hashes taken from the build's own page, never from the origin's merged parts). Bloom's DOM runtime
+    already writes no markup from strings (Trusted Types hold); turning the policy on for mention.org waits on `web.security`
+    taking `'wasm-unsafe-eval'` (the engine), Trusted Types and a framable `/embed` (other sites embed Mention's posts),
+    and on Mention listing every origin its pages read.
+  - **No third-party script anywhere on the origin**, which the policy enforces.
+  - **Keys never extractable** (`SecretVault` on the web) and the engine loaded only when a device starts.
+- **Removed (a clean cut)**: AlloSDK's `AlloFrame` (the host↔frame message line), `AlloFrameHost`, `AlloFramePage` and
+  `AlloFrameInboxScreen`, `ALLO_FRAME_LIVE` and the frame's URLs and parent list, the `.frame` and `.notYet` places with
+  the "Your chats open in Allo" card, `AlloConversationScreen`'s `onBack` (only the frame had no stack), the web-only
+  Bloom app `packages/sdk/frame` and allo.you's `/frame` pages (`worker/frame.js`, its build in deploy-frontends.yml
+  and engine.yml; the old addresses are now 404s), and Bloom's `ParentWindow`, which nothing else used.
+- **The engine on the web**: `AlloEngineWeb` (`packages/engine/bloom/bindings/AlloEngineWeb/engine-web.ts`) imports the
+  wasm-bindgen glue and the engine's bytes (base64 in a script module, so every Bloom web build, `bloom dev web` and
+  `bloom test` load them with no asset step) only when the first engine is made: a chunk of their own, never in an
+  app's first page. `scripts/build-wasm.sh` writes them beside the loader (`web/`, not committed); a web build of a host
+  (Mention's beta and production, its dev server) builds the engine first.
+
