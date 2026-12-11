@@ -152,7 +152,6 @@ public struct AlloChannelsScreen: View {
           Option(AlloChannelsTab.following.rawValue, String(localized: "allo.channels.tabFollowing", defaultValue: "Following"))
           Option(AlloChannelsTab.discover.rawValue, String(localized: "allo.channels.tabDiscover", defaultValue: "Discover"))
         }
-        .tabs()
         .frame(width: .full)
       }
       if shown() == AlloChannelsTab.discover.rawValue {
@@ -366,6 +365,7 @@ public struct AlloChannelPostView: View {
     .frame(width: .full)
     }
     .padding(.horizontal, .md)
+    .padding(.bottom, .sm)
     .frame(width: .full)
     .testID("allo-channel-post-\(post.id)")
   }
@@ -623,7 +623,6 @@ public struct AlloChannelScreen: View {
       }
     })
     .itemKey { post, _ in post.id }
-    .spacing(.sm)
     .headerContent(found == none ? headSkeleton() : header(found!))
     .headerFitsContent()
     .emptyState(found == none ? notFound() : empty(found!))
