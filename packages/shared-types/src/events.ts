@@ -113,7 +113,21 @@ export type CommitKind = z.infer<typeof commitKindSchema>;
 export const GROUP_INFO_MAX_BYTES = 256 * 1024;
 /** The base64-ENCODED bound of {@link GROUP_INFO_MAX_BYTES}. */
 export const GROUP_INFO_MAX_BASE64 = Math.ceil(GROUP_INFO_MAX_BYTES / 3) * 4;
-export const groupInfoDataSchema = base64Schema(GROUP_INFO_MAX_BASE64);
+/**
+ * A private channel's tree is far larger (ADR 0004, 5: up to about 6,000 leaves at
+ * roughly 350 bytes each), so a `channel` conversation's GroupInfo may reach this;
+ * the server holds every other kind to {@link GROUP_INFO_MAX_BYTES}. It stays
+ * under the 4 MiB JSON body once base64-encoded beside the commit.
+ */
+export const CHANNEL_GROUP_INFO_MAX_BYTES = 2.5 * 1024 * 1024;
+export const CHANNEL_GROUP_INFO_MAX_BASE64 = Math.ceil(CHANNEL_GROUP_INFO_MAX_BYTES / 3) * 4;
+/** The base64 bound of a GroupInfo for a conversation of `kind`. */
+export function groupInfoMaxBase64(kind: string): number {
+  return kind === 'channel' ? CHANNEL_GROUP_INFO_MAX_BASE64 : GROUP_INFO_MAX_BASE64;
+}
+
+/** The wire bound is the channel's; the server narrows it to {@link GROUP_INFO_MAX_BASE64} for other kinds. */
+export const groupInfoDataSchema = base64Schema(CHANNEL_GROUP_INFO_MAX_BASE64);
 
 /** What the server must know about a commit it cannot read. */
 export const commitInfoSchema = z.object({

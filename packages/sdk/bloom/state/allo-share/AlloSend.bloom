@@ -1,0 +1,220 @@
+// The "Send to" grid's state (Instagram's): the people the reader sent to lately first, then the people they follow, or the
+// directory's answer while they search; the people chosen, in the order chosen; and the words that go with the link.
+// Sending goes at once when the host is a device of the reader's chats (`AlloDirect`, AlloChat's `send`, ADR 0003): each
+// person gets the words and the link in their conversation, Instagram Direct's way. Whoever has no device yet (or every
+// person, when the host cannot be a device) is handed to Allo instead (`alloSendLinks`): one person opens their
+// conversation with the text as a draft, several open Allo's picker with them chosen.
+//
+// The people sent to lately stay on this device, per account (`AlloRecents`): nothing about them leaves it.
+
+import AlloLinks
+
+/// The most people "lately" keeps.
+public let ALLO_RECENTS_MAX = 12
+
+/// What `AlloRecents` keeps for one account.
+public struct StoredAlloRecents: Codable, Equatable {
+  let people: [AlloRecipient]
+}
+
+/// `sent` in front of `held`, each once, at most `ALLO_RECENTS_MAX`: the newest share first.
+public func alloRecentsAfter(_ held: [AlloRecipient], sent: [AlloRecipient]) -> [AlloRecipient] {
+  alloMerged(sent, held, limit: ALLO_RECENTS_MAX)
+}
+
+/// The people each account sent to lately, on this device.
+@MainActor
+public final class AlloRecents {
+  public static let shared = AlloRecents(store: KeyValueStore(name: "allo.share.recents"))
+
+  private let store: KeyValueStore
+
+  public init(store: KeyValueStore) { self.store = store }
+
+  /// `account`'s people, newest first; nobody signed out.
+  public func people(_ account: String?) -> [AlloRecipient] {
+    guard let id = account, !id.isEmpty else { return [] }
+    return store.value(StoredAlloRecents.self, for: id)?.people ?? []
+  }
+
+  /// `account` just sent to `sent`.
+  public func remember(_ account: String?, _ sent: [AlloRecipient]) {
+    guard let id = account, !id.isEmpty, !sent.isEmpty else { return }
+    store.setValue(StoredAlloRecents.self, StoredAlloRecents(people: alloRecentsAfter(people(id), sent: sent)), for: id)
+  }
+
+  /// `account` signed out of this device: its people go.
+  public func forget(_ account: String?) {
+    guard let id = account, !id.isEmpty else { return }
+    store.remove(id)
+  }
+}
+
+/// What sending to one person did.
+public enum AlloSendOutcome: Equatable {
+  case sent
+  /// The person has no device yet (or the API has no devices to give): hand Allo a link instead.
+  case noDevice
+  /// The host is not a device of the reader's chats (no assertion, signed out, refused): hand Allo a link instead.
+  case unavailable
+  /// The send failed (offline, refused): try again.
+  case failed(String)
+}
+
+/// The host's direct send: the text to one person (their Oxy account id), through its device of the reader's chats.
+public struct AlloDirect {
+  public let send: (String, String) async -> AlloSendOutcome
+
+  public init(send: (String, String) async -> AlloSendOutcome) {
+    self.send = send
+  }
+}
+
+/// What a direct send of the chosen people did: who got it, who must be handed a link (no device), who failed.
+public struct AlloDirectResult: Equatable {
+  public let sent: [AlloRecipient]
+  public let handOff: [AlloRecipient]
+  public let failed: [AlloRecipient]
+}
+
+/// The grid's phase: its first read, a search's, both answered, or a read that failed.
+public enum AlloSendPhase: String {
+  case loading
+  case ready
+  case failed
+}
+
+@Observable
+@MainActor
+public final class AlloSendModel {
+  /// The people the grid shows before any search: lately, then the follows.
+  public private(set) var suggested: [AlloRecipient] = []
+  /// The directory's answer to `query`.
+  public private(set) var results: [AlloRecipient] = []
+  /// The people chosen, in the order chosen.
+  public private(set) var chosen: [AlloRecipient] = []
+  /// The first read's phase and the search's: `phase` is the one the grid shows.
+  public private(set) var loadPhase: AlloSendPhase = AlloSendPhase.loading
+  public private(set) var searchPhase: AlloSendPhase = AlloSendPhase.ready
+  /// What is being searched (trimmed); empty: the suggestions.
+  public private(set) var searched: String = ""
+  /// The words that go with the link.
+  public var message: String = ""
+
+  @ObservationIgnored private let recents: AlloRecents
+  @ObservationIgnored private var loads: Int = 0
+  @ObservationIgnored private var searches: Int = 0
+
+  public init(recents: AlloRecents) { self.recents = recents }
+
+  /// The people the grid draws: the search's answer while searching, else the suggestions.
+  public var people: [AlloRecipient] { searched.isEmpty ? suggested : results }
+
+  /// The phase of what the grid shows.
+  public var phase: AlloSendPhase { searched.isEmpty ? loadPhase : searchPhase }
+
+  public func isChosen(_ id: String) -> Bool { chosen.contains { $0.id == id } }
+
+  /// Chooses `person`, or lets them go when they were chosen.
+  public func toggle(_ person: AlloRecipient) {
+    if isChosen(person.id) {
+      chosen = chosen.filter { $0.id != person.id }
+    } else if chosen.count < ALLO_SHARE_MAX_PEOPLE {
+      chosen = chosen + [person]
+    }
+  }
+
+  /// The first read: the people sent to lately (at once, from this device), then the people followed after them.
+  public func load(_ host: AlloPeople) async {
+    loads = loads + 1
+    let mine = loads
+    let lately = recents.people(host.readerId)
+    suggested = lately
+    loadPhase = lately.isEmpty ? AlloSendPhase.loading : AlloSendPhase.ready
+    guard let reader = host.readerId else {
+      loadPhase = AlloSendPhase.ready
+      return
+    }
+    do {
+      let body = try await host.fetch(alloFollowingRequest(reader))
+      if mine != loads { return }
+      suggested = alloMerged(lately, alloRecipients(body, excluding: reader))
+      loadPhase = AlloSendPhase.ready
+    } catch {
+      if mine != loads { return }
+      loadPhase = lately.isEmpty ? AlloSendPhase.failed : AlloSendPhase.ready
+    }
+  }
+
+  /// Searches the directory for `query`; an empty one goes back to the suggestions. An answer that arrives after a newer
+  /// search is dropped.
+  public func search(_ host: AlloPeople, _ query: String) async {
+    let text = query.trimmingStart().trimmingEnd()
+    searches = searches + 1
+    let mine = searches
+    if text.isEmpty {
+      searched = ""
+      results = []
+      searchPhase = AlloSendPhase.ready
+      return
+    }
+    if text != searched {
+      searched = text
+      results = []
+    }
+    searchPhase = AlloSendPhase.loading
+    do {
+      let body = try await host.fetch(alloSearchRequest(text))
+      if mine != searches { return }
+      results = alloRecipients(body, excluding: host.readerId)
+      searchPhase = AlloSendPhase.ready
+    } catch {
+      if mine != searches { return }
+      results = []
+      searchPhase = AlloSendPhase.failed
+    }
+  }
+
+  /// The links that hand `link` (and the words) to Allo for the people chosen, none with nobody chosen.
+  public func links(_ link: String) -> AlloLinks? {
+    alloSendLinks(alloShareText(message, link: link), to: chosen.map { $0.id })
+  }
+
+  /// Sends the words and `link` to each person chosen, in order, through the host's device (`direct`). The people it reached
+  /// become the reader's newest; the chosen are then only those it did not reach (to hand off, or to try again).
+  public func sendDirect(_ host: AlloPeople, link: String, direct: AlloDirect) async -> AlloDirectResult {
+    let text = alloShareText(message, link: link)
+    var sent: [AlloRecipient] = []
+    var handOff: [AlloRecipient] = []
+    var failed: [AlloRecipient] = []
+    for person in chosen {
+      let outcome = await direct.send(text, person.id)
+      switch outcome {
+      case .sent:
+        sent.append(person)
+      case .noDevice, .unavailable:
+        handOff.append(person)
+      case .failed:
+        failed.append(person)
+      }
+    }
+    recents.remember(host.readerId, sent)
+    chosen = handOff + failed
+    if chosen.isEmpty {
+      message = ""
+    }
+    return AlloDirectResult(sent: sent, handOff: handOff, failed: failed)
+  }
+
+  /// The links that hand the words and `link` to Allo for `people` (the ones a direct send could not reach).
+  public func links(_ link: String, for people: [AlloRecipient]) -> AlloLinks? {
+    alloSendLinks(alloShareText(message, link: link), to: people.map { $0.id })
+  }
+
+  /// The share went: the people chosen become the reader's newest, and the grid starts over.
+  public func sent(_ host: AlloPeople) {
+    recents.remember(host.readerId, chosen)
+    chosen = []
+    message = ""
+  }
+}

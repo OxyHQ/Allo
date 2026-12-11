@@ -1,0 +1,283 @@
+/**
+ * The Key Transparency directory (ADR 0003, 3.2) as the backend runs it: `allo-kt` as a child process holding the
+ * auditable key directory in memory, rebuilt at start from `kt_epochs` and `device_directory_updates`, and every
+ * publish recorded in the same Postgres transaction that marks its updates published.
+ *
+ * Each account's value is its device list after every change up to that epoch (`device_list_value` in `allo-kt`):
+ * added devices in, revoked ones out. One publisher at a time across tasks (an advisory lock); a task whose directory
+ * is behind the table catches up by publishing the stored epochs it lacks, checking each root hash, before it answers.
+ *
+ * Keys: `ALLO_KT_VRF_KEY` and `ALLO_KT_SIGNING_KEY` (base64 32-byte seeds, secrets). Without them the directory is
+ * off: registration still works, the KT routes answer `unavailable`, and nothing is published.
+ */
+import { and, asc, eq, inArray, isNull, lte, max, sql } from 'drizzle-orm';
+import { getDb, type AlloDatabase, type AlloDatabaseOrTransaction } from '../../db';
+import { deviceDirectoryUpdates, ktEpochs } from '../../db/schema/deviceDirectory';
+import { getRealtime } from '../../runtime/realtime';
+import { logger } from '../../utils/logger';
+import { AlloHttpError } from '../../utils/httpErrors';
+import { KtProcess } from './ktProcess';
+
+export interface KtKeys {
+  vrfKey: string;
+  signingKey: string;
+}
+
+export interface SignedEpoch {
+  epoch: number;
+  rootHash: string;
+  signature: string;
+}
+
+export interface KtProof extends SignedEpoch {
+  proof: string;
+}
+
+type UpdateRow = typeof deviceDirectoryUpdates.$inferSelect;
+
+/** An account's device list after `updates` (oldest first): the value `allo-kt` publishes for it. */
+export function deviceListValue(updates: readonly UpdateRow[]): string {
+  const devices = new Map<string, UpdateRow>();
+  for (const u of updates) {
+    if (u.action === 'added') devices.set(u.instanceId, u);
+    else devices.delete(u.instanceId);
+  }
+  const items = [...devices.values()]
+    .sort((a, b) => (a.instanceId < b.instanceId ? -1 : a.instanceId > b.instanceId ? 1 : 0))
+    .map(
+      (d) =>
+        `{"id":${JSON.stringify(d.instanceId)},"app":${JSON.stringify(d.applicationId)},"platform":${JSON.stringify(d.platform)},"sign":${JSON.stringify(d.signingPublicKey)},"transfer":${JSON.stringify(d.transferPublicKey)}}`,
+    );
+  return Buffer.from(`[${items.join(',')}]`).toString('base64');
+}
+
+const PUBLISH_LOCK = sql`select pg_try_advisory_xact_lock(hashtextextended('allo-kt-publish', 0)) as locked`;
+const BATCH = 500;
+
+export function readKtKeys(env: NodeJS.ProcessEnv = process.env): KtKeys | null {
+  const vrfKey = env.ALLO_KT_VRF_KEY;
+  const signingKey = env.ALLO_KT_SIGNING_KEY;
+  return vrfKey && signingKey ? { vrfKey, signingKey } : null;
+}
+
+export class KtDirectory {
+  private process: KtProcess | null = null;
+  /** One directory operation at a time in this process: a catch-up and a publish must not interleave. */
+  private queue: Promise<unknown> = Promise.resolve();
+  private epoch = 0;
+  private publicKeys: { vrfPublicKey: string; signingPublicKey: string } | null = null;
+  private readonly db: AlloDatabase;
+
+  constructor(
+    private readonly secrets: KtKeys,
+    options: { db?: AlloDatabase; binary?: string } = {},
+  ) {
+    this.db = options.db ?? getDb();
+    this.binary = options.binary;
+  }
+
+  private readonly binary: string | undefined;
+
+  private serial<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(work, work);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  private async start(): Promise<KtProcess> {
+    if (this.process) return this.process;
+    const child = new KtProcess(this.binary);
+    this.publicKeys = await child.call({ op: 'init', ...this.secrets });
+    this.process = child;
+    this.epoch = 0;
+    return child;
+  }
+
+  /** Throws the directory away; the next call rebuilds it from the tables. */
+  async reset(): Promise<void> {
+    const child = this.process;
+    this.process = null;
+    this.epoch = 0;
+    await child?.close();
+  }
+
+  /** Publishes the stored epochs this directory lacks, checking each root hash against the table. */
+  private async catchUp(db: AlloDatabaseOrTransaction = this.db): Promise<KtProcess> {
+    const child = await this.start();
+    const stored = await db
+      .select()
+      .from(ktEpochs)
+      .where(sql`${ktEpochs.epoch} > ${this.epoch}`)
+      .orderBy(asc(ktEpochs.epoch));
+    for (const row of stored) {
+      const inEpoch = await db
+        .select({ accountId: deviceDirectoryUpdates.accountId })
+        .from(deviceDirectoryUpdates)
+        .where(eq(deviceDirectoryUpdates.publishedEpoch, row.epoch));
+      const accounts = [...new Set(inEpoch.map((r) => r.accountId))].sort();
+      const updates = [];
+      for (const account of accounts) {
+        const history = await db
+          .select()
+          .from(deviceDirectoryUpdates)
+          .where(
+            and(
+              eq(deviceDirectoryUpdates.accountId, account),
+              lte(deviceDirectoryUpdates.publishedEpoch, row.epoch),
+            ),
+          )
+          .orderBy(asc(deviceDirectoryUpdates.createdAt), asc(deviceDirectoryUpdates.id));
+        updates.push({ account, value: deviceListValue(history) });
+      }
+      const out = await child.call<SignedEpoch>({ op: 'publish', updates });
+      if (out.epoch !== row.epoch || out.rootHash !== row.rootHash) {
+        await this.reset();
+        throw new Error(
+          `kt: epoch ${row.epoch} rebuilt to a different root; the directory refuses to serve`,
+        );
+      }
+      this.epoch = out.epoch;
+    }
+    return child;
+  }
+
+  /** Publishes up to 500 queued changes as one epoch. Returns it, or null when nothing waited or another task holds the lock. */
+  publishPending(): Promise<{ epoch: SignedEpoch; accounts: string[] } | null> {
+    return this.serial(() => this.publishPendingNow());
+  }
+
+  private async publishPendingNow(): Promise<{ epoch: SignedEpoch; accounts: string[] } | null> {
+    try {
+      return await this.db.transaction(async (tx) => {
+        const [{ locked }] = (await tx.execute(PUBLISH_LOCK)) as unknown as Array<{
+          locked: boolean;
+        }>;
+        if (!locked) return null;
+        const child = await this.catchUp(tx);
+        const queued = await tx
+          .select()
+          .from(deviceDirectoryUpdates)
+          .where(isNull(deviceDirectoryUpdates.publishedEpoch))
+          .orderBy(asc(deviceDirectoryUpdates.createdAt), asc(deviceDirectoryUpdates.id))
+          .limit(BATCH);
+        if (queued.length === 0) return null;
+        const accounts = [...new Set(queued.map((u) => u.accountId))].sort();
+        const queuedIds = new Set(queued.map((u) => u.id));
+        const updates = [];
+        for (const account of accounts) {
+          const history = await tx
+            .select()
+            .from(deviceDirectoryUpdates)
+            .where(eq(deviceDirectoryUpdates.accountId, account))
+            .orderBy(asc(deviceDirectoryUpdates.createdAt), asc(deviceDirectoryUpdates.id));
+          // Everything published before, plus this batch; a queued change beyond the batch waits for the next epoch.
+          const known = history.filter((u) => u.publishedEpoch !== null || queuedIds.has(u.id));
+          updates.push({ account, value: deviceListValue(known) });
+        }
+        const epoch = await child.call<SignedEpoch>({ op: 'publish', updates });
+        await tx.insert(ktEpochs).values(epoch);
+        await tx
+          .update(deviceDirectoryUpdates)
+          .set({ publishedEpoch: epoch.epoch })
+          .where(inArray(deviceDirectoryUpdates.id, [...queuedIds]));
+        this.epoch = epoch.epoch;
+        return { epoch, accounts };
+      });
+    } catch (error) {
+      // The child may hold an epoch the table does not: rebuild from the table next time.
+      await this.reset();
+      throw error;
+    }
+  }
+
+  keys(): Promise<{ vrfPublicKey: string; signingPublicKey: string }> {
+    return this.serial(async () => {
+      await this.start();
+      return this.publicKeys as { vrfPublicKey: string; signingPublicKey: string };
+    });
+  }
+
+  head(): Promise<SignedEpoch> {
+    return this.serial(async () => (await this.catchUp()).call<SignedEpoch>({ op: 'head' }));
+  }
+
+  lookup(accountId: string): Promise<KtProof> {
+    return this.serial(async () =>
+      (await this.catchUp()).call<KtProof>({ op: 'lookup', account: accountId }),
+    );
+  }
+
+  history(accountId: string): Promise<KtProof> {
+    return this.serial(async () =>
+      (await this.catchUp()).call<KtProof>({ op: 'history', account: accountId }),
+    );
+  }
+
+  audit(from: number, to: number): Promise<{ proof: string }> {
+    return this.serial(async () =>
+      (await this.catchUp()).call<{ proof: string }>({ op: 'audit', from, to }),
+    );
+  }
+
+  async latestStoredEpoch(): Promise<number> {
+    const [row] = await this.db.select({ value: max(ktEpochs.epoch) }).from(ktEpochs);
+    return row?.value ?? 0;
+  }
+
+  async close(): Promise<void> {
+    await this.reset();
+  }
+}
+
+let directory: KtDirectory | null = null;
+
+/** The process's directory, or `null` when the keys are not configured. */
+export function getKtDirectory(): KtDirectory | null {
+  if (directory) return directory;
+  const keys = readKtKeys();
+  if (!keys) return null;
+  directory = new KtDirectory(keys);
+  return directory;
+}
+
+export function setKtDirectory(next: KtDirectory | null): void {
+  directory = next;
+}
+
+export function requireKtDirectory(): KtDirectory {
+  const found = getKtDirectory();
+  if (!found)
+    throw new AlloHttpError('unavailable', 'Key Transparency is not configured on this server');
+  return found;
+}
+
+let scheduled: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Publish soon: called after a device change, so the epoch lands within a moment (several changes in that moment
+ * share one epoch). The interval worker publishes anything left.
+ */
+export function schedulePublish(
+  onPublished?: (accounts: string[], epoch: SignedEpoch) => void,
+): void {
+  const found = getKtDirectory();
+  if (!found || scheduled) return;
+  scheduled = setTimeout(() => {
+    scheduled = null;
+    found
+      .publishPending()
+      .then((out) => {
+        if (out) onPublished?.(out.accounts, out.epoch);
+      })
+      .catch((error) =>
+        logger.warn('kt publish failed', {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+  }, 250);
+}
+
+/** After an epoch: the changed accounts' devices check their own list (ADR 0003, 3.2, self-monitoring). */
+export function announceEpoch(accounts: string[], epoch: SignedEpoch): void {
+  getRealtime().ktEpoch(accounts, { epoch: epoch.epoch });
+}

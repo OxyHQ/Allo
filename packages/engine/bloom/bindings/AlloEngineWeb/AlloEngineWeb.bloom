@@ -1,0 +1,10 @@
+// The engine's web build (`@allo/engine`, `packages/engine/web/index.js` over the wasm in `pkg/`), for the web and the
+// tests. Engines are handles; each call is one JSON request and reply (`packages/engine/src/api.rs`). Imported by
+// `lib/mls-engine/Transport.bloom` only: Android and iOS use the native module.
+
+extern module "@allo/engine" {
+  public func engineCreate() async throws -> Int
+  public func engineFromState(_ state: String) async throws -> Int
+  public func engineHandle(_ handle: Int, _ request: String) async throws -> String
+  public func engineFree(_ handle: Int) async throws -> Bool
+}

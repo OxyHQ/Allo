@@ -1,0 +1,8 @@
+// The web and the tests: the engine's wasm build through the binding module `AlloEngineWeb`.
+
+import AlloEngineWeb
+
+func transportCreate() async throws -> Int { try await engineCreate() }
+func transportFromState(_ state: String) async throws -> Int { try await engineFromState(state) }
+func transportHandle(_ handle: Int, _ request: String) async throws -> String { try await engineHandle(handle, request) }
+func transportFree(_ handle: Int) async throws -> Bool { try await engineFree(handle) }

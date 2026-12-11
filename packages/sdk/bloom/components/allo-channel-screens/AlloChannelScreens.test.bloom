@@ -1,0 +1,40 @@
+import AlloChannels
+import AlloChannelScreens
+
+test("a post's links: http and https, in order, each once, without the sentence's last mark") {
+  #expect(alloChannelLinks("See https://allo.you/ch/news. And http://x.io, then https://allo.you/ch/news\nftp://no") == ["https://allo.you/ch/news", "http://x.io"])
+  #expect(alloChannelLinks("no links here https://") == [])
+}
+
+test("the follow button: Follow, Ask to follow for a private channel, Requested, Following") {
+  var channel = AlloChannel(id: "c", handle: "news")
+  #expect(alloFollowLabel(channel) == "Follow")
+  channel.kind = "private"
+  #expect(alloFollowLabel(channel) == "Ask to follow")
+  channel.viewer.requested = true
+  #expect(alloFollowLabel(channel) == "Requested")
+  channel.viewer.following = true
+  #expect(alloFollowLabel(channel) == "Following")
+}
+
+test("the follower line counts in one and many") {
+  #expect(alloFollowerLine(1) == "1 follower")
+  #expect(alloFollowerLine(3) == "3 followers")
+}
+
+test("the handle field: nothing to say empty or valid, the rule otherwise, taken when the server said so") {
+  #expect(alloHandleHint("", taken: false) == none)
+  #expect(alloHandleHint("news_24", taken: false) == none)
+  #expect(alloHandleHint("ab", taken: false) == "3 to 32 letters a–z, digits or _")
+  #expect(alloHandleHint("a b c", taken: false) == "3 to 32 letters a–z, digits or _")
+  #expect(alloHandleHint("news", taken: true) == "This handle is taken")
+}
+
+test("the form can be sent with an owner, a name and a valid handle; private only with the host's device") {
+  #expect(alloCanCreate(owner: "me", handle: "news", name: "News", kind: "standard", privateAvailable: false))
+  #expect(!alloCanCreate(owner: "", handle: "news", name: "News", kind: "standard", privateAvailable: false))
+  #expect(!alloCanCreate(owner: "me", handle: "news", name: "  ", kind: "standard", privateAvailable: false))
+  #expect(!alloCanCreate(owner: "me", handle: "n!", name: "News", kind: "standard", privateAvailable: false))
+  #expect(!alloCanCreate(owner: "me", handle: "news", name: "News", kind: "private", privateAvailable: false))
+  #expect(alloCanCreate(owner: "me", handle: "News", name: "News", kind: "private", privateAvailable: true))
+}

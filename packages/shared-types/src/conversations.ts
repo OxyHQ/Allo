@@ -15,7 +15,8 @@ import {
 } from './common';
 import { submitEventRequestSchema } from './events';
 
-export const CONVERSATION_KINDS = ['dm', 'group'] as const;
+/** `channel`: a private channel's MLS group (ADR 0004, 5): admins send, followers only react. */
+export const CONVERSATION_KINDS = ['dm', 'group', 'channel'] as const;
 export const conversationKindSchema = z.enum(CONVERSATION_KINDS);
 export type ConversationKind = z.infer<typeof conversationKindSchema>;
 

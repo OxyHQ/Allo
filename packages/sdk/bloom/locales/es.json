@@ -1,0 +1,109 @@
+{
+  "allo": {
+    "send": {
+      "search": "Buscar",
+      "failed": "No se pudo cargar a nadie",
+      "retry": "Reintentar",
+      "nobody": "Busca a alguien a quien enviárselo",
+      "noResults": "No se encontró a nadie",
+      "message": "Escribe un mensaje…",
+      "send": "Enviar",
+      "sendSeparately": "Enviar por separado",
+      "notSent": "No se pudo enviar. Inténtalo de nuevo."
+    },
+    "inbox": {
+      "you": "Tú",
+      "newDevice": "Un dispositivo nuevo empezó a usar tus chats",
+      "empty": "Aún no hay mensajes",
+      "emptyHint": "Los mensajes que envías y recibes aparecen aquí, cifrados de extremo a extremo.",
+      "title": "Chat",
+      "new": "Mensaje nuevo"
+    },
+    "channels": {
+      "title": "Canales",
+      "tabFollowing": "Siguiendo",
+      "tabDiscover": "Descubrir",
+      "search": "Buscar canales",
+      "loadFailed": "No se pudieron cargar los canales",
+      "discoverEmpty": "Aún no hay canales",
+      "noResults": "No se encontraron canales",
+      "followingEmpty": "Aún no sigues ningún canal",
+      "followingEmptyDesc": "Los canales que sigues aparecen aquí. Encuentra alguno en Descubrir.",
+      "followers_one": "{{count}} seguidor",
+      "followers_other": "{{count}} seguidores",
+      "follow": "Seguir",
+      "following": "Siguiendo",
+      "requested": "Solicitado",
+      "request": "Pedir seguir",
+      "mute": "Silenciar",
+      "unmute": "Dejar de silenciar",
+      "muted": "Silenciado",
+      "react": "Reaccionar",
+      "edited": "Editado",
+      "video": "Vídeo",
+      "file": "Archivo",
+      "photo": "Foto",
+      "compose": "Nueva publicación",
+      "composePlaceholder": "Escribe a tus seguidores…",
+      "editPlaceholder": "Edita la publicación",
+      "addMedia": "Añadir fotos o vídeos",
+      "publish": "Publicar",
+      "failed": "Algo salió mal. Inténtalo de nuevo.",
+      "deleted": "Este canal se eliminó",
+      "privateTitle": "Este canal es privado",
+      "privateDesc": "Sus publicaciones están cifradas de extremo a extremo. Pide seguirlo y un administrador lo aprueba.",
+      "requestedDesc": "Tu solicitud se envió. Verás sus publicaciones cuando un administrador la apruebe.",
+      "feedFailed": "No se pudieron cargar las publicaciones",
+      "noPosts": "Aún no hay publicaciones",
+      "notFound": "Canal no encontrado",
+      "notFoundDesc": "Puede ser privado, o su enlace es incorrecto.",
+      "create": {
+        "about": "Descripción",
+        "aboutPlaceholder": "Qué publica este canal",
+        "addPicture": "Añadir una imagen",
+        "changePicture": "Cambiar imagen",
+        "handle": "Identificador",
+        "handleRule": "De 3 a 32 letras a–z, dígitos o _",
+        "handleTaken": "Este identificador ya está en uso",
+        "kind": "Quién puede seguirlo",
+        "name": "Nombre",
+        "namePlaceholder": "Lo que verá la gente",
+        "owner": "De quién es el canal",
+        "ownerHint": "Quien opera esa cuenta puede publicar en él.",
+        "private": "Personas que apruebas (privado)",
+        "privateDesc": "Cifrado de extremo a extremo: solo lo leen los seguidores que apruebas, nunca está en la web, como máximo 2.000 seguidores.",
+        "privateFailed": "No se pudo preparar el canal privado en este dispositivo. Inténtalo de nuevo.",
+        "privateUnavailable": "Los canales privados necesitan los chats cifrados de Allo en este dispositivo, así que aquí no se pueden crear.",
+        "standard": "Cualquiera (estándar)",
+        "standardDesc": "Público: cualquiera puede seguirlo, encontrarlo en Descubrir y leerlo en la web en su enlace.",
+        "submit": "Crear canal",
+        "title": "Nuevo canal"
+      }
+    },
+    "chats": {
+      "unavailable": "Los chats aún no están disponibles",
+      "unavailableHint": "Allo no pudo iniciar tus chats aquí. Vuelve a intentarlo en un momento."
+    },
+    "get": {
+      "title": "Descargar Allo",
+      "hint": "Tus chats, llamadas y más, en la app de Allo."
+    },
+    "conversation": {
+      "missing": "Este chat no está aquí",
+      "missingHint": "Puede que se haya eliminado o que sea de otra cuenta."
+    },
+    "new": {
+      "nobody": "Busca a alguien a quien escribir",
+      "noDevice": "{name} aún no está en Allo."
+    },
+    "web": {
+      "title": "Tus chats se abren en Allo",
+      "hint": "Los chats están cifrados de extremo a extremo. En la web, por ahora, se abren en Allo; pronto estarán aquí mismo.",
+      "open": "Abrir Allo"
+    },
+    "handoff": {
+      "title": "Tus chats están en Allo",
+      "hint": "Tienes Allo en este teléfono, así que tus chats se abren allí."
+    }
+  }
+}

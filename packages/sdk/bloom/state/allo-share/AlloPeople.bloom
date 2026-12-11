@@ -1,0 +1,97 @@
+// Who a share can go to, read from Oxy as the person sharing. The host hands in its session as functions (`AlloPeople`):
+// the SDK holds no token and asks only Oxy's public directory and the person's own follows, never Allo's conversations
+// (those are end-to-end encrypted and listed only to an enrolled Allo device; docs/bloom-migration.md, "Sending from
+// another app").
+//
+// Who is offered is Allo's own rule (packages/frontend/lib/people/directorySearch.ts): any local Oxy account; never a
+// federated profile, which can never hold this platform's keys, nor an agent or automated one, which nobody installs
+// Allo for; and never the reader. The directory's order is kept.
+
+/// One person a share can go to.
+public struct AlloRecipient: Codable, Equatable {
+  /// Their Oxy account id.
+  public let id: String
+  /// What the grid writes under their picture: the display name, else the handle.
+  public let name: String
+  /// Their handle without `@`, empty when Oxy gave none.
+  public var handle: String = ""
+  /// Oxy's file id or URL of their picture, as the directory gave it; the host turns it into a URL (`AlloPeople.picture`).
+  public var avatar: String? = none
+}
+
+/// A read of Oxy's API: its path and query, as the host's client sends it.
+public struct AlloPeopleRequest: Equatable {
+  public let path: String
+  public let query: [String: String]
+}
+
+/// The most people one read brings.
+public let ALLO_PEOPLE_PAGE = 30
+
+/// People matching `query` in Oxy's directory (`users.search`: `GET /profiles/search`).
+public func alloSearchRequest(_ query: String) -> AlloPeopleRequest {
+  AlloPeopleRequest(path: "/profiles/search", query: ["query": query.trimmingStart().trimmingEnd(), "limit": "\(ALLO_PEOPLE_PAGE)"])
+}
+
+/// The people the reader follows, the grid's suggestions (`follows.following`: `GET /users/:id/following`).
+public func alloFollowingRequest(_ readerId: String) -> AlloPeopleRequest {
+  AlloPeopleRequest(path: "/users/\(percentEncoded(readerId))/following", query: ["limit": "\(ALLO_PEOPLE_PAGE)"])
+}
+
+func alloText(_ object: [String: JSONValue], _ key: String) -> String? {
+  guard let value = object[key]?.string else { return none }
+  let text = value.trimmingStart().trimmingEnd()
+  return text.isEmpty ? none : text
+}
+
+/// One Oxy profile as somebody a share can go to, or none for an account Allo cannot reach (federated, agent,
+/// automated) or a record with no id.
+public func alloRecipient(_ value: JSONValue) -> AlloRecipient? {
+  guard let user = value.object else { return none }
+  guard let id = alloText(user, "id") ?? alloText(user, "_id") else { return none }
+  if user["isFederated"]?.bool == true { return none }
+  if let type = alloText(user, "type"), type != "local" { return none }
+  var handle = alloText(user, "username") ?? alloText(user, "handle") ?? ""
+  while handle.hasPrefix("@") { handle = String(handle.dropFirst()) }
+  let display = user["name"]?.object.flatMap { alloText($0, "displayName") } ?? alloText(user, "displayName")
+  return AlloRecipient(id: id, name: display ?? (handle.isEmpty ? id : handle), handle: handle, avatar: alloText(user, "avatar"))
+}
+
+/// The people of a directory or follows read (an array, `{ data }` or `{ users }`), in its order, each once, without
+/// `excluding` (the reader).
+public func alloRecipients(_ body: JSONValue?, excluding: String? = none) -> [AlloRecipient] {
+  guard let payload = body else { return [] }
+  let rows = payload.array ?? payload.object?["data"]?.array ?? payload.object?["users"]?.array ?? []
+  var seen: [String: Bool] = [:]
+  var people: [AlloRecipient] = []
+  for row in rows {
+    guard let person = alloRecipient(row) else { continue }
+    if person.id == excluding || seen[person.id] == true { continue }
+    seen[person.id] = true
+    people.append(person)
+  }
+  return people
+}
+
+/// `first` then the people of `rest` not already in it, at most `limit`.
+public func alloMerged(_ first: [AlloRecipient], _ rest: [AlloRecipient], limit: Int = ALLO_PEOPLE_PAGE) -> [AlloRecipient] {
+  var seen: [String: Bool] = [:]
+  var people: [AlloRecipient] = []
+  for person in first + rest {
+    if people.count >= limit { break }
+    if seen[person.id] == true { continue }
+    seen[person.id] = true
+    people.append(person)
+  }
+  return people
+}
+
+/// The host's session, as the share needs it.
+public struct AlloPeople {
+  /// The account sharing, none signed out.
+  public let readerId: String?
+  /// A GET on Oxy's API as the reader: the request's JSON body, throwing when it failed.
+  public let fetch: (AlloPeopleRequest) async throws -> JSONValue?
+  /// A picture's URL from the avatar Oxy gave (the host's own resolver: Oxy's CDN and its size).
+  public let picture: (String?) -> String
+}

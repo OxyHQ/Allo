@@ -1,0 +1,109 @@
+{
+  "allo": {
+    "send": {
+      "search": "Cerca",
+      "failed": "No s'ha pogut carregar la gent",
+      "retry": "Torna-ho a provar",
+      "nobody": "Cerca algú a qui enviar-ho",
+      "noResults": "No s'ha trobat ningú",
+      "message": "Escriu un missatge…",
+      "send": "Envia",
+      "sendSeparately": "Envia per separat",
+      "notSent": "No s'ha pogut enviar. Torna-ho a provar."
+    },
+    "inbox": {
+      "you": "Tu",
+      "newDevice": "Un dispositiu nou ha començat a fer servir els teus xats",
+      "empty": "Encara no hi ha missatges",
+      "emptyHint": "Els missatges que envies i reps apareixen aquí, xifrats d'extrem a extrem.",
+      "title": "Xat",
+      "new": "Missatge nou"
+    },
+    "chats": {
+      "unavailable": "Els xats encara no estan disponibles",
+      "unavailableHint": "Allo no ha pogut iniciar els teus xats aquí. Torna-ho a provar d'aquí a una estona."
+    },
+    "get": {
+      "title": "Baixa Allo",
+      "hint": "Els teus xats, trucades i més, a l'app d'Allo."
+    },
+    "conversation": {
+      "missing": "Aquest xat no és aquí",
+      "missingHint": "Potser s'ha eliminat o és d'un altre compte."
+    },
+    "new": {
+      "nobody": "Cerca algú a qui escriure",
+      "noDevice": "{name} encara no és a Allo."
+    },
+    "web": {
+      "title": "Els teus xats s'obren a Allo",
+      "hint": "Els xats estan xifrats d'extrem a extrem. Al web, de moment, s'obren a Allo; aviat seran aquí mateix.",
+      "open": "Obre Allo"
+    },
+    "handoff": {
+      "title": "Els teus xats són a Allo",
+      "hint": "Tens Allo en aquest telèfon, així que els teus xats s'hi obren."
+    },
+    "channels": {
+      "title": "Canals",
+      "tabFollowing": "Seguint",
+      "tabDiscover": "Descobreix",
+      "search": "Cerca canals",
+      "loadFailed": "No s'han pogut carregar els canals",
+      "discoverEmpty": "Encara no hi ha canals",
+      "noResults": "No s'ha trobat cap canal",
+      "followingEmpty": "Encara no segueixes cap canal",
+      "followingEmptyDesc": "Els canals que segueixes apareixen aquí. Troba'n a Descobreix.",
+      "followers_one": "{{count}} seguidor",
+      "followers_other": "{{count}} seguidors",
+      "follow": "Segueix",
+      "following": "Seguint",
+      "requested": "Sol·licitat",
+      "request": "Demana seguir",
+      "mute": "Silencia",
+      "unmute": "Deixa de silenciar",
+      "muted": "Silenciat",
+      "react": "Reacciona",
+      "edited": "Editat",
+      "video": "Vídeo",
+      "file": "Fitxer",
+      "photo": "Foto",
+      "compose": "Publicació nova",
+      "composePlaceholder": "Escriu als teus seguidors…",
+      "editPlaceholder": "Edita la publicació",
+      "addMedia": "Afegeix fotos o vídeos",
+      "publish": "Publica",
+      "failed": "Alguna cosa ha fallat. Torna-ho a provar.",
+      "deleted": "Aquest canal s'ha eliminat",
+      "privateTitle": "Aquest canal és privat",
+      "privateDesc": "Les seves publicacions estan xifrades d'extrem a extrem. Demana seguir-lo i un administrador ho aprovarà.",
+      "requestedDesc": "S'ha enviat la sol·licitud. Veuràs les publicacions quan un administrador l'aprovi.",
+      "feedFailed": "No s'han pogut carregar les publicacions",
+      "noPosts": "Encara no hi ha publicacions",
+      "notFound": "No s'ha trobat el canal",
+      "notFoundDesc": "Potser és privat o l'enllaç és incorrecte.",
+      "create": {
+        "title": "Canal nou",
+        "owner": "De qui és el canal",
+        "ownerHint": "Qui gestiona aquest compte hi pot publicar.",
+        "addPicture": "Afegeix una imatge",
+        "changePicture": "Canvia la imatge",
+        "name": "Nom",
+        "namePlaceholder": "El que veurà la gent",
+        "handle": "Identificador",
+        "handleRule": "De 3 a 32 lletres a–z, dígits o _",
+        "handleTaken": "Aquest identificador ja està agafat",
+        "about": "Descripció",
+        "aboutPlaceholder": "Què publica aquest canal",
+        "kind": "Qui el pot seguir",
+        "standard": "Qualsevol (estàndard)",
+        "private": "Persones que aproves (privat)",
+        "standardDesc": "Públic: qualsevol el pot seguir, trobar-lo a Descobreix i llegir-lo al web al seu enllaç.",
+        "privateDesc": "Xifrat d'extrem a extrem: només el llegeixen els seguidors que aproves, mai al web, com a màxim 2.000 seguidors.",
+        "privateUnavailable": "Els canals privats necessiten els xats xifrats d'Allo en aquest dispositiu, així que aquí no es poden crear.",
+        "privateFailed": "No s'ha pogut preparar el canal privat en aquest dispositiu. Torna-ho a provar.",
+        "submit": "Crea el canal"
+      }
+    }
+  }
+}

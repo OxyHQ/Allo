@@ -1,0 +1,208 @@
+/**
+ * `POST /v1/devices` (ADR 0003, 3.1–3.3) against a real database: a device registers with the Oxy session and an
+ * app assertion of a listed first-party app and is active at once; the directory records it; every other socket of
+ * the account hears `device.added`; removal re-keys and records it too. The assertion is verified by the real
+ * `verifyAppAssertion` over a key the test signs with.
+ */
+import { generateKeyPairSync } from 'node:crypto';
+import request from 'supertest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { eq } from 'drizzle-orm';
+import { signOxyAppAssertion, verifyAppAssertion } from '@oxy.so/core/server';
+import { APP_ASSERTION_HEADER, registerDeviceResponseSchema } from '@allo/shared-types';
+import * as schema from '../../db/schema';
+import {
+  accountId,
+  createPlatformHarness,
+  expectParses,
+  generateEd25519,
+  generateX25519,
+  TestInstance,
+  USER_HEADER,
+  type PlatformHarness,
+} from './harness';
+
+const ISSUER = 'https://api.oxy.so';
+const KEY_ID = 'test-app-assertion-key';
+const ALLO_APP = 'app-allo';
+const MENTION_APP = 'app-mention';
+const signing = generateKeyPairSync('ed25519');
+
+function assertion(
+  userId: string,
+  app: string,
+  options: { session?: string; platform?: 'android' | 'web' | 'ios' } = {},
+): string {
+  const now = Math.floor(Date.now() / 1000);
+  return signOxyAppAssertion(
+    {
+      iss: ISSUER,
+      aud: 'oxy-apps',
+      sub: userId,
+      // The session Oxy's middleware sets for the fixture's bearer (`oxySafetyFixture.ts`).
+      sid: options.session ?? `fixture-${userId}`,
+      app,
+      platform: options.platform ?? 'android',
+      iat: now,
+      exp: now + 300,
+      jti: crypto.randomUUID(),
+    },
+    { keyId: KEY_ID, privateKey: signing.privateKey },
+  );
+}
+
+let h: PlatformHarness;
+
+beforeAll(async () => {
+  h = await createPlatformHarness({
+    devices: {
+      firstPartyApps: new Set([ALLO_APP, MENTION_APP]),
+      verifyAssertion: (token, options) =>
+        verifyAppAssertion(token, {
+          ...options,
+          issuer: ISSUER,
+          resolvePublicKey: async (kid) => (kid === KEY_ID ? signing.publicKey : undefined),
+        }),
+    },
+  });
+}, 180_000);
+
+afterAll(async () => {
+  await h?.drop();
+});
+
+beforeEach(() => h.realtime.reset());
+
+function body(platform: 'android' | 'web' | 'ios' = 'android', displayName = 'Pixel') {
+  return {
+    platform,
+    displayName,
+    signingPublicKey: generateEd25519().publicKeyBase64,
+    transferPublicKey: generateX25519().publicKeyBase64,
+  };
+}
+
+async function register(account: string, app: string, payload = body()) {
+  return request(h.app)
+    .post('/v1/devices')
+    .set(USER_HEADER, account)
+    .set(APP_ASSERTION_HEADER, assertion(account, app))
+    .send(payload);
+}
+
+describe('POST /v1/devices', () => {
+  it('a first device is active at once, in the allo space, with its verified app, and in the directory', async () => {
+    const account = accountId();
+    const res = await register(account, ALLO_APP);
+    expect(res.status).toBe(201);
+    const out = expectParses(registerDeviceResponseSchema, res.body);
+    expect(out.device.status).toBe('active');
+    expect(out.device.appId).toBe('allo');
+    expect(out.device.enrollmentChallenge).toBeNull();
+    expect(out.applicationId).toBe(ALLO_APP);
+    const [row] = await h.db
+      .select()
+      .from(schema.clientInstances)
+      .where(eq(schema.clientInstances.id, out.device.id));
+    expect(row.clientApplicationId).toBe(ALLO_APP);
+    const updates = await h.db
+      .select()
+      .from(schema.deviceDirectoryUpdates)
+      .where(eq(schema.deviceDirectoryUpdates.accountId, account));
+    expect(updates.map((u) => [u.instanceId, u.action, u.applicationId, u.publishedEpoch])).toEqual(
+      [[out.device.id, 'added', ALLO_APP, null]],
+    );
+  });
+
+  it('a second device (Mention) is active at once too, and the account hears device.added', async () => {
+    const account = accountId();
+    await register(account, ALLO_APP);
+    h.realtime.reset();
+    const res = await register(account, MENTION_APP, body('web', 'Mention web'));
+    expect(res.status).toBe(201);
+    const out = expectParses(registerDeviceResponseSchema, res.body);
+    expect(out.device.status).toBe('active');
+    expect(h.realtime.devicesAdded).toEqual([
+      {
+        accountId: account,
+        event: {
+          instanceId: out.device.id,
+          applicationId: MENTION_APP,
+          platform: 'web',
+          displayName: 'Mention web',
+        },
+      },
+    ]);
+  });
+
+  it('refuses a missing assertion, an unlisted app, and an assertion of another session or person', async () => {
+    const account = accountId();
+    const missing = await request(h.app).post('/v1/devices').set(USER_HEADER, account).send(body());
+    expect(missing.status).toBe(403);
+    const unlisted = await register(account, 'app-stranger');
+    expect(unlisted.status).toBe(403);
+    const otherSession = await request(h.app)
+      .post('/v1/devices')
+      .set(USER_HEADER, account)
+      .set(APP_ASSERTION_HEADER, assertion(account, ALLO_APP, { session: 'another-session' }))
+      .send(body());
+    expect(otherSession.status).toBe(403);
+    const otherPerson = await request(h.app)
+      .post('/v1/devices')
+      .set(USER_HEADER, account)
+      .set(APP_ASSERTION_HEADER, assertion(accountId(), ALLO_APP))
+      .send(body());
+    expect(otherPerson.status).toBe(403);
+    const rows = await h.db
+      .select()
+      .from(schema.clientInstances)
+      .where(eq(schema.clientInstances.accountId, account));
+    expect(rows).toHaveLength(0);
+  });
+
+  it('the same signing key twice is an idempotency conflict', async () => {
+    const account = accountId();
+    const payload = body();
+    expect((await register(account, ALLO_APP, payload)).status).toBe(201);
+    const again = await register(account, ALLO_APP, payload);
+    expect(again.status).toBe(409);
+    expect(again.body.error.code).toBe('idempotency_conflict');
+  });
+
+  it('removing a device revokes it, tells the account and records it in the directory', async () => {
+    const account = accountId();
+    const first = expectParses(
+      registerDeviceResponseSchema,
+      (await register(account, ALLO_APP)).body,
+    );
+    const second = expectParses(
+      registerDeviceResponseSchema,
+      (await register(account, MENTION_APP)).body,
+    );
+    const removed = await request(h.app)
+      .delete(`/v1/instances/${second.device.id}`)
+      .set(USER_HEADER, account);
+    expect(removed.status).toBe(200);
+    expect(h.realtime.revoked).toContainEqual({ accountId: account, instanceId: second.device.id });
+    const updates = await h.db
+      .select()
+      .from(schema.deviceDirectoryUpdates)
+      .where(eq(schema.deviceDirectoryUpdates.accountId, account));
+    expect(updates.map((u) => [u.instanceId, u.action])).toEqual([
+      [first.device.id, 'added'],
+      [second.device.id, 'added'],
+      [second.device.id, 'revoked'],
+    ]);
+  });
+
+  it('an instance of the retired enrollment flow leaves no directory entry when revoked', async () => {
+    const account = accountId();
+    const old = await TestInstance.register(h.app, account);
+    await request(h.app).delete(`/v1/instances/${old.id}`).set(USER_HEADER, account);
+    const updates = await h.db
+      .select()
+      .from(schema.deviceDirectoryUpdates)
+      .where(eq(schema.deviceDirectoryUpdates.accountId, account));
+    expect(updates).toHaveLength(0);
+  });
+});

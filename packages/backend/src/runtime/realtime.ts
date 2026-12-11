@@ -11,6 +11,9 @@
  */
 
 import type {
+  ChannelPostEvent,
+  DeviceAddedEvent,
+  KtEpochEvent,
   CallIncomingEvent,
   CallUpdatedEvent,
   HistoryOfferEvent,
@@ -27,6 +30,12 @@ export interface Realtime {
   nudge(instanceIds: readonly string[], event: SyncNudgeEvent): void;
   instanceApproved(instanceId: string, event: InstanceApprovedEvent): void;
   instanceRevoked(accountId: string, event: InstanceRevokedEvent): void;
+  /** `device.added` to every socket of the account: a device registered itself (ADR 0003, 3.3). */
+  deviceAdded(accountId: string, event: DeviceAddedEvent): void;
+  /** `kt.epoch` to every socket of each account an epoch changed: its devices check their own list (ADR 0003, 3.2). */
+  ktEpoch(accountIds: readonly string[], event: KtEpochEvent): void;
+  /** `channel.post` to every socket of each follower account that has not muted the channel (ADR 0004). */
+  channelPosted(accountIds: readonly string[], event: ChannelPostEvent): void;
   keyPackagesLow(instanceId: string, event: KeyPackagesLowEvent): void;
   /** `history.offer` to the recipient instance's room: another instance of its account offered it history. */
   historyOffer(instanceId: string, event: HistoryOfferEvent): void;
@@ -48,6 +57,9 @@ export const NOOP_REALTIME: Realtime = {
   nudge: () => undefined,
   instanceApproved: () => undefined,
   instanceRevoked: () => undefined,
+  deviceAdded: () => undefined,
+  ktEpoch: () => undefined,
+  channelPosted: () => undefined,
   keyPackagesLow: () => undefined,
   historyOffer: () => undefined,
   statusPosted: () => undefined,

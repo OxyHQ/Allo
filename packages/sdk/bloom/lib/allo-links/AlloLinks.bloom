@@ -1,0 +1,172 @@
+// Links into Allo for other apps, the Bloom form of `@oxy.so/allo-sdk/links` (packages/sdk/src/links.ts), the same
+// URLs byte for byte so a link written here opens what the TypeScript one opens:
+//
+// - `/c/:id?text=` opens the direct conversation with the Oxy account `id` (created by Allo when there is none) with
+//   `text` waiting in the composer as a DRAFT. Allo never sends it: a link cannot send by itself, because any page can
+//   open one. One person: Mention's share sheet with one person chosen.
+// - `/share?text=` opens Allo's share picker (its conversations and a people search) with `text` to send. `to=` names
+//   the people already chosen (Oxy account ids, comma separated), an additive parameter: Allo's picker shows them
+//   chosen and the reader still presses Send; a picker that does not read it yet opens with nobody chosen.
+//
+// `allo://…` reaches the installed app (the custom scheme is the only link that does: `allo.you` publishes no
+// assetlinks.json yet), `https://allo.you/…` the web app and the native fallback.
+
+/// The origin that serves Allo's web app.
+public let ALLO_WEB_ORIGIN = "https://allo.you"
+
+/// Allo's custom URL scheme.
+public let ALLO_APP_SCHEME = "allo"
+
+/// The most people one share names (`to=`): a share is a handful of people, never a mailing list.
+public let ALLO_SHARE_MAX_PEOPLE = 20
+
+/// One place in Allo, as both links that reach it.
+public struct AlloLinks: Equatable {
+  /// Opens the installed app straight there.
+  public let app: String
+  /// The same place in Allo's web app.
+  public let web: String
+}
+
+func alloLinksTo(_ pathAndQuery: String) -> AlloLinks {
+  AlloLinks(app: "\(ALLO_APP_SCHEME)://\(pathAndQuery)", web: "\(ALLO_WEB_ORIGIN)/\(pathAndQuery)")
+}
+
+/// Whether `id` can stand in a path segment as an Oxy account id: both shapes Oxy issues (uuid v7, 24-hex) fit, and
+/// nothing that could leave the segment (`/`, `?`, `#`, `%`, a space) does, so a malformed id yields no link.
+public func alloAccountIdValid(_ id: String) -> Bool {
+  if id.isEmpty { return false }
+  let allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+  for character in id {
+    if !allowed.contains(character) { return false }
+  }
+  return true
+}
+
+/// `encodeURIComponent`: everything but the unreserved characters and `!'()*` percent-encoded, so the query reads
+/// back exactly as the TypeScript SDK writes it.
+public func alloQueryEncoded(_ text: String) -> String {
+  percentEncoded(text)
+}
+
+/// The links that open a direct conversation with `oxyUserId`, or none when the id cannot address one. `text`, when
+/// there is any, waits in the composer as a draft; it is not sent.
+public func alloDirectMessageLinks(_ oxyUserId: String?, text: String? = none) -> AlloLinks? {
+  guard let raw = oxyUserId else { return none }
+  let id = raw.trimmingStart().trimmingEnd()
+  if !alloAccountIdValid(id) { return none }
+  let message = (text ?? "").trimmingStart().trimmingEnd()
+  return alloLinksTo(message.isEmpty ? "c/\(id)" : "c/\(id)?text=\(alloQueryEncoded(message))")
+}
+
+/// The links that open Allo's share picker with `text` to send, the people `to` already chosen, or none for no text.
+/// Ids that cannot address an account are left out, repeats once, and at most `ALLO_SHARE_MAX_PEOPLE`.
+public func alloShareLinks(_ text: String?, to: [String] = []) -> AlloLinks? {
+  let message = (text ?? "").trimmingStart().trimmingEnd()
+  if message.isEmpty { return none }
+  var people: [String] = []
+  for raw in to {
+    let id = raw.trimmingStart().trimmingEnd()
+    if alloAccountIdValid(id) && !people.contains(id) && people.count < ALLO_SHARE_MAX_PEOPLE { people.append(id) }
+  }
+  let query = people.isEmpty ? "" : "&to=\(people.joined(separator: ","))"
+  return alloLinksTo("share?text=\(alloQueryEncoded(message))\(query)")
+}
+
+/// The links for sending `text` to `people`: one person is their conversation with the text as a draft, several are
+/// Allo's share picker with them chosen. None for nobody or nothing to send.
+public func alloSendLinks(_ text: String, to people: [String]) -> AlloLinks? {
+  if people.isEmpty { return none }
+  if people.count == 1 { return alloDirectMessageLinks(people[0], text: text) }
+  return alloShareLinks(text, to: people)
+}
+
+/// The links that open Allo's chats (its inbox).
+public func alloInboxLinks() -> AlloLinks {
+  alloLinksTo("")
+}
+
+/// The links that open one conversation in Allo (`/c/:id` takes a conversation's id as well as an account's), the inbox
+/// when the id cannot address one.
+public func alloConversationLinks(_ conversationId: String?) -> AlloLinks {
+  let id = (conversationId ?? "").trimmingStart().trimmingEnd()
+  return alloAccountIdValid(id) ? alloLinksTo("c/\(id)") : alloInboxLinks()
+}
+
+/// Allo's Android application id: what an app lists in its `<queries>` to see whether Allo is installed.
+public let ALLO_ANDROID_PACKAGE = "you.allo.app"
+
+/// Where a person gets Allo: Google Play on Android, Allo's site elsewhere (it links the stores).
+public func alloGetURL() -> String {
+  ALLO_DEVICE_PLATFORM == "android" ? "https://play.google.com/store/apps/details?id=\(ALLO_ANDROID_PACKAGE)" : ALLO_WEB_ORIGIN
+}
+
+/// What a share sends: the reader's words, then the link on its own line (Allo draws the link as its card), or the link
+/// alone with no words.
+public func alloShareText(_ message: String, link: String) -> String {
+  let words = message.trimmingStart().trimmingEnd()
+  let url = link.trimmingStart().trimmingEnd()
+  if words.isEmpty { return url }
+  if url.isEmpty { return words }
+  return "\(words)\n\(url)"
+}
+
+/// Where Allo is listed, by platform; only an https URL is taken, so a misconfigured value cannot become a scheme the
+/// system hands to something else.
+public func alloStoreURL(_ candidate: String?) -> String? {
+  guard let url = candidate?.trimmingStart().trimmingEnd() else { return none }
+  return url.hasPrefix("https://") ? url : none
+}
+
+/// What opening a link in Allo did.
+public enum AlloOpenOutcome: String {
+  /// There was nowhere to open; nothing was opened.
+  case invalid
+  /// The web: Allo's web app opened.
+  case web
+  /// Native: the installed app took the link.
+  case app
+  /// Native, no app: Allo's web app opened in the browser.
+  case browser
+}
+
+/// Opens `links` with `open` (the view's `openURL`, told whether the system took the link): Allo's web app on the web
+/// (`opensApp` false); on Android and iOS the installed app first and, when nothing takes `allo://` (Allo is not
+/// installed), the web app. `done` hears what happened.
+public func openInAllo(
+  _ links: AlloLinks?,
+  opensApp: Bool,
+  open: (URL, (Bool) -> Void) -> Void,
+  done: (AlloOpenOutcome) -> Void = { _ in },
+) {
+  guard let target = links else {
+    done(.invalid)
+    return
+  }
+  guard let web = URL(string: target.web) else {
+    done(.invalid)
+    return
+  }
+  if !opensApp {
+    open(web) { _ in done(.web) }
+    return
+  }
+  guard let app = URL(string: target.app) else {
+    open(web) { _ in done(.browser) }
+    return
+  }
+  open(app) {
+    accepted in
+    if accepted {
+      done(.app)
+    } else {
+      open(web) { _ in done(.browser) }
+    }
+  }
+}
+
+/// What the person's other devices call an app's device on this platform ("Mention (Android)"): the alert's words.
+public func alloDeviceName(app: String) -> String {
+  let platform = ALLO_DEVICE_PLATFORM == "ios" ? "iOS" : (ALLO_DEVICE_PLATFORM == "web" ? "Web" : "Android")
+  return "\(app) (\(platform))"
+}

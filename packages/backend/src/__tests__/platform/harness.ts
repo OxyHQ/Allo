@@ -25,6 +25,7 @@ import {
   type Platform,
   type RegisterInstanceResponse,
   type SyncNudgeEvent,
+  type DeviceAddedEvent,
 } from '@allo/shared-types';
 import { createApp, type CreateAppDependencies } from '../../app';
 import { oxy } from '../../oxy';
@@ -61,6 +62,9 @@ export interface RecordedRealtime extends Realtime {
   nudges: { instanceIds: string[]; event: SyncNudgeEvent }[];
   approved: string[];
   revoked: { accountId: string; instanceId: string }[];
+  devicesAdded: { accountId: string; event: DeviceAddedEvent }[];
+  ktEpochs: { accountIds: string[]; epoch: number }[];
+  channelPosts: { accountIds: string[]; channelId: string; postId: string }[];
   low: { instanceId: string; available: number }[];
   historyOffers: { instanceId: string; offerId: string }[];
   statusPosts: { instanceId: string; statusId: string }[];
@@ -78,6 +82,9 @@ export function recordedRealtime(): RecordedRealtime {
     nudges: [],
     approved: [],
     revoked: [],
+    devicesAdded: [],
+    ktEpochs: [],
+    channelPosts: [],
     low: [],
     historyOffers: [],
     statusPosts: [],
@@ -94,6 +101,19 @@ export function recordedRealtime(): RecordedRealtime {
     },
     instanceRevoked(accountId, event) {
       r.revoked.push({ accountId, instanceId: event.instanceId });
+    },
+    deviceAdded(accountId, event) {
+      r.devicesAdded.push({ accountId, event });
+    },
+    channelPosted(accountIds, event) {
+      r.channelPosts.push({
+        accountIds: [...accountIds],
+        channelId: event.channelId,
+        postId: event.postId,
+      });
+    },
+    ktEpoch(accountIds, event) {
+      r.ktEpochs.push({ accountIds: [...accountIds], epoch: event.epoch });
     },
     keyPackagesLow(instanceId, event) {
       r.low.push({ instanceId, available: event.available });
@@ -126,6 +146,9 @@ export function recordedRealtime(): RecordedRealtime {
     },
     reset() {
       r.nudges = [];
+      r.devicesAdded = [];
+      r.ktEpochs = [];
+      r.channelPosts = [];
       r.approved = [];
       r.revoked = [];
       r.low = [];

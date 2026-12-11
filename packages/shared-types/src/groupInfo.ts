@@ -8,7 +8,7 @@
  */
 import { z } from 'zod';
 import { base64Schema, instanceIdSchema, isoDateSchema, nonNegativeIntSchema } from './common';
-import { GROUP_INFO_MAX_BASE64 } from './events';
+import { CHANNEL_GROUP_INFO_MAX_BASE64 } from './events';
 
 export const storedGroupInfoSchema = z.object({
   /** The epoch the GroupInfo describes — the conversation's current epoch when it is served. */
@@ -16,7 +16,7 @@ export const storedGroupInfoSchema = z.object({
   /** The instance whose commit (or re-publish) produced it. */
   signerInstanceId: instanceIdSchema,
   /** The serialized GroupInfo (with `external_pub` and `ratchet_tree`), base64. */
-  data: base64Schema(GROUP_INFO_MAX_BASE64),
+  data: base64Schema(CHANNEL_GROUP_INFO_MAX_BASE64),
   createdAt: isoDateSchema,
 });
 export type StoredGroupInfo = z.infer<typeof storedGroupInfoSchema>;
@@ -37,6 +37,6 @@ export type GroupInfoResponse = z.infer<typeof groupInfoResponseSchema>;
  */
 export const putGroupInfoRequestSchema = z.object({
   epoch: nonNegativeIntSchema,
-  data: base64Schema(GROUP_INFO_MAX_BASE64),
+  data: base64Schema(CHANNEL_GROUP_INFO_MAX_BASE64),
 });
 export type PutGroupInfoRequest = z.infer<typeof putGroupInfoRequestSchema>;

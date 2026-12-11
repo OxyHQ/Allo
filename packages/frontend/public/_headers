@@ -25,3 +25,13 @@
 # so only a live request showed it).
 /llms.txt
   Content-Type: text/plain; charset=utf-8
+
+# Content-hashed: every file the Expo export writes under /_expo/static/ is named
+# by a hash of its bytes, so a browser keeps it for a year and never revalidates.
+# The asset server's default (`max-age=0, must-revalidate`) made every return
+# visit re-ask for each one. Entry files (index.html, public/) keep that default.
+# A miss under this prefix never gets this rule as HTML: the assets binding has no
+# fallback (`not_found_handling = "none"`), so worker/site.js answers it with an
+# uncached 404.
+/_expo/static/*
+  Cache-Control: public, max-age=31536000, immutable

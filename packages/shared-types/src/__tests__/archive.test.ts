@@ -139,7 +139,7 @@ describe('archiveV1Schema', () => {
     expect(
       archiveV1Schema.safeParse({
         ...archive,
-        conversations: [{ ...archive.conversations[0], kind: 'channel' }],
+        conversations: [{ ...archive.conversations[0], kind: 'broadcast' }],
       }).success,
     ).toBe(false);
     const { title: _t, ...noTitle } = archive.conversations[0];

@@ -1,0 +1,163 @@
+// The app's side of Allo's frame (ADR 0003, 5.3): on the web an app that is not Allo (Mention) never holds a chat key, so it
+// frames `allo.you/frame`, a device of the reader's chats on Allo's origin, and asks it to send (`AlloFrame`'s line). The
+// frame is invisible (no room, hidden from assistive technology); the app mounts `AlloFrameHost` once, at its root, and hands
+// `AlloFrameChat.direct` to the share sheet. A frame that never says it is ready (not served, blocked, offline) answers
+// `.unavailable`, and the sheet hands Allo a link instead.
+//
+// The chats on the web (`AlloFrameInboxScreen`) are the same device drawing AlloSDK's chat screens inside a visible frame of
+// `allo.you/frame/chat`; until Allo serves it (`ALLO_FRAME_LIVE`), a card that says the chats open in Allo, with the link: the web
+// never shows chats it does not have.
+
+import AlloFrame
+import AlloPlace
+import AlloShare
+
+/// How long a send waits for the frame to be ready, and for its answer, in milliseconds.
+public let ALLO_FRAME_READY_WAIT: Double = 4000.0
+public let ALLO_FRAME_ANSWER_WAIT: Double = 30000.0
+let ALLO_FRAME_POLL: Double = 50.0
+/// The frame's size: none.
+let ALLO_FRAME_SIZE: Double = 0.0
+
+/// The line to the frame: its readiness, what it answered, and the sends waiting for an answer.
+@Observable
+@MainActor
+public final class AlloFrameChat {
+  public let channel = WebContentChannel()
+  /// The frame said it is listening.
+  public private(set) var ready: Bool = false
+  @ObservationIgnored let accountId: String
+  @ObservationIgnored let authorization: () async -> String?
+  @ObservationIgnored var answers: [String: AlloSendOutcome] = [:]
+  @ObservationIgnored var counter = 0
+  /// How long a send waits for readiness and for its answer (milliseconds); a test shortens them.
+  @ObservationIgnored public var readyWait: Double = ALLO_FRAME_READY_WAIT
+  @ObservationIgnored public var answerWait: Double = ALLO_FRAME_ANSWER_WAIT
+
+  /// `authorization`: the reader's Oxy session (`Authorization` value), handed to the frame with each send.
+  public init(accountId: String, authorization: () async -> String?) {
+    self.accountId = accountId
+    self.authorization = authorization
+  }
+
+  /// Where the chats frame went (a conversation's id, "" for the list): the host's address follows.
+  @ObservationIgnored public var onOpen: (String) -> Void = { _ in }
+
+  /// Hands the frame the reader and their session as they are now.
+  func introduce() async -> Bool {
+    guard let bearer = await self.authorization() else {
+      return false
+    }
+    let _ = self.channel.post(message: alloFrameJSON(AlloFrameMessage.initialize(accountId: self.accountId, token: bearer)))
+    return true
+  }
+
+  /// One message from the frame (`WebContent`'s `onMessage`, already origin-checked). A frame that says it is ready is told the
+  /// reader at once, so the chats frame can start.
+  public func receive(_ data: JSONValue) {
+    switch alloFrameRead(data) {
+    case .ready:
+      self.ready = true
+      Task { let _ = await self.introduce() }
+    case .open(let conversationId):
+      self.onOpen(conversationId)
+    case .sent(let id, let outcome):
+      self.answers[id] = outcome
+    default:
+      return
+    }
+  }
+
+  /// Waits up to `limit` milliseconds for `done`.
+  func wait(_ limit: Double, _ done: () -> Bool) async -> Bool {
+    var waited = 0.0
+    while !done() {
+      if waited >= limit {
+        return false
+      }
+      do {
+        try await sleep(for: .milliseconds(ALLO_FRAME_POLL))
+      } catch {
+        return false
+      }
+      waited = waited + ALLO_FRAME_POLL
+    }
+    return true
+  }
+
+  /// `text` to `person` through the frame: what it did, `.unavailable` when the frame is not there.
+  public func send(_ text: String, to person: String) async -> AlloSendOutcome {
+    if !(await self.wait(self.readyWait, { self.ready })) {
+      return AlloSendOutcome.unavailable
+    }
+    // The session as it is now, before every send: the frame keeps no token of its own.
+    if !(await self.introduce()) {
+      return AlloSendOutcome.unavailable
+    }
+    self.counter = self.counter + 1
+    let id = "s\(self.counter)"
+    let _ = self.channel.post(message: alloFrameJSON(AlloFrameMessage.send(id: id, text: text, to: person)))
+    if !(await self.wait(self.answerWait, { self.answers[id] != none })) {
+      return AlloSendOutcome.failed("timeout")
+    }
+    let outcome = self.answers[id] ?? AlloSendOutcome.failed("timeout")
+    let _ = self.answers.removeValue(forKey: id)
+    return outcome
+  }
+
+  /// The share sheet's direct send, through the frame.
+  public var direct: AlloDirect {
+    AlloDirect(send: { text, person in await self.send(text, to: person) })
+  }
+}
+
+/// The invisible frame: mount it once at the app's root while the reader is signed in.
+public struct AlloFrameHost: View {
+  let frame: AlloFrameChat
+
+  public var body: some View {
+    WebContent(
+      url: URL(string: ALLO_FRAME_URL)!,
+      channel: frame.channel,
+      allowedOrigins: [ALLO_FRAME_ORIGIN],
+      title: "Allo",
+      onMessage: { message in frame.receive(message.data) },
+    )
+    .frame(width: ALLO_FRAME_SIZE, height: ALLO_FRAME_SIZE)
+    .accessibilityHidden(true)
+  }
+}
+
+/// The chats on the web, a screen: the visible chats frame (AlloSDK's chat screens on Allo's origin, their own toolbars), or, until
+/// Allo serves it, the toolbar's "Chat" over the card that says the chats open in Allo.
+public struct AlloFrameInboxScreen: View {
+  /// The line to the chats frame, none while Allo does not serve it.
+  let frame: AlloFrameChat?
+  /// The conversation the host's address names, none for the list.
+  var conversationId: String? = none
+  /// The frame went to a conversation (none: the list): the host's address follows, in place.
+  var onOpen: (String?) -> Void = { _ in }
+
+  /// The frame's first address, kept: the frame moves on its own and the host's address follows it, never the other way.
+  @State private var start: String = ""
+
+  public var body: some View {
+    if let line = frame {
+      WebContent(
+        url: URL(string: start.isEmpty ? alloFrameChatURL(conversationId) : start)!,
+        channel: line.channel,
+        allowedOrigins: [ALLO_FRAME_ORIGIN],
+        title: String(localized: "allo.inbox.title", defaultValue: "Chat"),
+        onMessage: { message in line.receive(message.data) },
+      )
+      .frame(width: .full)
+      .grow()
+      .task {
+        if start.isEmpty { start = alloFrameChatURL(conversationId) }
+        line.onOpen = { id in onOpen(id.isEmpty ? none : id) }
+      }
+    } else {
+      AlloChatsInAlloScreen(place: AlloChatPlace.notYet, conversationId: conversationId)
+    }
+  }
+}

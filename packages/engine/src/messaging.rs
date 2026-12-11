@@ -1,0 +1,485 @@
+//! The messaging core (ADR 0003, phase 2, milestone 3, step 2): what a device sends Allo's API and makes of what it
+//! receives, sans-I/O. Each function builds the exact body of a request (`docs/platform/api-v1.md`) or reads one event,
+//! and the host performs the HTTP and the socket. The rules it keeps:
+//!
+//! - **Signed requests**: `X-Allo-Instance`, `X-Allo-Timestamp` and an Ed25519 `X-Allo-Signature` over
+//!   `allo-v1\nMETHOD\npathWithQuery\ntimestampMs\nsha256hex(body)` (`signedRequestMessage`), by the instance's key.
+//! - **Verify before encrypting**: a key package is added, a group is joined and a message is sealed only when every
+//!   device involved is in the device lists this engine verified against Key Transparency (`Directory`); otherwise the
+//!   answer is `unverified` with the accounts to look up, and nothing is sent.
+//! - **Admission from the log**: an external joiner is admitted only when its account's verified list holds it.
+//! - **A 1:1 conversation with every verified device of both people**: `prepare_direct` adds a claimed key package of
+//!   each verified device of the peer and of this account (but this one), and nothing else.
+//! - **A private channel** (ADR 0004, 5): `prepare_channel` makes a `channel` conversation with every verified device of
+//!   its admins; followers' devices join it by external commit once approved; only admins post, and a follower seals
+//!   only reactions.
+
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use serde_json::{json, Value};
+
+use crate::engine::{is_reaction, Admission, ChannelInfo, Engine, EngineError, Leaf, Processed};
+
+/// The first line of every signed request (`REQUEST_SIGNING_CONTEXT`).
+pub const REQUEST_SIGNING_CONTEXT: &str = "allo-v1";
+/// The path a socket handshake signs (`SOCKET_SIGNING_PATH`).
+pub const SOCKET_SIGNING_PATH: &str = "/socket";
+pub const INSTANCE_HEADER: &str = "X-Allo-Instance";
+pub const TIMESTAMP_HEADER: &str = "X-Allo-Timestamp";
+pub const SIGNATURE_HEADER: &str = "X-Allo-Signature";
+/// Ciphersuite 1 on the wire (`KeyPackageUpload.ciphersuite`).
+pub const CIPHERSUITE_ID: u16 = 1;
+/// At most this many key packages in one upload (`MAX_KEY_PACKAGES_PER_UPLOAD`).
+pub const MAX_KEY_PACKAGES_PER_UPLOAD: usize = 50;
+
+fn bad(what: &str) -> EngineError {
+    EngineError::InvalidState(format!("bad request: {what}"))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `signedRequestMessage()`: the bytes a request signature covers.
+pub fn signed_request_message(method: &str, path_with_query: &str, timestamp_ms: u64, body_sha256_hex: &str) -> String {
+    format!(
+        "{REQUEST_SIGNING_CONTEXT}\n{}\n{path_with_query}\n{timestamp_ms}\n{body_sha256_hex}",
+        method.to_uppercase()
+    )
+}
+
+/// The three headers of an instance-signed request. `body` is the exact text sent (empty for none).
+pub fn sign_request(
+    engine: &Engine,
+    method: &str,
+    path_with_query: &str,
+    timestamp_ms: u64,
+    body: &str,
+) -> Result<Value, EngineError> {
+    if !path_with_query.starts_with('/') || path_with_query.contains("://") {
+        return Err(bad("the target is a path with its query, starting with `/`"));
+    }
+    let instance = engine.identity().ok_or(EngineError::NoIdentity)?.instance_id;
+    let digest = hex(&engine.sha256(body.as_bytes())?);
+    let message = signed_request_message(method, path_with_query, timestamp_ms, &digest);
+    let signature = B64.encode(engine.sign(message.as_bytes())?);
+    Ok(json!({
+        INSTANCE_HEADER: instance,
+        TIMESTAMP_HEADER: timestamp_ms.to_string(),
+        SIGNATURE_HEADER: signature,
+    }))
+}
+
+/// The socket handshake's `auth` (`SocketAuth`): a signed `GET /socket` with an empty body, made anew on every connect.
+pub fn sign_socket(engine: &Engine, timestamp_ms: u64) -> Result<Value, EngineError> {
+    let instance = engine.identity().ok_or(EngineError::NoIdentity)?.instance_id;
+    let digest = hex(&engine.sha256(b"")?);
+    let message = signed_request_message("GET", SOCKET_SIGNING_PATH, timestamp_ms, &digest);
+    Ok(json!({
+        "instanceId": instance,
+        "timestamp": timestamp_ms,
+        "signature": B64.encode(engine.sign(message.as_bytes())?),
+    }))
+}
+
+/// `PUT /v1/key-packages`' body: `count` new key packages (`UploadKeyPackagesRequest`).
+pub fn key_package_upload(engine: &mut Engine, count: usize) -> Result<Value, EngineError> {
+    if count == 0 || count > MAX_KEY_PACKAGES_PER_UPLOAD {
+        return Err(bad("an upload holds 1 to 50 key packages"));
+    }
+    let packages = engine.key_packages(count)?;
+    Ok(json!({
+        "keyPackages": packages
+            .iter()
+            .map(|k| json!({ "ciphersuite": CIPHERSUITE_ID, "ref": B64.encode(&k.key_package_ref), "data": B64.encode(&k.wire) }))
+            .collect::<Vec<_>>(),
+    }))
+}
+
+/// A fresh idempotency key (16 random bytes, hex), when the host gave none.
+fn idempotency_key(engine: &Engine, given: Option<&str>) -> Result<String, EngineError> {
+    match given {
+        Some(k) if !k.is_empty() && k.len() <= 128 => Ok(k.to_string()),
+        Some(_) => Err(bad("an idempotency key is 1 to 128 characters")),
+        None => Ok(hex(&engine.random(16)?)),
+    }
+}
+
+/// The admission rule's input from the verified lists, plus what the host adds.
+pub fn admission(engine: &Engine, extra: Option<&Admission>) -> Admission {
+    let mut out = Admission::default();
+    for (account, devices) in engine.directory.trusted() {
+        out.trusted.insert(account, devices);
+    }
+    if let Some(extra) = extra {
+        for (account, devices) in &extra.trusted {
+            out.trusted
+                .entry(account.clone())
+                .or_default()
+                .extend(devices.iter().cloned());
+        }
+    }
+    out
+}
+
+/// A 1:1 conversation with `peer`, ready to post (`POST /v1/conversations`). `claimed` is the answer to
+/// `POST /v1/key-packages/claim` for the verified devices of both accounts (`ClaimedKeyPackage[]`). Each key package
+/// is added only when it names the instance it was claimed for and that instance is in its account's verified list
+/// with that key; one that is not is left out (`refused`). The group's first commit stays pending until the server
+/// answers: `created: true` → `mergePending`; `created: false` (the conversation already existed) → `deleteGroup`,
+/// then join the existing one.
+pub fn prepare_direct(
+    engine: &mut Engine,
+    peer: &str,
+    claimed: &[Value],
+    conversation_key: Option<&str>,
+    commit_key: Option<&str>,
+) -> Result<Value, EngineError> {
+    let me = engine.identity().ok_or(EngineError::NoIdentity)?;
+    if peer.is_empty() || peer == me.account_id {
+        return Err(bad("a 1:1 conversation names another account"));
+    }
+    let mut add: Vec<Vec<u8>> = vec![];
+    let mut added: Vec<Value> = vec![];
+    let mut recipients: Vec<String> = vec![];
+    let mut refused: Vec<String> = vec![];
+    for item in claimed {
+        let instance = item
+            .get("instanceId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| bad("a claimed key package names its instanceId"))?;
+        let data = item
+            .get("data")
+            .and_then(Value::as_str)
+            .and_then(|d| B64.decode(d).ok())
+            .ok_or_else(|| bad("a claimed key package's data is base64"))?;
+        let ok = match engine.key_package_identity(&data) {
+            Ok(leaf) => {
+                leaf.instance_id == instance
+                    && (leaf.account_id == peer || leaf.account_id == me.account_id)
+                    && leaf.instance_id != me.instance_id
+                    && engine.directory.verifies(&leaf)
+                    && !recipients.contains(&leaf.instance_id)
+            }
+            Err(_) => false,
+        };
+        if !ok {
+            refused.push(instance.to_string());
+            continue;
+        }
+        let leaf = engine.key_package_identity(&data)?;
+        added.push(json!({ "instanceId": leaf.instance_id, "accountId": leaf.account_id }));
+        recipients.push(leaf.instance_id);
+        add.push(data);
+    }
+    let group_id = engine.random(16)?;
+    engine.create_group(&group_id)?;
+    let mut request = json!({
+        "kind": "dm",
+        "mlsGroupId": B64.encode(&group_id),
+        "memberAccountIds": [peer],
+        "idempotencyKey": idempotency_key(engine, conversation_key)?,
+    });
+    let mut group_info = Value::Null;
+    if add.is_empty() {
+        // Nobody to add yet (the peer has no device with a key package): the group starts with this leaf alone, and its
+        // epoch-0 GroupInfo is published (`PUT /v1/conversations/:id/group-info`) so their devices join by external commit.
+        group_info = Value::String(B64.encode(engine.group_info(&group_id)?));
+    } else {
+        let out = engine.commit(&group_id, &add, &[])?;
+        let mut commit = json!({
+            "newEpoch": out.epoch + 1,
+            "kind": "member",
+            "addedLeaves": added,
+            "removedLeaves": [],
+            "groupInfo": B64.encode(&out.group_info),
+        });
+        if let Some(welcome) = &out.welcome {
+            commit["welcome"] = json!({ "payload": B64.encode(welcome), "recipients": recipients });
+        }
+        request["initialCommit"] = json!({
+            "idempotencyKey": idempotency_key(engine, commit_key)?,
+            "kind": "mls_commit",
+            "epoch": out.epoch,
+            "payload": B64.encode(&out.commit),
+            "commit": commit,
+        });
+    }
+    Ok(json!({
+        "groupId": B64.encode(&group_id),
+        "request": request,
+        "groupInfo": group_info,
+        "refused": refused,
+    }))
+}
+
+/// A private channel's conversation, ready to post (`POST /v1/conversations` with `kind: "channel"`): a new channel group
+/// naming `channel_id` and `admins` (this device's account among them), with a claimed key package of every verified
+/// device of the admins but this one. As [`prepare_direct`], each package is added only when it names the instance it
+/// was claimed for, belongs to an admin and is in that account's verified list; the first commit stays pending until
+/// the server answers. Followers are never added here: approved, their devices join by external commit.
+pub fn prepare_channel(
+    engine: &mut Engine,
+    channel_id: &str,
+    admins: &[String],
+    claimed: &[Value],
+    conversation_key: Option<&str>,
+    commit_key: Option<&str>,
+) -> Result<Value, EngineError> {
+    let me = engine.identity().ok_or(EngineError::NoIdentity)?;
+    let channel = ChannelInfo::new(channel_id, admins)?;
+    if !channel.is_admin(&me.account_id) {
+        return Err(EngineError::Forbidden("only an admin creates a channel".into()));
+    }
+    let mut add: Vec<Vec<u8>> = vec![];
+    let mut added: Vec<Value> = vec![];
+    let mut recipients: Vec<String> = vec![];
+    let mut refused: Vec<String> = vec![];
+    for item in claimed {
+        let instance = item
+            .get("instanceId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| bad("a claimed key package names its instanceId"))?;
+        let data = item
+            .get("data")
+            .and_then(Value::as_str)
+            .and_then(|d| B64.decode(d).ok())
+            .ok_or_else(|| bad("a claimed key package's data is base64"))?;
+        let leaf = engine.key_package_identity(&data).ok().filter(|leaf| {
+            leaf.instance_id == instance
+                && channel.is_admin(&leaf.account_id)
+                && leaf.instance_id != me.instance_id
+                && engine.directory.verifies(leaf)
+                && !recipients.contains(&leaf.instance_id)
+        });
+        let Some(leaf) = leaf else {
+            refused.push(instance.to_string());
+            continue;
+        };
+        added.push(json!({ "instanceId": leaf.instance_id, "accountId": leaf.account_id }));
+        recipients.push(leaf.instance_id);
+        add.push(data);
+    }
+    let group_id = engine.random(16)?;
+    engine.create_channel(&group_id, &channel)?;
+    let others: Vec<&String> = channel.admins.iter().filter(|a| **a != me.account_id).collect();
+    let mut request = json!({
+        "kind": "channel",
+        "mlsGroupId": B64.encode(&group_id),
+        "memberAccountIds": others,
+        "idempotencyKey": idempotency_key(engine, conversation_key)?,
+    });
+    let mut group_info = Value::Null;
+    if add.is_empty() {
+        group_info = Value::String(B64.encode(engine.group_info(&group_id)?));
+    } else {
+        let out = engine.commit(&group_id, &add, &[])?;
+        let mut commit = json!({
+            "newEpoch": out.epoch + 1,
+            "kind": "member",
+            "addedLeaves": added,
+            "removedLeaves": [],
+            "groupInfo": B64.encode(&out.group_info),
+        });
+        if let Some(welcome) = &out.welcome {
+            commit["welcome"] = json!({ "payload": B64.encode(welcome), "recipients": recipients });
+        }
+        request["initialCommit"] = json!({
+            "idempotencyKey": idempotency_key(engine, commit_key)?,
+            "kind": "mls_commit",
+            "epoch": out.epoch,
+            "payload": B64.encode(&out.commit),
+            "commit": commit,
+        });
+    }
+    Ok(json!({
+        "groupId": B64.encode(&group_id),
+        "request": request,
+        "groupInfo": group_info,
+        "refused": refused,
+    }))
+}
+
+/// An admin's commit writing `admins` into the channel's extension, ready to post (`POST /v1/conversations/:id/events`);
+/// pending until the server answers (`mergePending`, or `clearPending` on `epoch_conflict`).
+pub fn channel_admins_commit(
+    engine: &mut Engine,
+    group_id: &[u8],
+    admins: &[String],
+    key: Option<&str>,
+) -> Result<Value, EngineError> {
+    let out = engine.set_channel_admins(group_id, admins)?;
+    Ok(json!({
+        "idempotencyKey": idempotency_key(engine, key)?,
+        "kind": "mls_commit",
+        "epoch": out.epoch,
+        "payload": B64.encode(&out.commit),
+        "commit": {
+            "newEpoch": out.epoch + 1,
+            "kind": "member",
+            "addedLeaves": [],
+            "removedLeaves": [],
+            "groupInfo": B64.encode(&out.group_info),
+        },
+    }))
+}
+
+/// What the engine knows of a channel group: `{channelId, admins, admin, dropped}` (`admin`: this device's account is
+/// one), or `null` for a conversation that is no channel.
+pub fn channel_info(engine: &Engine, group_id: &[u8]) -> Result<Value, EngineError> {
+    let me = engine.identity().ok_or(EngineError::NoIdentity)?;
+    Ok(match engine.channel(group_id)? {
+        None => Value::Null,
+        Some(c) => json!({
+            "channelId": c.channel_id,
+            "admins": c.admins,
+            "admin": c.is_admin(&me.account_id),
+            "dropped": engine.channel_dropped(group_id),
+        }),
+    })
+}
+
+/// Joins an existing conversation from its stored GroupInfo (`GET /v1/conversations/:id/group-info`) by external
+/// commit: every leaf of its tree must be a verified device first. A device that already holds a leaf under its key
+/// (it lost its state) resyncs. Answers the group id and the event to post (`POST /v1/conversations/:id/events`); the
+/// join stays pending until the server answers (`mergePending`, or `clearPending` on `epoch_conflict`).
+pub fn join_group(engine: &mut Engine, group_info: &[u8], key: Option<&str>) -> Result<Value, EngineError> {
+    let me = engine.identity().ok_or(EngineError::NoIdentity)?;
+    let (_, _, leaves) = engine.group_info_leaves(group_info)?;
+    let unverified = engine.directory.unverified(&leaves);
+    if !unverified.is_empty() {
+        return Err(EngineError::Unverified(unverified));
+    }
+    let resync = leaves.iter().any(|l| l.signature_public_key == me.signing_public_key);
+    let (group_id, out) = engine.join_external(group_info, resync)?;
+    let mut commit = json!({
+        "newEpoch": out.epoch + 1,
+        "kind": if resync { "resync" } else { "external" },
+        "addedLeaves": [{ "instanceId": me.instance_id, "accountId": me.account_id }],
+        "removedLeaves": [],
+        "groupInfo": B64.encode(&out.group_info),
+    });
+    if resync {
+        commit["removedLeaves"] = json!([me.instance_id]);
+    }
+    Ok(json!({
+        "groupId": B64.encode(&group_id),
+        "event": {
+            "idempotencyKey": idempotency_key(engine, key)?,
+            "kind": "mls_commit",
+            "epoch": out.epoch,
+            "payload": B64.encode(&out.commit),
+            "commit": commit,
+        },
+    }))
+}
+
+/// One application message for the group, ready to post: refused with `unverified` while a member's device is not in
+/// a verified list (look its account up and seal again).
+pub fn seal(engine: &mut Engine, group_id: &[u8], plaintext: &[u8], key: Option<&str>) -> Result<Value, EngineError> {
+    if let Some(channel) = engine.channel(group_id)? {
+        let me = engine.identity().ok_or(EngineError::NoIdentity)?;
+        if !channel.is_admin(&me.account_id) && !is_reaction(plaintext) {
+            return Err(EngineError::Forbidden("a follower sends only reactions".into()));
+        }
+    }
+    let members = engine.members(group_id)?;
+    let unverified = engine.directory.unverified(&members);
+    if !unverified.is_empty() {
+        return Err(EngineError::Unverified(unverified));
+    }
+    let epoch = engine.epoch(group_id)?;
+    let ciphertext = engine.encrypt(group_id, plaintext)?;
+    Ok(json!({
+        "idempotencyKey": idempotency_key(engine, key)?,
+        "kind": "app_message",
+        "epoch": epoch,
+        "payload": B64.encode(&ciphertext),
+    }))
+}
+
+fn sender_json(leaf: &Leaf) -> Value {
+    json!({ "leafIndex": leaf.leaf_index, "accountId": leaf.account_id, "instanceId": leaf.instance_id })
+}
+
+/// One event of the sync stream (`SyncDelivery.event`, a `ConversationEvent`) for the group `group_id` (the
+/// conversation's `mlsGroupId`). Answers what it was:
+///
+/// - `{kind: "joined", groupId, unverified}`: a Welcome let this device in; `unverified` names accounts whose leaves the
+///   verified lists do not hold yet (look them up: sealing waits for them);
+/// - `{kind: "application", epoch, text?, plaintext, sender, message?}`: a message (`message` is the decoded app message
+///   when the text is JSON);
+/// - `{kind: "commit", epoch, removedSelf}`, `{kind: "proposal", epoch}`;
+/// - `{kind: "dropped", epoch, sender}`: a channel's message from a non-admin that is not a reaction, thrown away;
+/// - `{kind: "control", control}`: the server's own event;
+/// - `{kind: "own"}`: this device's own event coming back (already applied when it was accepted).
+///
+/// A message from a future epoch is the `future_epoch` error: keep it and open it after the events before it.
+pub fn open(
+    engine: &mut Engine,
+    group_id: Option<&[u8]>,
+    event: &Value,
+    extra: Option<&Admission>,
+) -> Result<Value, EngineError> {
+    let kind = event
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("an event names its kind"))?;
+    let payload = event
+        .get("payload")
+        .and_then(Value::as_str)
+        .and_then(|p| B64.decode(p).ok())
+        .ok_or_else(|| bad("an event's payload is base64"))?;
+    if kind == "control" {
+        let control: Value = serde_json::from_slice(&payload).map_err(|_| bad("a control payload is JSON"))?;
+        return Ok(json!({ "kind": "control", "control": control }));
+    }
+    let me = engine.identity().ok_or(EngineError::NoIdentity)?;
+    if kind != "mls_welcome" && event.get("senderInstanceId").and_then(Value::as_str) == Some(me.instance_id.as_str()) {
+        return Ok(json!({ "kind": "own" }));
+    }
+    if kind == "mls_welcome" {
+        let joined = engine.join_welcome(&payload)?;
+        if let Some(expected) = group_id {
+            if expected != joined.as_slice() {
+                engine.delete_group(&joined)?;
+                return Err(EngineError::Decrypt("the Welcome is for another group".into()));
+            }
+        }
+        let members = engine.members(&joined)?;
+        return Ok(json!({
+            "kind": "joined",
+            "groupId": B64.encode(&joined),
+            "unverified": engine.directory.unverified(&members),
+        }));
+    }
+    let group_id = group_id.ok_or_else(|| bad("a group event needs the conversation's groupId"))?;
+    let rule = admission(engine, extra);
+    Ok(match engine.process(group_id, &payload, Some(&rule))? {
+        Processed::Application {
+            plaintext,
+            epoch,
+            sender,
+        } => {
+            let text = String::from_utf8(plaintext.clone()).ok();
+            let message = text
+                .as_deref()
+                .and_then(|t| serde_json::from_str::<Value>(t).ok())
+                .filter(Value::is_object);
+            json!({
+                "kind": "application",
+                "epoch": epoch,
+                "plaintext": B64.encode(&plaintext),
+                "text": text,
+                "sender": sender.as_ref().map(sender_json),
+                "message": message,
+            })
+        }
+        Processed::Commit { epoch, removed_self } => {
+            json!({ "kind": "commit", "epoch": epoch, "removedSelf": removed_self })
+        }
+        Processed::Proposal { epoch } => json!({ "kind": "proposal", "epoch": epoch }),
+        Processed::Dropped { epoch, sender } => {
+            json!({ "kind": "dropped", "epoch": epoch, "sender": sender.as_ref().map(sender_json) })
+        }
+    })
+}

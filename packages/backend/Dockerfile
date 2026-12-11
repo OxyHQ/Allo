@@ -8,12 +8,14 @@
 # ship one. Bun exposes `globalThis.crypto` everywhere, so @oxy.so/core's
 # RN-only getRandomValues polyfill is never installed.
 #
-# Two stages. `deps` installs the backend's PRODUCTION dependency closure and
-# nothing else; `runtime` is a fresh base holding that node_modules plus the
-# TypeScript sources bun runs. No dev dependency, no SDK workspace (@allo/core,
+# Three stages. `kt` compiles `allo-kt`, the Key Transparency directory the
+# server runs as its child process (ADR 0003, 3.2); `deps` installs the
+# backend's PRODUCTION dependency closure and nothing else; `runtime` is a fresh
+# base holding that node_modules, the TypeScript sources bun runs and the one
+# `allo-kt` binary. No dev dependency, no SDK workspace (@allo/core,
 # @allo/react), no frontend package and no compiler reaches the runtime image.
 #
-# There is no build stage because nothing is built. Bun runs the backend's
+# There is no TypeScript build stage because nothing is built. Bun runs the backend's
 # TypeScript directly, and it loads @allo/shared-types from its SOURCE: the
 # backend tsconfig maps `@allo/shared-types` to `../shared-types/src`, and bun
 # honours tsconfig `paths` at runtime (measured: the server boots with
@@ -23,6 +25,32 @@
 # selected), and the shared-types `dist/` it built by hand was shadowed by
 # `paths`. CI's image smoke boots this image, so a change that makes the
 # runtime need a build output fails there.
+
+# `allo-kt` (packages/engine/kt): Meta's akd over each account's device list,
+# compiled for musl on the Rust toolchain the Engine and backend workflows pin
+# (1.100.1), so the binary is static and runs on the bun alpine runtime as is.
+# Pinned like the bun base: the multi-arch index digest of the tag (linux/amd64 +
+# linux/arm64), resolved 2026-12-11; a bump needs a new digest and a re-review
+# (`reviewed-image.py pin`), and bump-base-digests.yml proposes those bumps.
+#
+# Only what cargo needs to build that one crate of the engine's workspace is in
+# the context (.dockerignore): the workspace manifest, its lockfile, `kt/` and
+# `xtask/` (a member, so the workspace loads). The engine's own sources never
+# enter the image build; its two declared targets are empty stand-ins here,
+# which `cargo build -p allo-kt` never compiles. `--locked` uses the committed
+# Cargo.lock verbatim. The release profile is the workspace's (LTO, stripped).
+FROM rust:1.100.1-alpine3.23@sha256:b9b9d6f45c5f82e9e4fa064028381e9fda9092f38dd880f90d5471355b4711ee AS kt
+
+WORKDIR /engine
+
+COPY packages/engine/Cargo.toml packages/engine/Cargo.lock ./
+COPY packages/engine/kt ./kt/
+COPY packages/engine/xtask ./xtask/
+RUN mkdir -p src/bin \
+    && : > src/lib.rs \
+    && : > src/bin/bench.rs \
+    && cargo build -p allo-kt --release --locked \
+    && install -m 0755 target/release/allo-kt /allo-kt
 
 # The bun that wrote bun.lock: the tag must equal the root package.json
 # `packageManager`, which CI's setup-bun reads. `bun run check:bun-pin` (CI lint
@@ -53,6 +81,7 @@ COPY packages/shared-types/package.json ./packages/shared-types/
 COPY packages/core/package.json ./packages/core/
 COPY packages/react/package.json ./packages/react/
 COPY packages/frontend/package.json ./packages/frontend/
+COPY packages/engine/package.json ./packages/engine/
 
 # The root manifest's `patchedDependencies` is read and RESOLVED before --filter
 # narrows anything, so every patch file it names must exist even when the patched
@@ -103,6 +132,12 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY packages/contracts ./packages/contracts/
 COPY packages/shared-types ./packages/shared-types/
 COPY packages/backend ./packages/backend/
+
+# The Key Transparency directory, outside /app and owned by root like the rest:
+# `ktProcess.ts` spawns `ALLO_KT_BIN serve`. It stays idle unless the task has
+# ALLO_KT_VRF_KEY and ALLO_KT_SIGNING_KEY (the deploy wires both from SSM).
+COPY --from=kt /allo-kt /usr/local/bin/allo-kt
+ENV ALLO_KT_BIN=/usr/local/bin/allo-kt
 
 EXPOSE 8080
 

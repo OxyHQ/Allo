@@ -35,7 +35,7 @@ export type InstanceRecord = z.infer<typeof instanceRecordSchema>;
 
 export const conversationRecordSchema = z.object({
   id: z.string(),
-  kind: z.enum(['dm', 'group']),
+  kind: z.enum(['dm', 'group', 'channel']),
   appId: z.string(),
   mlsGroupId: b64,
   createdByAccountId: z.string(),

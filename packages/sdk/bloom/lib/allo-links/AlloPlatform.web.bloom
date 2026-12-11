@@ -1,0 +1,4 @@
+// The web: a link into Allo opens Allo's web app (`openInAllo`); a page has no installed app to hand it to.
+
+/// Whether this platform opens Allo's app before its web app.
+public let ALLO_OPENS_APP = false

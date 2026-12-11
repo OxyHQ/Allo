@@ -30,6 +30,9 @@ export const STATUS_BY_CODE: Readonly<Record<AlloErrorCode, number>> = {
   transfer_key_missing: 409,
   backup_not_found: 404,
   rate_limited: 429,
+  handle_taken: 409,
+  gone: 410,
+  channel_full: 409,
   unavailable: 503,
   internal: 500,
 };

@@ -1,0 +1,109 @@
+{
+  "allo": {
+    "send": {
+      "search": "Pesquisar",
+      "failed": "Não foi possível carregar as pessoas",
+      "retry": "Tentar novamente",
+      "nobody": "Pesquise alguém para enviar isto",
+      "noResults": "Ninguém encontrado",
+      "message": "Escreva uma mensagem…",
+      "send": "Enviar",
+      "sendSeparately": "Enviar separadamente",
+      "notSent": "Não foi possível enviar. Tente novamente."
+    },
+    "inbox": {
+      "you": "Você",
+      "newDevice": "Um novo dispositivo começou a usar suas conversas",
+      "empty": "Nenhuma mensagem ainda",
+      "emptyHint": "As mensagens que você envia e recebe aparecem aqui, com criptografia de ponta a ponta.",
+      "title": "Chat",
+      "new": "Nova mensagem"
+    },
+    "chats": {
+      "unavailable": "As conversas ainda não estão disponíveis",
+      "unavailableHint": "O Allo não conseguiu iniciar suas conversas aqui. Tente novamente em instantes."
+    },
+    "get": {
+      "title": "Baixar o Allo",
+      "hint": "Suas conversas, chamadas e mais, no app do Allo."
+    },
+    "conversation": {
+      "missing": "Esta conversa não está aqui",
+      "missingHint": "Ela pode ter sido removida ou pertencer a outra conta."
+    },
+    "new": {
+      "nobody": "Pesquise alguém para escrever",
+      "noDevice": "{name} ainda não está no Allo."
+    },
+    "web": {
+      "title": "Suas conversas abrem no Allo",
+      "hint": "As conversas têm criptografia de ponta a ponta. Na web, por enquanto, elas abrem no Allo; em breve estarão aqui.",
+      "open": "Abrir o Allo"
+    },
+    "handoff": {
+      "title": "Suas conversas estão no Allo",
+      "hint": "O Allo está neste telefone, então suas conversas abrem lá."
+    },
+    "channels": {
+      "title": "Canais",
+      "tabFollowing": "Seguindo",
+      "tabDiscover": "Descobrir",
+      "search": "Pesquisar canais",
+      "loadFailed": "Não foi possível carregar os canais",
+      "discoverEmpty": "Nenhum canal ainda",
+      "noResults": "Nenhum canal encontrado",
+      "followingEmpty": "Você ainda não segue nenhum canal",
+      "followingEmptyDesc": "Os canais que você segue aparecem aqui. Encontre alguns em Descobrir.",
+      "followers_one": "{{count}} seguidor",
+      "followers_other": "{{count}} seguidores",
+      "follow": "Seguir",
+      "following": "Seguindo",
+      "requested": "Solicitado",
+      "request": "Pedir para seguir",
+      "mute": "Silenciar",
+      "unmute": "Reativar",
+      "muted": "Silenciado",
+      "react": "Reagir",
+      "edited": "Editado",
+      "video": "Vídeo",
+      "file": "Arquivo",
+      "photo": "Foto",
+      "compose": "Nova publicação",
+      "composePlaceholder": "Escreva para seus seguidores…",
+      "editPlaceholder": "Editar a publicação",
+      "addMedia": "Adicionar fotos ou vídeos",
+      "publish": "Publicar",
+      "failed": "Algo deu errado. Tente novamente.",
+      "deleted": "Este canal foi excluído",
+      "privateTitle": "Este canal é privado",
+      "privateDesc": "As publicações têm criptografia de ponta a ponta. Peça para seguir e um administrador aprova.",
+      "requestedDesc": "Seu pedido foi enviado. Você verá as publicações quando um administrador aprovar.",
+      "feedFailed": "Não foi possível carregar as publicações",
+      "noPosts": "Nenhuma publicação ainda",
+      "notFound": "Canal não encontrado",
+      "notFoundDesc": "Ele pode ser privado, ou o link pode estar errado.",
+      "create": {
+        "title": "Novo canal",
+        "owner": "De quem é o canal",
+        "ownerHint": "Quem opera essa conta pode publicar nele.",
+        "addPicture": "Adicionar uma imagem",
+        "changePicture": "Alterar imagem",
+        "name": "Nome",
+        "namePlaceholder": "O que as pessoas vão ver",
+        "handle": "Identificador",
+        "handleRule": "De 3 a 32 letras a–z, números ou _",
+        "handleTaken": "Este identificador já está em uso",
+        "about": "Sobre",
+        "aboutPlaceholder": "O que este canal publica",
+        "kind": "Quem pode seguir",
+        "standard": "Qualquer pessoa (padrão)",
+        "private": "Pessoas que você aprova (privado)",
+        "standardDesc": "Público: qualquer pessoa pode segui-lo, encontrá-lo em Descobrir e lê-lo na web pelo seu link.",
+        "privateDesc": "Criptografado de ponta a ponta: só os seguidores que você aprova podem lê-lo, nunca na web, no máximo 2.000 seguidores.",
+        "privateUnavailable": "Canais privados precisam dos chats criptografados do Allo neste dispositivo, por isso não podem ser criados aqui.",
+        "privateFailed": "Não foi possível preparar o canal privado neste dispositivo. Tente novamente.",
+        "submit": "Criar canal"
+      }
+    }
+  }
+}

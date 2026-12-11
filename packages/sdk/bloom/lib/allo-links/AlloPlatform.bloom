@@ -1,0 +1,4 @@
+// Android and iOS: a link into Allo tries the installed app first (`openInAllo`).
+
+/// Whether this platform opens Allo's app before its web app.
+public let ALLO_OPENS_APP = true

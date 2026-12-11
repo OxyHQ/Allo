@@ -1,0 +1,1157 @@
+// `AlloChat`: this app installation as a device of the person's Allo chats (ADR 0003): sign in with Oxy and chat at once.
+//
+//     let chat = AlloChat(host: AlloChatHost(accountId: id, apiURL: ALLO_API_URL, platform: "android",
+//       deviceName: "Mention en Pixel", authorization: { await account.authorization() },
+//       appAssertion: { await account.appAssertion()?.assertion }))
+//     .task { _ = await chat.start() }                    // registers the device the first time, silently
+//     let outcome = await chat.send("look https://mention.earth/p/1", to: personId)   // .sent, or .noDevice: hand Allo a link
+//     ForEach(chat.alerts) { alert in ... chat.remove(alert) }   // "Mention en Pixel empezó a usar tus chats" · Quitar
+//
+// What it does, with the engine (`MlsEngine`, the Rust OpenMLS core) holding every key:
+//
+// - **The device**: the first start makes the device's keys, registers them (`POST /v1/devices`, the Oxy session and the
+//   app's Oxy assertion: no PIN, no approval) and uploads key packages. The engine's state, the verified device lists and
+//   this device's record of its chats are sealed (AES-256-GCM) under a storage key kept in a `SecretVault`
+//   (`allo.<accountId>`); only the sealed bytes reach `KeyValueStore`.
+// - **Trust**: every device it encrypts to is checked against Key Transparency first (`GET /v1/kt/epoch`, then the
+//   lookup proof of each account), never the server's word. A new device of the person's own account seen in their
+//   verified list after the first look is an alert, with Quitar (`DELETE /v1/instances/:id`).
+// - **Sending**: a 1:1 conversation with every verified device of both people, created when there is none, joined by
+//   external commit when this device is not in it yet, then the message, sealed.
+// - **Receiving**: the sync stream (`GET /v1/sync`), opened in order and acked; the socket (`/v1`, its handshake signed by
+//   the device on every connect) nudges it and says when a device of the account appeared.
+// - **Private channels** (ADR 0004, 5): a `channel` conversation whose group holds every verified device of its admins and
+//   of each approved follower. An admin creates it (`createChannel`), publishes (`publish`) and writes Oxy's admins into it
+//   (`syncChannelAdmins`); an approved follower's device joins by itself (`joinChannel`); anyone in it reacts (`react`).
+//   The engine refuses a follower's post and drops one that arrives anyway. Channels stay out of `conversations` (the
+//   inbox): they are `channels`.
+//
+// The host hands in its session as functions (`AlloChatHost`), so the SDK never holds an Oxy token; requests go through an
+// `AlloTransport` (HTTP by default; a test hands its own server).
+
+import AlloShare
+import MlsEngine
+
+/// Allo's API in production.
+public let ALLO_API_URL = "https://api.allo.you"
+/// Key packages kept on the server for this device; topped up below the low mark.
+public let ALLO_KEY_PACKAGE_TARGET = 20
+public let ALLO_KEY_PACKAGE_LOW = 8
+/// Messages kept per conversation on this device.
+public let ALLO_MESSAGES_KEPT = 200
+/// Oxy's application ids of the first-party apps (ADR 0003): what a device alert names.
+public let ALLO_APP_ALLO = "6a2f851751b784a86fd0e92b"
+public let ALLO_APP_MENTION = "6a2f851751b784a86fd0e916"
+
+/// What the host gives: the account, where Allo's API is, the session as functions, and what this device is called.
+public struct AlloChatHost {
+  public let accountId: String
+  public var apiURL: String = ALLO_API_URL
+  /// `android`, `ios` or `web`.
+  public let platform: String
+  /// What the person's other devices call this one ("Mention en Pixel").
+  public let deviceName: String
+  /// The `Authorization` value of the person's Oxy session ("Bearer …"), none signed out.
+  public let authorization: () async -> String?
+  /// This app's Oxy app assertion (`X-Oxy-App-Assertion`), none when the app cannot prove itself.
+  public let appAssertion: () async -> String?
+  /// Whether this device takes the person's chat notifications (ADR 0003, 5.2's `notify`): an app beside an installed Allo says
+  /// false (`alloChatNotifiesHere()`), so they come only from Allo. No device registers for chat push yet; the push registration
+  /// reads this when it lands.
+  public var notify: Bool = true
+}
+
+/// One request to Allo's API: its method, path, query, the headers it carries and its JSON body.
+public struct AlloRequest: Equatable {
+  public let method: String
+  public let path: String
+  public let query: [String: String]
+  public let headers: [String: String]
+  public let body: JSONValue?
+}
+
+/// What came back: the status (0 when nothing answered) and the body.
+public struct AlloReply: Equatable {
+  public let status: Int
+  public let text: String
+}
+
+/// How requests reach Allo: `target` is the path and query exactly as sent (what a signature covers), `send` performs one.
+public struct AlloTransport {
+  public let target: (String, [String: String]) -> String
+  public let send: (AlloRequest) async -> AlloReply
+
+  public init(target: (String, [String: String]) -> String, send: (AlloRequest) async -> AlloReply) {
+    self.target = target
+    self.send = send
+  }
+
+  /// Bloom's HTTP client on `apiURL`.
+  public static func http(_ apiURL: String) -> AlloTransport {
+    let client = HTTPClient(baseURL: URL(string: apiURL) ?? URL(string: ALLO_API_URL)!)
+    return AlloTransport(
+      target: { path, query in alloPathOf(client.url(path, query: query).absoluteString) },
+      send: { request in await alloHTTPSend(client, request) },
+    )
+  }
+}
+
+/// The path and query of an absolute URL (`https://host/v1/sync?cursor=MA` → `/v1/sync?cursor=MA`).
+public func alloPathOf(_ url: String) -> String {
+  let halves = url.components(separatedBy: "://")
+  if halves.count < 2 {
+    return url
+  }
+  let parts = halves.dropFirst(1).joined("://").components(separatedBy: "/")
+  if parts.count < 2 {
+    return "/"
+  }
+  return "/" + parts.dropFirst(1).joined("/")
+}
+
+func alloHTTPSend(_ base: HTTPClient, _ request: AlloRequest) async -> AlloReply {
+  var client = base
+  for (name, value) in request.headers {
+    client = client.adding(header: name, value: value)
+  }
+  let method: HTTPMethod = request.method == "POST" ? .post : (request.method == "PUT" ? .put : (request.method == "DELETE" ? .delete : .get))
+  do {
+    let response = try await client.send(method, request.path, query: request.query, json: request.body)
+    return AlloReply(status: response.status, text: response.text)
+  } catch let failed as HTTPError {
+    return AlloReply(status: failed.status, text: failed.body)
+  } catch {
+    return AlloReply(status: 0, text: "")
+  }
+}
+
+/// One conversation this device is in.
+public struct AlloConversation: Codable, Equatable, Identifiable {
+  public let id: String
+  /// The MLS group (`mlsGroupId`).
+  public let groupId: String
+  /// The other person of a 1:1 conversation.
+  public let peer: String
+  /// When the last message was, epoch milliseconds.
+  public var lastAt: Double = 0.0
+  public var unread: Int = 0
+  /// The channel a private channel's conversation is (ADR 0004), empty for a chat.
+  public var channelId: String = ""
+}
+
+/// A reaction in a private channel, decrypted on this device: one per person per message (a new one replaces it).
+public struct AlloChannelReaction: Codable, Equatable {
+  public let conversationId: String
+  /// The message (its event id) reacted to.
+  public let messageId: String
+  public let account: String
+  public let key: String
+}
+
+/// One reaction and how many people chose it, as a channel's post shows it.
+public struct AlloReactionCount: Equatable {
+  public let key: String
+  public let count: Int
+}
+
+/// One message, as this device shows it.
+public struct AlloMessage: Codable, Equatable, Identifiable {
+  /// The server's event id, or the idempotency key while it is on its way.
+  public let id: String
+  public let conversationId: String
+  /// The account that sent it.
+  public let sender: String
+  public let text: String
+  /// Epoch milliseconds.
+  public let at: Double
+  public var pending: Bool = false
+}
+
+/// A device that appeared on the person's account, seen in their verified list: shown until Quitar or dismissed.
+public struct AlloDeviceAlert: Codable, Equatable, Identifiable {
+  /// The device's id.
+  public let id: String
+  /// The Oxy application it is.
+  public let app: String
+  public let platform: String
+  /// Its name when the socket told it ("Mention en Pixel"), else empty.
+  public var name: String = ""
+}
+
+/// Where the chat is.
+public enum AlloChatPhase: Equatable {
+  case idle
+  case starting
+  case ready
+  /// It cannot be a device now (signed out, no assertion, refused): the reason.
+  case unavailable(String)
+}
+
+/// What this device keeps of its chats, sealed with the engine's state.
+struct AlloChatRecord: Codable, Equatable {
+  var cursor: String = "MA"
+  var conversations: [AlloConversation] = []
+  var messages: [AlloMessage] = []
+  var alerts: [AlloDeviceAlert] = []
+  var reactions: [AlloChannelReaction] = []
+}
+
+/// Where the sealed state is kept between launches (only sealed bytes).
+struct AlloSealedState: Codable, Equatable {
+  let sealed: String
+}
+
+/// A failure of one step, with Allo's error code or the engine's.
+struct AlloStepError: Equatable {
+  let code: String
+}
+
+/// Standard base64 of a base64url text (the engine reads standard base64).
+public func alloStandardBase64(_ url: String) -> String {
+  var out = url.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+  while out.count % 4 != 0 {
+    out = out + "="
+  }
+  return out
+}
+
+/// The name of the app a device is, for an alert.
+public func alloAppName(_ app: String) -> String {
+  if app == ALLO_APP_MENTION { return "Mention" }
+  if app == ALLO_APP_ALLO { return "Allo" }
+  return "Allo"
+}
+
+@Observable
+@MainActor
+public final class AlloChat {
+  public private(set) var phase: AlloChatPhase = AlloChatPhase.idle
+  /// The conversations this device is in, the latest first (chats only; private channels are `channels`).
+  public private(set) var conversations: [AlloConversation] = []
+  /// The private channels this device is in (ADR 0004), the latest first.
+  public private(set) var channels: [AlloConversation] = []
+  /// Every message this device holds, oldest first (`thread(_:)` for one conversation).
+  public private(set) var messages: [AlloMessage] = []
+  /// Devices that appeared on the account since this device first looked.
+  public private(set) var alerts: [AlloDeviceAlert] = []
+  /// This device's id once registered.
+  public private(set) var deviceId: String? = none
+
+  @ObservationIgnored let host: AlloChatHost
+  @ObservationIgnored let transport: AlloTransport
+  @ObservationIgnored let store: KeyValueStore
+  @ObservationIgnored let vault: SecretVault
+  /// A test's fixed signing key (base64 secret, public), so its Key Transparency answers can be made ahead.
+  @ObservationIgnored let fixedKey: (String, String)?
+  @ObservationIgnored var engine: MlsEngine? = none
+  @ObservationIgnored var storageKey: String = ""
+  @ObservationIgnored var record = AlloChatRecord()
+  @ObservationIgnored var starting: Task<Bool>? = none
+  @ObservationIgnored var syncing = false
+  @ObservationIgnored var syncAgain = false
+  @ObservationIgnored var trustedEpoch = 0
+  @ObservationIgnored var names: [String: String] = [:]
+
+  public init(host: AlloChatHost, transport: AlloTransport? = none, store: KeyValueStore = KeyValueStore(name: "allo.chat"), fixedKey: (String, String)? = none) {
+    self.host = host
+    self.transport = transport ?? AlloTransport.http(host.apiURL)
+    self.store = store
+    self.vault = SecretVault(name: "allo.\(host.accountId)")
+    self.fixedKey = fixedKey
+  }
+
+  /// The account this device belongs to.
+  public var accountId: String {
+    self.host.accountId
+  }
+
+  /// The messages of one conversation, oldest first.
+  public func thread(_ conversationId: String) -> [AlloMessage] {
+    self.messages.filter { $0.conversationId == conversationId }
+  }
+
+  /// The conversation with `person`, when this device is in one.
+  public func conversation(with person: String) -> AlloConversation? {
+    self.conversations.first { $0.peer == person }
+  }
+
+  // MARK: Start
+
+  /// Makes this installation a device of the account, once: the saved state opened, or the device registered. True when
+  /// it can chat. A second call waits for the first.
+  public func start() async -> Bool {
+    if self.phase == AlloChatPhase.ready {
+      return true
+    }
+    if let running = self.starting {
+      return (try? await running.value()) ?? false
+    }
+    let run = Task.run { _ in await self.boot() }
+    self.starting = run
+    let ok = (try? await run.value()) ?? false
+    self.starting = none
+    return ok
+  }
+
+  func boot() async -> Bool {
+    self.phase = AlloChatPhase.starting
+    do {
+      let engine = try await self.openEngine()
+      self.engine = engine
+      if self.deviceId == none {
+        try await self.register(engine)
+      }
+      await self.topUpKeyPackages()
+      self.phase = AlloChatPhase.ready
+      await self.checkOwnDevices()
+      await self.sync()
+      return true
+    } catch let failure as AlloStepError {
+      self.phase = AlloChatPhase.unavailable(failure.code)
+    } catch let failure as MlsEngineError {
+      self.phase = AlloChatPhase.unavailable(failure.code)
+    } catch {
+      self.phase = AlloChatPhase.unavailable("failed")
+    }
+    return false
+  }
+
+  /// The engine from the sealed state, or a new one; the storage key from the vault, or a new one kept there.
+  func openEngine() async throws -> MlsEngine {
+    var key = try await self.vault.get("storage-key")
+    if key == none {
+      let fresh = SecureRandom.bytes(32)
+      try await self.vault.put(fresh, for: "storage-key", policy: .thisDeviceOnly)
+      key = fresh
+    }
+    self.storageKey = alloStandardBase64(base64URLEncoded(key ?? []))
+    let engine = try await MlsEngine.create()
+    if let saved = self.store.value(AlloSealedState.self, for: self.host.accountId) {
+      do {
+        try await engine.restoreSealed(storageKey: self.storageKey, sealed: saved.sealed)
+        let text = try await engine.appData()
+        if !text.isEmpty {
+          self.record = try JSON.decode(AlloChatRecord.self, from: text)
+        }
+        self.deviceId = try await self.identityOf(engine)
+        self.publish()
+      } catch {
+        // A state that no longer opens (its key gone with the app's data): start as a new device.
+        self.store.remove(self.host.accountId)
+        return try await MlsEngine.create()
+      }
+    }
+    return engine
+  }
+
+  /// The instance id the engine holds, none before registration.
+  func identityOf(_ engine: MlsEngine) async throws -> String? {
+    let headers = try? await engine.signRequest(method: "GET", target: "/", timestampMs: 0)
+    return headers?["X-Allo-Instance"]
+  }
+
+  /// `POST /v1/devices` with the Oxy session and the app's assertion, then the identity the server named.
+  func register(_ engine: MlsEngine) async throws {
+    var signing = ""
+    var transfer = ""
+    if let fixed = self.fixedKey {
+      signing = fixed.1
+      transfer = (try await engine.prepareDevice()).transferPublicKey
+    } else {
+      let keys = try await engine.prepareDevice()
+      signing = keys.signingPublicKey
+      transfer = keys.transferPublicKey
+    }
+    try await self.save()
+    guard let bearer = await self.host.authorization() else {
+      throw AlloStepError(code: "signed_out")
+    }
+    guard let assertion = await self.host.appAssertion() else {
+      throw AlloStepError(code: "no_app_assertion")
+    }
+    let body = jsonObject([
+      "platform": String.encode(self.host.platform),
+      "displayName": String.encode(self.host.deviceName),
+      "signingPublicKey": String.encode(signing),
+      "transferPublicKey": String.encode(transfer),
+    ])
+    let reply = await self.transport.send(AlloRequest(method: "POST", path: "/v1/devices", query: [:], headers: ["authorization": bearer, "X-Oxy-App-Assertion": assertion], body: body))
+    let answer = try self.answer(reply)
+    guard let id = answer["device"]?["id"]?.string else {
+      throw AlloStepError(code: "invalid_answer")
+    }
+    let _ = try await engine.createIdentity(accountId: self.host.accountId, instanceId: id, signingKey: self.fixedKey)
+    self.deviceId = id
+    try await self.save()
+  }
+
+  /// The JSON of a 2xx answer, or Allo's error code thrown.
+  func answer(_ reply: AlloReply) throws -> JSONValue {
+    if reply.status >= 200 && reply.status <= 299 {
+      if reply.text.isEmpty {
+        return JSONValue.null
+      }
+      return JSON.parse(reply.text)
+    }
+    if reply.status == 0 {
+      throw AlloStepError(code: "unreachable")
+    }
+    var code = "status_\(reply.status)"
+    if !reply.text.isEmpty {
+      if let named = (try? JSON.parse(reply.text))?["error"]?["code"]?.string {
+        code = named
+      }
+    }
+    throw AlloStepError(code: code)
+  }
+
+  /// One instance-signed request: the Oxy bearer and the device's signature over the exact target and body.
+  func signed(_ method: String, _ path: String, query: [String: String] = [:], body: JSONValue? = none) async throws -> JSONValue {
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    guard let bearer = await self.host.authorization() else {
+      throw AlloStepError(code: "signed_out")
+    }
+    let target = self.transport.target(path, query)
+    let text = body.map { JSON.stringify($0) } ?? ""
+    let now = Int(Date.now.millisecondsSince1970.floor())
+    var headers = try await engine.signRequest(method: method, target: target, timestampMs: now, body: text)
+    headers["authorization"] = bearer
+    let reply = await self.transport.send(AlloRequest(method: method, path: path, query: query, headers: headers, body: body))
+    do {
+      return try self.answer(reply)
+    } catch let failure as AlloStepError {
+      if failure.code == "instance_revoked" {
+        await self.forgetDevice()
+      }
+      throw failure
+    }
+  }
+
+  /// An Oxy-session request (the Key Transparency reads, a device's removal).
+  func plain(_ method: String, _ path: String) async throws -> JSONValue {
+    guard let bearer = await self.host.authorization() else {
+      throw AlloStepError(code: "signed_out")
+    }
+    return try self.answer(await self.transport.send(AlloRequest(method: method, path: path, query: [:], headers: ["authorization": bearer], body: none)))
+  }
+
+  /// This device was removed (from another device, or the Oxy session): its keys and chats go, and the next start
+  /// registers a new device.
+  func forgetDevice() async {
+    self.store.remove(self.host.accountId)
+    let _ = try? await self.vault.wipe()
+    self.engine = none
+    self.deviceId = none
+    self.record = AlloChatRecord()
+    self.publish()
+    self.phase = AlloChatPhase.unavailable("removed")
+  }
+
+  /// The engine's state and this device's record, sealed, kept.
+  func save() async throws {
+    guard let engine = self.engine else {
+      return
+    }
+    try await engine.setAppData(JSON.encode(AlloChatRecord.self, self.record))
+    let sealed = try await engine.exportSealed(storageKey: self.storageKey)
+    self.store.setValue(AlloSealedState.self, AlloSealedState(sealed: sealed), for: self.host.accountId)
+  }
+
+  func publish() {
+    let sorted = self.record.conversations.sorted { $0.lastAt > $1.lastAt }
+    self.conversations = sorted.filter { $0.channelId.isEmpty }
+    self.channels = sorted.filter { !$0.channelId.isEmpty }
+    self.messages = self.record.messages
+    self.alerts = self.record.alerts
+  }
+
+  /// Keeps `ALLO_KEY_PACKAGE_TARGET` key packages on the server, reading the stock first.
+  func topUpKeyPackages() async {
+    guard let engine = self.engine else {
+      return
+    }
+    let stock = (try? await self.signed("GET", "/v1/key-packages"))?["available"]?.int ?? 0
+    if stock >= ALLO_KEY_PACKAGE_LOW {
+      return
+    }
+    do {
+      let upload = try await engine.keyPackageUpload(ALLO_KEY_PACKAGE_TARGET - stock)
+      try await self.save()
+      let _ = try await self.signed("PUT", "/v1/key-packages", body: upload)
+    } catch {
+      // Tried again at the next start or `keypackages.low`.
+    }
+  }
+
+  // MARK: Trust
+
+  /// The log's newest signed epoch, trusted (the first one pins the log's keys).
+  func trustEpoch() async throws {
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    self.trustedEpoch = try await engine.ktTrustEpoch(try await self.plain("GET", "/v1/kt/epoch"))
+  }
+
+  /// `account`'s device list, verified: none when the log lists no device for it.
+  func lookUp(_ account: String) async throws -> MlsLookup? {
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    do {
+      let answer = try await self.plain("GET", "/v1/kt/lookup/\(percentEncoded(account))")
+      return try await engine.ktAcceptLookup(account: account, answer)
+    } catch let failure as AlloStepError {
+      if failure.code == "not_found" || failure.code == "status_404" {
+        return none
+      }
+      throw failure
+    }
+  }
+
+  /// The account's own list, verified: a device in it that was not before (after this device's first look) is an alert
+  /// ("… empezó a usar tus chats"). Run at start, and when the socket says a device appeared or the log moved.
+  public func checkOwnDevices() async {
+    do {
+      try await self.trustEpoch()
+      guard let seen = try await self.lookUp(self.host.accountId) else {
+        return
+      }
+      if !seen.change.first {
+        for device in seen.change.added {
+          if device.id != self.deviceId && !self.record.alerts.contains(where: { $0.id == device.id }) {
+            self.record.alerts.append(AlloDeviceAlert(id: device.id, app: device.app, platform: device.platform, name: self.names[device.id] ?? ""))
+          }
+        }
+      }
+      for gone in seen.change.removed {
+        self.record.alerts = self.record.alerts.filter { $0.id != gone }
+      }
+      self.publish()
+      try await self.save()
+    } catch {
+      // The next socket event or start looks again.
+    }
+  }
+
+  /// Quitar: removes the device the alert names from the account (`DELETE /v1/instances/:id`, the Oxy session), which
+  /// re-keys every conversation it was in.
+  public func remove(_ alert: AlloDeviceAlert) async -> Bool {
+    do {
+      let _ = try await self.plain("DELETE", "/v1/instances/\(percentEncoded(alert.id))")
+      self.dismiss(alert)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /// The person saw the alert and keeps the device.
+  public func dismiss(_ alert: AlloDeviceAlert) {
+    self.record.alerts = self.record.alerts.filter { $0.id != alert.id }
+    self.publish()
+    Task.run { _ in try? await self.save() }
+  }
+
+  // MARK: Sending
+
+  /// `text` to `person`, at once: in the conversation with them, made or joined first when this device is not in one.
+  /// `.noDevice` when they have no device yet, `.unavailable` when this installation cannot be a device: hand Allo a link.
+  public func send(_ text: String, to person: String) async -> AlloSendOutcome {
+    if !(await self.start()) {
+      return AlloSendOutcome.unavailable
+    }
+    do {
+      try await self.trustEpoch()
+      guard let theirs = try await self.lookUp(person) else {
+        return AlloSendOutcome.noDevice
+      }
+      if theirs.list.devices.isEmpty {
+        return AlloSendOutcome.noDevice
+      }
+      let _ = try await self.lookUp(self.host.accountId)
+      let conversation = try await self.conversationReady(with: person)
+      try await self.post(text, in: conversation)
+      return AlloSendOutcome.sent
+    } catch let failure as AlloStepError {
+      return AlloSendOutcome.failed(failure.code)
+    } catch let failure as MlsEngineError {
+      return AlloSendOutcome.failed(failure.code)
+    } catch {
+      return AlloSendOutcome.failed("failed")
+    }
+  }
+
+  /// Seals and posts one text message, looking up any account the engine cannot vouch for once.
+  func post(_ text: String, in conversation: AlloConversation) async throws {
+    let body = JSON.stringify(jsonObject(["v": Int.encode(1), "t": String.encode("text"), "body": String.encode(text)]))
+    let id = try await self.postSealed(body, in: conversation)
+    self.remember(AlloMessage(id: id, conversationId: conversation.id, sender: self.host.accountId, text: text, at: Date.now.millisecondsSince1970), unread: false)
+    try await self.save()
+  }
+
+  /// Seals one app message (`body`, its JSON) and posts it: the event id the server gave.
+  func postSealed(_ body: String, in conversation: AlloConversation) async throws -> String {
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    var event = JSONValue.null
+    do {
+      event = try await engine.seal(conversation.groupId, text: body)
+    } catch let failure as MlsEngineError {
+      if failure.code != "unverified" {
+        throw failure
+      }
+      for account in failure.accounts {
+        let _ = try await self.lookUp(account)
+      }
+      event = try await engine.seal(conversation.groupId, text: body)
+    }
+    try await self.save()
+    let key = event["idempotencyKey"]?.string ?? ""
+    let answer = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversation.id))/events", body: event)
+    return answer["event"]?["id"]?.string ?? key
+  }
+
+  /// The conversation with `person` this device can seal into: held, else the server's (joined by external commit), else
+  /// a new one with every verified device of both people.
+  func conversationReady(with person: String) async throws -> AlloConversation {
+    if let held = self.record.conversations.first(where: { $0.peer == person }) {
+      return held
+    }
+    let listed = try await self.signed("GET", "/v1/conversations")
+    for summary in listed["conversations"]?.array ?? [] {
+      if let found = self.directSummary(summary, with: person) {
+        return try await self.join(found)
+      }
+    }
+    return try await self.create(with: person)
+  }
+
+  /// A 1:1 conversation summary with `person`: its id and group.
+  func directSummary(_ summary: JSONValue, with person: String) -> AlloConversation? {
+    if summary["kind"]?.string != "dm" {
+      return none
+    }
+    let members = (summary["members"]?.array ?? []).compactMap { $0["accountId"]?.string }
+    if !members.contains(person) {
+      return none
+    }
+    guard let id = summary["id"]?.string else {
+      return none
+    }
+    guard let group = summary["mlsGroupId"]?.string else {
+      return none
+    }
+    return AlloConversation(id: id, groupId: group, peer: person)
+  }
+
+  /// Joins a conversation this device holds no leaf in, by external commit from its stored GroupInfo.
+  func join(_ conversation: AlloConversation) async throws -> AlloConversation {
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    let stored = try await self.signed("GET", "/v1/conversations/\(percentEncoded(conversation.id))/group-info")
+    guard let info = stored["groupInfo"]?["data"]?.string else {
+      throw AlloStepError(code: "group_info_missing")
+    }
+    var joined: MlsJoin? = none
+    do {
+      joined = try await engine.joinGroup(info)
+    } catch let failure as MlsEngineError {
+      if failure.code != "unverified" {
+        throw failure
+      }
+      for account in failure.accounts {
+        let _ = try await self.lookUp(account)
+      }
+      joined = try await engine.joinGroup(info)
+    }
+    guard let join = joined else {
+      throw AlloStepError(code: "join_failed")
+    }
+    try await self.save()
+    do {
+      let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversation.id))/events", body: join.event)
+    } catch let failure as AlloStepError {
+      try? await engine.clearPending(join.groupId)
+      throw failure
+    }
+    let _ = try await engine.mergePending(join.groupId)
+    self.keep(conversation)
+    try await self.save()
+    return conversation
+  }
+
+  /// A new 1:1 conversation with every verified device of both people (their key packages claimed, each checked).
+  func create(with person: String) async throws -> AlloConversation {
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    var instances: [String] = []
+    for account in [person, self.host.accountId] {
+      for device in (try await engine.verifiedDevices(account))?.devices ?? [] {
+        if device.id != self.deviceId {
+          instances.append(device.id)
+        }
+      }
+    }
+    var claimed: JSONValue = Array.encode([JSONValue](), { $0 })
+    if !instances.isEmpty {
+      let claim = try await self.signed("POST", "/v1/key-packages/claim", body: jsonObject(["instanceIds": Array.encode(instances, { String.encode($0) })]))
+      claimed = claim["keyPackages"] ?? claimed
+    }
+    let direct = try await engine.prepareDirect(peer: person, claimed: claimed)
+    try await self.save()
+    var created: JSONValue = JSONValue.null
+    do {
+      created = try await self.signed("POST", "/v1/conversations", body: direct.request)
+    } catch let failure as AlloStepError {
+      try? await engine.deleteGroup(direct.groupId)
+      throw failure
+    }
+    guard let id = created["conversation"]?["id"]?.string else {
+      throw AlloStepError(code: "invalid_answer")
+    }
+    if created["created"]?.bool == false {
+      // The other side made it first: ours goes, theirs is joined.
+      try? await engine.deleteGroup(direct.groupId)
+      let theirs = created["conversation"]?["mlsGroupId"]?.string ?? ""
+      return try await self.join(AlloConversation(id: id, groupId: theirs, peer: person))
+    }
+    if direct.request["initialCommit"] != none {
+      let _ = try await engine.mergePending(direct.groupId)
+    }
+    if let info = direct.groupInfo {
+      let _ = try? await self.signed("PUT", "/v1/conversations/\(percentEncoded(id))/group-info", body: jsonObject(["epoch": Int.encode(0), "data": String.encode(info)]))
+    }
+    let conversation = AlloConversation(id: id, groupId: direct.groupId, peer: person)
+    self.keep(conversation)
+    try await self.save()
+    return conversation
+  }
+
+  func keep(_ conversation: AlloConversation) {
+    if !self.record.conversations.contains(where: { $0.id == conversation.id }) {
+      self.record.conversations.append(conversation)
+    }
+    self.publish()
+  }
+
+  func remember(_ message: AlloMessage, unread: Bool) {
+    if self.record.messages.contains(where: { $0.id == message.id }) {
+      return
+    }
+    self.record.messages.append(message)
+    let mine = self.record.messages.filter { $0.conversationId == message.conversationId }
+    if mine.count > ALLO_MESSAGES_KEPT {
+      let drop = mine[0].id
+      self.record.messages = self.record.messages.filter { $0.id != drop }
+    }
+    self.record.conversations = self.record.conversations.map { c in
+      if c.id != message.conversationId {
+        return c
+      }
+      var next = c
+      next.lastAt = max(c.lastAt, message.at)
+      if unread {
+        next.unread = c.unread + 1
+      }
+      return next
+    }
+    self.publish()
+  }
+
+  /// The person opened the conversation: nothing unread in it.
+  public func markRead(_ conversationId: String) {
+    self.record.conversations = self.record.conversations.map { c in
+      if c.id != conversationId {
+        return c
+      }
+      var next = c
+      next.unread = 0
+      return next
+    }
+    self.publish()
+    Task.run { _ in try? await self.save() }
+  }
+
+  /// Sends `text` in a conversation this device is in (the inbox's composer).
+  public func reply(_ text: String, in conversationId: String) async -> AlloSendOutcome {
+    guard let conversation = self.record.conversations.first(where: { $0.id == conversationId }) else {
+      return AlloSendOutcome.failed("not_found")
+    }
+    return await self.send(text, to: conversation.peer)
+  }
+
+  // MARK: Private channels (ADR 0004, 5)
+
+  /// The private channel `channelId`'s conversation, made by this device (its account one of `admins`): every verified
+  /// device of the admins is added, followers join later by themselves. The conversation's id goes into
+  /// `POST /v1/channels` (`conversationId`); thrown codes are Allo's or the engine's (`forbidden` for a non-admin).
+  public func createChannel(_ channelId: String, admins: [String]) async throws -> AlloConversation {
+    if !(await self.start()) {
+      throw AlloStepError(code: "unavailable")
+    }
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    if let held = self.record.conversations.first(where: { $0.channelId == channelId }) {
+      return held
+    }
+    try await self.trustEpoch()
+    var instances: [String] = []
+    for account in admins {
+      let _ = try await self.lookUp(account)
+      for device in (try await engine.verifiedDevices(account))?.devices ?? [] {
+        if device.id != self.deviceId && !instances.contains(device.id) {
+          instances.append(device.id)
+        }
+      }
+    }
+    var claimed: JSONValue = Array.encode([JSONValue](), { $0 })
+    if !instances.isEmpty {
+      let claim = try await self.signed("POST", "/v1/key-packages/claim", body: jsonObject(["instanceIds": Array.encode(instances, { String.encode($0) })]))
+      claimed = claim["keyPackages"] ?? claimed
+    }
+    let prepared = try await engine.prepareChannel(channelId: channelId, admins: admins, claimed: claimed)
+    try await self.save()
+    var created: JSONValue = JSONValue.null
+    do {
+      created = try await self.signed("POST", "/v1/conversations", body: prepared.request)
+    } catch let failure as AlloStepError {
+      try? await engine.deleteGroup(prepared.groupId)
+      throw failure
+    }
+    guard let id = created["conversation"]?["id"]?.string else {
+      throw AlloStepError(code: "invalid_answer")
+    }
+    if prepared.request["initialCommit"] != none {
+      let _ = try await engine.mergePending(prepared.groupId)
+    }
+    if let info = prepared.groupInfo {
+      let _ = try? await self.signed("PUT", "/v1/conversations/\(percentEncoded(id))/group-info", body: jsonObject(["epoch": Int.encode(0), "data": String.encode(info)]))
+    }
+    let conversation = AlloConversation(id: id, groupId: prepared.groupId, peer: "", channelId: channelId)
+    self.keep(conversation)
+    try await self.save()
+    return conversation
+  }
+
+  /// A private channel whose follow request was approved: this device joins its conversation by external commit (its
+  /// tree checked against Key Transparency first). Also for an admin's device that was not in it.
+  public func joinChannel(conversationId: String) async throws -> AlloConversation {
+    if !(await self.start()) {
+      throw AlloStepError(code: "unavailable")
+    }
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    if let held = self.record.conversations.first(where: { $0.id == conversationId }) {
+      return held
+    }
+    try await self.trustEpoch()
+    let summary = try await self.signed("GET", "/v1/conversations/\(percentEncoded(conversationId))")
+    guard let group = summary["conversation"]?["mlsGroupId"]?.string else {
+      throw AlloStepError(code: "invalid_answer")
+    }
+    let joined = try await self.join(AlloConversation(id: conversationId, groupId: group, peer: ""))
+    guard let channel = try await engine.channelInfo(group) else {
+      // Not a channel after all: leave it as the chat it is.
+      return joined
+    }
+    let conversation = AlloConversation(id: conversationId, groupId: group, peer: "", channelId: channel.channelId)
+    self.record.conversations = self.record.conversations.map { $0.id == conversationId ? conversation : $0 }
+    self.publish()
+    try await self.save()
+    return conversation
+  }
+
+  /// A post in a private channel (an admin's device): `.sent`, or `.failed("forbidden")` when this account is no admin.
+  public func publish(_ text: String, inChannel conversationId: String) async -> AlloSendOutcome {
+    guard let conversation = self.record.conversations.first(where: { $0.id == conversationId && !$0.channelId.isEmpty }) else {
+      return AlloSendOutcome.failed("not_found")
+    }
+    return await self.attempt { try await self.post(text, in: conversation) }
+  }
+
+  /// This person's reaction (`key`, an emoji) to a private channel's message, encrypted; `remove` takes it back.
+  public func react(_ key: String, to messageId: String, inChannel conversationId: String, remove: Bool = false) async -> AlloSendOutcome {
+    guard let conversation = self.record.conversations.first(where: { $0.id == conversationId && !$0.channelId.isEmpty }) else {
+      return AlloSendOutcome.failed("not_found")
+    }
+    let body = jsonObject([
+      "v": Int.encode(1),
+      "t": String.encode("reaction"),
+      "target": jsonObject(["kind": String.encode("event"), "id": String.encode(messageId)]),
+      "key": String.encode(key),
+      "op": String.encode(remove ? "remove" : "add"),
+    ])
+    let outcome = await self.attempt { let _ = try await self.postSealed(JSON.stringify(body), in: conversation) }
+    if outcome == AlloSendOutcome.sent {
+      self.rememberReaction(conversationId, body, from: self.host.accountId)
+      try? await self.save()
+    }
+    return outcome
+  }
+
+  /// The reactions to one message of a private channel, the most chosen first.
+  public func reactions(to messageId: String, inChannel conversationId: String) -> [AlloReactionCount] {
+    var counts: [String: Int] = [:]
+    for r in self.record.reactions {
+      if r.conversationId == conversationId && r.messageId == messageId {
+        counts[r.key] = (counts[r.key] ?? 0) + 1
+      }
+    }
+    return counts.keys.sorted().map { AlloReactionCount(key: $0, count: counts[$0] ?? 0) }.sorted { $0.count > $1.count }
+  }
+
+  /// The admins (accounts) a private channel's group names, and whether this account is one; none when it is not held.
+  public func channelAdmins(_ conversationId: String) async -> MlsChannel? {
+    guard let engine = self.engine else {
+      return none
+    }
+    guard let conversation = self.record.conversations.first(where: { $0.id == conversationId }) else {
+      return none
+    }
+    do {
+      return try await engine.channelInfo(conversation.groupId)
+    } catch {
+      return none
+    }
+  }
+
+  /// An admin's device writes `admins` (Oxy's current answer for the owner account) into the channel's group when they
+  /// differ from what it names: true when the group says so afterwards.
+  public func syncChannelAdmins(_ conversationId: String, admins: [String]) async -> Bool {
+    guard let engine = self.engine else {
+      return false
+    }
+    guard let conversation = self.record.conversations.first(where: { $0.id == conversationId && !$0.channelId.isEmpty }) else {
+      return false
+    }
+    var wanted: [String] = []
+    for admin in admins.sorted() {
+      if !wanted.contains(admin) {
+        wanted.append(admin)
+      }
+    }
+    do {
+      guard let held = try await engine.channelInfo(conversation.groupId) else {
+        return false
+      }
+      if held.admins == wanted {
+        return true
+      }
+      let event = try await engine.channelAdmins(conversation.groupId, admins: wanted)
+      try await self.save()
+      do {
+        let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversation.id))/events", body: event)
+      } catch {
+        try? await engine.clearPending(conversation.groupId)
+        return false
+      }
+      let _ = try await engine.mergePending(conversation.groupId)
+      try await self.save()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /// One step as an outcome: `.sent`, or the failure's code.
+  func attempt(_ step: () async throws -> Void) async -> AlloSendOutcome {
+    do {
+      try await step()
+      return AlloSendOutcome.sent
+    } catch let failure as AlloStepError {
+      return AlloSendOutcome.failed(failure.code)
+    } catch let failure as MlsEngineError {
+      return AlloSendOutcome.failed(failure.code)
+    } catch {
+      return AlloSendOutcome.failed("failed")
+    }
+  }
+
+  /// A decrypted reaction kept: one per person per message, `remove` takes it back.
+  func rememberReaction(_ conversationId: String, _ message: JSONValue, from account: String) {
+    let target = message["target"]?["id"]?.string ?? ""
+    let key = message["key"]?.string ?? ""
+    if target.isEmpty || key.isEmpty {
+      return
+    }
+    self.record.reactions = self.record.reactions.filter { !($0.conversationId == conversationId && $0.messageId == target && $0.account == account) }
+    if message["op"]?.string != "remove" {
+      self.record.reactions.append(AlloChannelReaction(conversationId: conversationId, messageId: target, account: account, key: key))
+    }
+    self.publish()
+  }
+
+  // MARK: Receiving
+
+  /// Reads the sync stream from the saved cursor, opens each event in order and acks what was read. A call while one runs
+  /// asks for one more pass after it.
+  public func sync() async {
+    if self.phase != AlloChatPhase.ready {
+      return
+    }
+    if self.syncing {
+      self.syncAgain = true
+      return
+    }
+    self.syncing = true
+    var more = true
+    while more {
+      more = false
+      do {
+        let page = try await self.signed("GET", "/v1/sync", query: ["cursor": self.record.cursor, "limit": "100"])
+        var read = self.record.cursor
+        var stopped = false
+        for delivery in page["deliveries"]?.array ?? [] {
+          let opened = await self.receive(delivery)
+          if !opened {
+            stopped = true
+            break
+          }
+          read = delivery["cursor"]?.string ?? read
+        }
+        if read != self.record.cursor {
+          self.record.cursor = read
+          try await self.save()
+          let _ = try? await self.signed("POST", "/v1/sync/ack", body: jsonObject(["cursor": String.encode(read)]))
+        }
+        more = !stopped && page["hasMore"]?.bool == true
+      } catch {
+        more = false
+      }
+      if self.syncAgain {
+        self.syncAgain = false
+        more = true
+      }
+    }
+    self.syncing = false
+  }
+
+  /// One delivery: false when it must wait (a message from an epoch not reached yet), true when it was read or skipped.
+  func receive(_ delivery: JSONValue) async -> Bool {
+    guard let engine = self.engine else {
+      return false
+    }
+    guard let event = delivery["event"] else {
+      return true
+    }
+    let conversationId = delivery["conversationId"]?.string ?? ""
+    let kind = event["kind"]?.string ?? ""
+    var conversation = self.record.conversations.first { $0.id == conversationId }
+    do {
+      if kind == "mls_welcome" {
+        let opened = try await engine.open(none, event: event)
+        if let group = opened.groupId {
+          if let channel = try await engine.channelInfo(group) {
+            self.keep(AlloConversation(id: conversationId, groupId: group, peer: "", channelId: channel.channelId))
+          } else {
+            let peer = try await self.peerOf(conversationId)
+            self.keep(AlloConversation(id: conversationId, groupId: group, peer: peer))
+          }
+          for account in opened.unverified ?? [] {
+            let _ = try? await self.lookUp(account)
+          }
+        }
+        return true
+      }
+      if conversation == none {
+        // A conversation this device is not in yet (a commit before its Welcome): nothing to open.
+        return true
+      }
+      let opened = try await engine.open(conversation?.groupId, event: event)
+      if opened.kind == "application" {
+        if let message = opened.message {
+          let sender = opened.sender?.accountId ?? (event["senderAccountId"]?.string ?? "")
+          if message["t"]?.string == "text" {
+            let at = Date.parse(iso8601: event["createdAt"]?.string ?? "")?.millisecondsSince1970 ?? Date.now.millisecondsSince1970
+            self.remember(AlloMessage(id: event["id"]?.string ?? "", conversationId: conversationId, sender: sender, text: message["body"]?.string ?? "", at: at), unread: sender != self.host.accountId)
+          }
+          if message["t"]?.string == "reaction" {
+            self.rememberReaction(conversationId, message, from: sender)
+          }
+        }
+      }
+      if opened.kind == "commit" && opened.removedSelf == true {
+        try? await engine.deleteGroup(conversation?.groupId ?? "")
+        self.record.conversations = self.record.conversations.filter { $0.id != conversationId }
+        self.publish()
+      }
+      conversation = none
+      return true
+    } catch let failure as MlsEngineError {
+      if failure.code == "future_epoch" {
+        return false
+      }
+      if failure.code == "join_refused" {
+        // An external joiner this device could not vouch for: look its account up once and try again.
+        for account in failure.accounts {
+          let _ = try? await self.lookUp(account)
+        }
+        let sender = event["senderAccountId"]?.string ?? ""
+        if !sender.isEmpty {
+          let _ = try? await self.lookUp(sender)
+          if let again = try? await engine.open(conversation?.groupId, event: event) {
+            return again.kind != ""
+          }
+        }
+      }
+      return true
+    } catch {
+      return true
+    }
+  }
+
+  /// The other person of a conversation, from the server's summary.
+  func peerOf(_ conversationId: String) async throws -> String {
+    let answer = try await self.signed("GET", "/v1/conversations/\(percentEncoded(conversationId))")
+    let members = (answer["conversation"]?["members"]?.array ?? []).compactMap { $0["accountId"]?.string }
+    return members.first { $0 != self.host.accountId } ?? self.host.accountId
+  }
+
+  // MARK: Realtime
+
+  /// The socket handshake's `auth`: the Oxy token and this device's signature over `GET /socket`, made anew each time.
+  func socketAuth() async -> JSONValue? {
+    guard let engine = self.engine else {
+      return none
+    }
+    guard let bearer = await self.host.authorization() else {
+      return none
+    }
+    let now = Int(Date.now.millisecondsSince1970.floor())
+    guard let signedAuth = (try? await engine.signSocket(timestampMs: now))?.object else {
+      return none
+    }
+    var auth = signedAuth
+    auth["token"] = String.encode(bearer.hasPrefix("Bearer ") ? String(bearer.dropFirst(7)) : bearer)
+    return jsonObject(auth)
+  }
+
+  /// Listens on Allo's socket (`/v1`), its handshake signed by this device on every connect: a nudge reads the stream, a
+  /// new device of the account or a new epoch checks the account's own list, a low stock tops the key packages up.
+  /// Returns the call that stops it.
+  public func listen() -> () -> Void {
+    let socket = SocketIOClient.shared(self.host.apiURL)
+    socket.auth = { await self.socketAuth() }
+    let stops = [
+      socket.on("sync.nudge", namespace: "/v1") { _ in Task.run { _ in await self.sync() } },
+      socket.on("device.added", namespace: "/v1") { data in
+        if let id = data["instanceId"]?.string {
+          self.names[id] = data["displayName"]?.string ?? ""
+        }
+        Task.run { _ in await self.checkOwnDevices() }
+      },
+      socket.on("kt.epoch", namespace: "/v1") { _ in Task.run { _ in await self.checkOwnDevices() } },
+      socket.on("keypackages.low", namespace: "/v1") { _ in Task.run { _ in await self.topUpKeyPackages() } },
+      socket.onConnection(namespace: "/v1", connected: { _ in Task.run { _ in await self.sync() } }),
+    ]
+    return { for stop in stops { stop() } }
+  }
+}

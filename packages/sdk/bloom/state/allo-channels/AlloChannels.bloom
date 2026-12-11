@@ -1,0 +1,725 @@
+// Channels (ADR 0004): an Oxy account publishes, people follow and react. This is the logic layer the channel screens
+// (`components/allo-channels`) draw: the channels the reader follows, Discover, one channel and its feed, follow, mute,
+// react, and an admin's publish, edit and delete, over Allo's API (`/v1/channels`, the reader's Oxy session) or, signed
+// out, its public reads (`/public/channels`, standard channels only).
+//
+// The host hands in its session as functions (`AlloChannelsHost`): the SDK holds no token. A private channel's posts are
+// end to end encrypted: they come from the host's device of the reader's chats (`AlloPrivateChannelFeed`, over AlloChat),
+// never from these routes. This module imports neither the engine nor AlloChat, so an app that shows only standard
+// channels (Mention on the web) builds without them.
+
+/// Allo's API in production.
+public let ALLO_CHANNELS_API_URL = "https://api.allo.you"
+/// Where a standard channel lives on the web.
+public let ALLO_CHANNELS_WEB_URL = "https://allo.you/ch"
+/// The quick reactions a post offers.
+public let ALLO_CHANNEL_REACTIONS: [String] = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+/// The longest post (the server's limit).
+public let ALLO_CHANNEL_POST_MAX = 4096
+/// The most media one post carries.
+public let ALLO_CHANNEL_MEDIA_MAX = 10
+
+/// One request to Allo's API: its method, path, query and JSON body.
+public struct AlloChannelsRequest: Equatable {
+  public let method: String
+  public let path: String
+  public var query: [String: String] = [:]
+  public var body: JSONValue? = none
+}
+
+/// What came back: the status (0 when nothing answered) and the body.
+public struct AlloChannelsReply: Equatable {
+  public let status: Int
+  public let text: String
+}
+
+/// A photo, a video or a file of a post, on Oxy's storage.
+public struct AlloChannelMedia: Codable, Equatable {
+  /// `image`, `video` or `file`.
+  public let kind: String
+  public let url: String
+  public var mime: String = ""
+  public var width: Double? = none
+  public var height: Double? = none
+  public var alt: String? = none
+}
+
+/// The reader and one channel.
+public struct AlloChannelViewer: Equatable {
+  public var following: Bool = false
+  public var requested: Bool = false
+  public var muted: Bool = false
+  public var admin: Bool = false
+}
+
+/// A channel, as the API gives it.
+public struct AlloChannel: Equatable, Identifiable {
+  public let id: String
+  public let handle: String
+  public var name: String = ""
+  public var description: String = ""
+  public var avatarUrl: String? = none
+  /// `standard` or `private`.
+  public var kind: String = "standard"
+  public var ownerAccountId: String = ""
+  public var followerCount: Int = 0
+  /// `live` or `deleted`.
+  public var state: String = "live"
+  /// Epoch milliseconds of the newest post, 0 with none.
+  public var lastPostAt: Double = 0.0
+  /// Its page on the web, none for a private channel.
+  public var url: String? = none
+  public var viewer: AlloChannelViewer = AlloChannelViewer()
+
+  public var isPrivate: Bool { kind == "private" }
+  /// What a row and the toolbar call it: its name, else its handle.
+  public var title: String { name.isEmpty ? handle : name }
+}
+
+/// One emoji and how many people reacted with it.
+public struct AlloChannelReaction: Equatable {
+  public let emoji: String
+  public var count: Int
+}
+
+/// One post of a channel.
+public struct AlloChannelPost: Equatable, Identifiable {
+  public let id: String
+  public let channelId: String
+  public var text: String = ""
+  public var media: [AlloChannelMedia] = []
+  /// Epoch milliseconds.
+  public var publishedAt: Double = 0.0
+  public var edited: Bool = false
+  /// `live` or `deleted`.
+  public var state: String = "live"
+  public var reactions: [AlloChannelReaction] = []
+  public var myReaction: String? = none
+  public var url: String? = none
+}
+
+func alloChannelString(_ object: [String: JSONValue], _ key: String) -> String? {
+  guard let text = object[key]?.string else { return none }
+  return text.isEmpty ? none : text
+}
+
+func alloChannelTime(_ value: JSONValue?) -> Double {
+  if let ms = value?.number { return ms }
+  guard let text = value?.string, let date = Date.parse(iso8601: text) else { return 0.0 }
+  return date.millisecondsSince1970
+}
+
+/// The object a reply carries under `key` (`{ channel }`, `{ post }`), else the reply itself.
+func alloChannelUnwrap(_ value: JSONValue?, _ key: String) -> JSONValue? {
+  guard let body = value else { return none }
+  return body[key] ?? body
+}
+
+/// A channel from its JSON, none without an id and a handle.
+public func alloChannel(_ value: JSONValue?) -> AlloChannel? {
+  guard let object = value?.object else { return none }
+  guard let id = alloChannelString(object, "id"), let handle = alloChannelString(object, "handle") else { return none }
+  var channel = AlloChannel(id: id, handle: handle)
+  channel.name = alloChannelString(object, "name") ?? ""
+  channel.description = alloChannelString(object, "description") ?? ""
+  channel.avatarUrl = alloChannelString(object, "avatarUrl")
+  channel.kind = alloChannelString(object, "kind") == "private" ? "private" : "standard"
+  channel.ownerAccountId = alloChannelString(object, "ownerAccountId") ?? ""
+  channel.followerCount = object["followerCount"]?.int ?? 0
+  channel.state = alloChannelString(object, "state") == "deleted" ? "deleted" : "live"
+  channel.lastPostAt = alloChannelTime(object["lastPostAt"])
+  channel.url = channel.kind == "private" ? none : (alloChannelString(object, "url") ?? "\(ALLO_CHANNELS_WEB_URL)/\(handle)")
+  if let viewer = object["viewer"]?.object {
+    channel.viewer = AlloChannelViewer(
+      following: viewer["following"]?.bool == true,
+      requested: viewer["requested"]?.bool == true,
+      muted: viewer["muted"]?.bool == true,
+      admin: viewer["admin"]?.bool == true,
+    )
+  }
+  return channel
+}
+
+/// One medium from its JSON, none without a URL.
+public func alloChannelMedium(_ value: JSONValue) -> AlloChannelMedia? {
+  guard let object = value.object, let url = alloChannelString(object, "url") else { return none }
+  let kind = alloChannelString(object, "kind") ?? "file"
+  return AlloChannelMedia(
+    kind: kind == "image" || kind == "video" ? kind : "file",
+    url: url,
+    mime: alloChannelString(object, "mime") ?? "",
+    width: object["width"]?.number,
+    height: object["height"]?.number,
+    alt: alloChannelString(object, "alt"),
+  )
+}
+
+/// A post from its JSON, none without an id.
+public func alloChannelPost(_ value: JSONValue?, channelId: String = "") -> AlloChannelPost? {
+  guard let object = value?.object, let id = alloChannelString(object, "id") else { return none }
+  var post = AlloChannelPost(id: id, channelId: alloChannelString(object, "channelId") ?? channelId)
+  post.text = object["text"]?.string ?? ""
+  post.media = (object["media"]?.array ?? []).compactMap { alloChannelMedium($0) }
+  post.publishedAt = alloChannelTime(object["publishedAt"])
+  post.edited = alloChannelTime(object["editedAt"]) > 0.0
+  post.state = alloChannelString(object, "state") == "deleted" ? "deleted" : "live"
+  post.reactions = (object["reactions"]?.array ?? []).compactMap { row in
+    guard let reaction = row.object, let emoji = alloChannelString(reaction, "emoji") else { return none }
+    let count = reaction["count"]?.int ?? 0
+    return count > 0 ? AlloChannelReaction(emoji: emoji, count: count) : none
+  }
+  post.myReaction = alloChannelString(object, "myReaction")
+  post.url = alloChannelString(object, "url")
+  return post
+}
+
+/// A list reply's items and its next cursor (`{ items, nextCursor }`, or a bare array).
+public func alloChannelPage(_ value: JSONValue?) -> ([JSONValue], String?) {
+  guard let body = value else { return ([], none) }
+  if let rows = body.array { return (rows, none) }
+  let cursor = body["nextCursor"]?.string
+  return (body["items"]?.array ?? [], cursor == "" ? none : cursor)
+}
+
+/// The reactions after the reader's choice: `emoji` replaces their reaction (none takes it away).
+public func alloReacted(_ post: AlloChannelPost, _ emoji: String?) -> AlloChannelPost {
+  var next = post
+  var rows = post.reactions
+  if let old = post.myReaction {
+    rows = rows.compactMap { row in
+      if row.emoji != old { return row }
+      return row.count > 1 ? AlloChannelReaction(emoji: row.emoji, count: row.count - 1) : none
+    }
+  }
+  if let chosen = emoji {
+    if rows.contains(where: { $0.emoji == chosen }) {
+      rows = rows.map { $0.emoji == chosen ? AlloChannelReaction(emoji: $0.emoji, count: $0.count + 1) : $0 }
+    } else {
+      rows.append(AlloChannelReaction(emoji: chosen, count: 1))
+    }
+  }
+  next.reactions = rows
+  next.myReaction = emoji
+  return next
+}
+
+/// The channel after the reader followed (or requested) or stopped.
+public func alloFollowed(_ channel: AlloChannel, _ follow: Bool) -> AlloChannel {
+  var next = channel
+  let wasFollowing = channel.viewer.following
+  if follow {
+    next.viewer.following = !channel.isPrivate
+    next.viewer.requested = channel.isPrivate
+  } else {
+    next.viewer.following = false
+    next.viewer.requested = false
+    next.viewer.muted = false
+  }
+  let now = next.viewer.following
+  if now && !wasFollowing { next.followerCount = channel.followerCount + 1 }
+  if !now && wasFollowing && channel.followerCount > 0 { next.followerCount = channel.followerCount - 1 }
+  return next
+}
+
+/// Whether `text` is a handle a channel can have (`^[a-z0-9_]{3,32}$`).
+public func alloChannelHandleValid(_ text: String) -> Bool {
+  if text.count < 3 || text.count > 32 { return false }
+  let allowed = "abcdefghijklmnopqrstuvwxyz0123456789_"
+  for ch in text {
+    if !allowed.contains(String(ch)) { return false }
+  }
+  return true
+}
+
+/// A private channel's posts, from the host's device of the reader's chats (end to end, ADR 0004 §5).
+public struct AlloPrivateChannelFeed {
+  /// The posts this device holds for the channel, newest first.
+  public let posts: (AlloChannel) -> [AlloChannelPost]
+  /// Syncs the channel's conversation.
+  public let load: (AlloChannel) async -> Void
+  /// Seals and sends a post (admins only); false when it failed.
+  public let publish: (AlloChannel, String) async -> Bool
+  /// Seals the reader's reaction (none takes it away); false when it failed.
+  public let react: (AlloChannel, AlloChannelPost, String?) async -> Bool
+
+  public init(
+    posts: (AlloChannel) -> [AlloChannelPost],
+    load: (AlloChannel) async -> Void,
+    publish: (AlloChannel, String) async -> Bool,
+    react: (AlloChannel, AlloChannelPost, String?) async -> Bool,
+  ) {
+    self.posts = posts
+    self.load = load
+    self.publish = publish
+    self.react = react
+  }
+}
+
+/// The host's file picker (in Oxy's apps, Oxy services' file selector over Oxy Files), as a view the SDK places in its own
+/// sheet or in place: `use` is `post` (photos and videos, several) or `avatar` (one image); the host uploads or picks, makes
+/// the files publicly readable for a standard channel, and calls `done` with them (their `https://cloud.oxy.so/…` URLs) or
+/// `cancel`.
+public struct AlloChannelMediaPicker {
+  public let view: (String, ([AlloChannelMedia]) -> Void, () -> Void) -> View
+
+  public init(view: (String, ([AlloChannelMedia]) -> Void, () -> Void) -> View) { self.view = view }
+}
+
+/// An Oxy account a channel can belong to: the reader, or an account they operate (its operators are the channel's admins).
+public struct AlloChannelOwner: Equatable, Identifiable {
+  public let id: String
+  /// What the form calls it: its name, else its handle.
+  public let name: String
+  public let handle: String
+
+  public init(id: String, name: String, handle: String) {
+    self.id = id
+    self.name = name
+    self.handle = handle
+  }
+}
+
+/// The host's device of the reader's chats, as creating a private channel needs it: `make` creates the channel's MLS
+/// conversation (AlloChat's `createChannel`, with `key` in its GroupContext and `admins` its first admins) and answers its id,
+/// none when it could not.
+public struct AlloPrivateChannelMaker {
+  public let make: (String, [String]) async -> String?
+
+  public init(make: (String, [String]) async -> String?) { self.make = make }
+}
+
+/// What creating a channel did: the channel, or why not (`invalid_handle`, `handle_taken`, `private_unavailable`, or the
+/// server's code).
+public struct AlloChannelCreated: Equatable {
+  public var channel: AlloChannel? = none
+  public var error: String? = none
+}
+
+/// What the host gives: the reader, one request to Allo's API with their session, and what it can add.
+public struct AlloChannelsHost {
+  /// The reader's Oxy account, none signed out (then only the public reads).
+  public let readerId: String?
+  /// One request to Allo's API as the reader.
+  public let send: (AlloChannelsRequest) async -> AlloChannelsReply
+  /// The accounts the reader may make a channel for and publish as: themself first, then the accounts they operate.
+  public var operatedAccounts: () async -> [AlloChannelOwner] = { [] }
+  /// Private channels can be created only through the host's device of the reader's chats; none: standard only.
+  public var privateMaker: AlloPrivateChannelMaker? = none
+  /// Photos and videos for a post; none: text only.
+  public var media: AlloChannelMediaPicker? = none
+  /// Private channels' posts; none: a private channel shows its header and follow state only.
+  public var privateFeed: AlloPrivateChannelFeed? = none
+
+  /// Bloom's HTTP client on `apiURL`, each request carrying the session's `Authorization` when there is one.
+  public static func http(readerId: String?, apiURL: String = ALLO_CHANNELS_API_URL, authorization: () async -> String?) -> AlloChannelsHost {
+    let client = HTTPClient(baseURL: URL(string: apiURL) ?? URL(string: ALLO_CHANNELS_API_URL)!)
+    return AlloChannelsHost(readerId: readerId, send: { request in
+      var authorized = client
+      if let value = await authorization() {
+        authorized = client.adding(header: "Authorization", value: value)
+      }
+      let method: HTTPMethod = request.method == "POST" ? .post : (request.method == "PUT" ? .put : (request.method == "PATCH" ? .patch : (request.method == "DELETE" ? .delete : .get)))
+      do {
+        let response = try await authorized.send(method, request.path, query: request.query, json: request.body)
+        return AlloChannelsReply(status: response.status, text: response.text)
+      } catch let failed as HTTPError {
+        return AlloChannelsReply(status: failed.status, text: failed.body)
+      } catch {
+        return AlloChannelsReply(status: 0, text: "")
+      }
+    })
+  }
+}
+
+/// A read's phase.
+public enum AlloChannelsPhase: String {
+  case idle
+  case loading
+  case ready
+  case failed
+}
+
+/// One channel's feed: its posts, newest first, and where the next page starts.
+public struct AlloChannelFeed: Equatable {
+  public var posts: [AlloChannelPost] = []
+  public var cursor: String? = none
+  public var phase: AlloChannelsPhase = AlloChannelsPhase.idle
+  public var loadingMore: Bool = false
+}
+
+/// The reader's channels: followed, Discover, theirs, and each channel opened with its feed.
+@Observable
+@MainActor
+public final class AlloChannels {
+  /// The channels the reader follows or asked to, the newest post first.
+  public private(set) var followed: [AlloChannel] = []
+  public private(set) var followedPhase: AlloChannelsPhase = AlloChannelsPhase.idle
+  /// The channels of the accounts the reader operates.
+  public private(set) var yours: [AlloChannel] = []
+  /// The accounts the reader may make a channel for (the host's answer, read with the followed list).
+  public private(set) var owners: [AlloChannelOwner] = []
+  /// Discover's answer to `searched` (trimmed; empty: the most followed).
+  public private(set) var discovered: [AlloChannel] = []
+  public private(set) var discoverPhase: AlloChannelsPhase = AlloChannelsPhase.idle
+  public private(set) var discoverCursor: String? = none
+  public private(set) var searched: String = ""
+  /// Each channel opened, by id, and its handle's id.
+  public private(set) var known: [String: AlloChannel] = [:]
+  @ObservationIgnored var handles: [String: String] = [:]
+  /// What opening a handle did, by handle.
+  public private(set) var openPhase: [String: AlloChannelsPhase] = [:]
+  /// Each channel's feed, by id.
+  public private(set) var feeds: [String: AlloChannelFeed] = [:]
+  /// The last thing that failed, said to the reader once.
+  public var notice: String? = none
+
+  @ObservationIgnored public let host: AlloChannelsHost
+  @ObservationIgnored var searches: Int = 0
+
+  public init(host: AlloChannelsHost) { self.host = host }
+
+  public var signedIn: Bool { host.readerId != none }
+
+  // MARK: Requests
+
+  func call(_ method: String, _ path: String, query: [String: String] = [:], body: JSONValue? = none) async -> (Int, JSONValue?) {
+    let reply = await host.send(AlloChannelsRequest(method: method, path: path, query: query, body: body))
+    let parsed: JSONValue? = reply.text.isEmpty ? none : (try? JSON.parse(reply.text))
+    return (reply.status, parsed)
+  }
+
+  func ok(_ status: Int) -> Bool { status >= 200 && status < 300 }
+
+  func failed(_ body: JSONValue?) {
+    notice = body?["error"]?["message"]?.string ?? String(localized: "allo.channels.failed", defaultValue: "Something went wrong. Try again.")
+  }
+
+  /// Keeps `channel` everywhere it is listed.
+  func keep(_ channel: AlloChannel) {
+    known[channel.id] = channel
+    handles[channel.handle.lowercased()] = channel.id
+    followed = followed.map { $0.id == channel.id ? channel : $0 }
+    discovered = discovered.map { $0.id == channel.id ? channel : $0 }
+    yours = yours.map { $0.id == channel.id ? channel : $0 }
+  }
+
+  func keepAll(_ rows: [JSONValue]) -> [AlloChannel] {
+    let channels = rows.compactMap { alloChannel($0) }
+    for channel in channels {
+      known[channel.id] = channel
+      handles[channel.handle.lowercased()] = channel.id
+    }
+    return channels
+  }
+
+  /// The channel a handle (or an id) names, once opened.
+  public func channel(_ handleOrId: String) -> AlloChannel? {
+    if let held = known[handleOrId] { return held }
+    guard let id = handles[handleOrId.lowercased()] else { return none }
+    return known[id]
+  }
+
+  public func feedOf(_ channel: AlloChannel) -> AlloChannelFeed { feeds[channel.id] ?? AlloChannelFeed() }
+
+  /// The posts a channel's screen draws: a private channel's from the host's device, the others' from the API.
+  public func posts(_ channel: AlloChannel) -> [AlloChannelPost] {
+    if channel.isPrivate {
+      guard let source = host.privateFeed else { return [] }
+      return source.posts(channel)
+    }
+    return feedOf(channel).posts.filter { $0.state == "live" }
+  }
+
+  /// Whether the reader may read the channel's posts.
+  public func canRead(_ channel: AlloChannel) -> Bool {
+    if !channel.isPrivate { return true }
+    return host.privateFeed != none && (channel.viewer.following || channel.viewer.admin)
+  }
+
+  // MARK: Lists
+
+  /// The channels the reader follows, and theirs.
+  public func loadFollowed() async {
+    guard signedIn else {
+      followed = []
+      followedPhase = AlloChannelsPhase.ready
+      return
+    }
+    if followed.isEmpty { followedPhase = AlloChannelsPhase.loading }
+    let (status, body) = await call("GET", "/v1/channels", query: ["followed": "1"])
+    if ok(status) {
+      followed = keepAll(alloChannelPage(body).0)
+      followedPhase = AlloChannelsPhase.ready
+    } else {
+      followedPhase = AlloChannelsPhase.failed
+    }
+    owners = await host.operatedAccounts()
+    let accounts = owners.map { $0.id }
+    if accounts.isEmpty {
+      yours = []
+      return
+    }
+    let (mine, owned) = await call("GET", "/v1/channels/admin", query: ["accounts": accounts.prefix(25).joined(",")])
+    if ok(mine) { yours = keepAll(alloChannelPage(owned).0) }
+  }
+
+  /// Discover: standard channels by followers, or those matching `query` (handle and name).
+  public func discover(_ query: String) async {
+    let text = query.trimmed()
+    searches += 1
+    let ticket = searches
+    searched = text
+    discoverPhase = AlloChannelsPhase.loading
+    var parameters: [String: String] = [:]
+    if !text.isEmpty { parameters["q"] = text }
+    let (status, body) = await call("GET", signedIn ? "/v1/channels/discover" : "/public/channels", query: parameters)
+    if ticket != searches { return }
+    if ok(status) {
+      let (rows, cursor) = alloChannelPage(body)
+      discovered = keepAll(rows).filter { !$0.isPrivate }
+      discoverCursor = cursor
+      discoverPhase = AlloChannelsPhase.ready
+    } else {
+      discoverPhase = AlloChannelsPhase.failed
+    }
+  }
+
+  /// Discover's next page.
+  public func discoverMore() async {
+    guard let cursor = discoverCursor, discoverPhase == AlloChannelsPhase.ready else { return }
+    let ticket = searches
+    var parameters: [String: String] = ["cursor": cursor]
+    if !searched.isEmpty { parameters["q"] = searched }
+    let (status, body) = await call("GET", signedIn ? "/v1/channels/discover" : "/public/channels", query: parameters)
+    if ticket != searches || !ok(status) { return }
+    let (rows, next) = alloChannelPage(body)
+    let seen = discovered.map { $0.id }
+    discovered = discovered + keepAll(rows).filter { !$0.isPrivate && !seen.contains($0.id) }
+    discoverCursor = next
+  }
+
+  // MARK: One channel
+
+  /// Reads the channel a handle names; none when there is none (or a private one signed out).
+  public func open(_ handle: String) async -> AlloChannel? {
+    let key = handle.lowercased()
+    if channel(key) == none { openPhase[key] = AlloChannelsPhase.loading }
+    let path = signedIn ? "/v1/channels/\(percentEncoded(key))" : "/public/channels/\(percentEncoded(key))"
+    let (status, body) = await call("GET", path)
+    guard ok(status), let found = alloChannel(alloChannelUnwrap(body, "channel")) else {
+      openPhase[key] = AlloChannelsPhase.failed
+      return none
+    }
+    keep(found)
+    openPhase[key] = AlloChannelsPhase.ready
+    return found
+  }
+
+  /// The channel's newest posts (a private channel's from the host's device).
+  public func loadFeed(_ channel: AlloChannel) async {
+    if channel.isPrivate {
+      if canRead(channel), let source = host.privateFeed { await source.load(channel) }
+      return
+    }
+    var held = feedOf(channel)
+    if held.posts.isEmpty { held.phase = AlloChannelsPhase.loading }
+    feeds[channel.id] = held
+    let path = signedIn ? "/v1/channels/\(percentEncoded(channel.id))/posts" : "/public/channels/\(percentEncoded(channel.handle))/posts"
+    let (status, body) = await call("GET", path)
+    var next = feedOf(channel)
+    if ok(status) {
+      let (rows, cursor) = alloChannelPage(body)
+      next.posts = rows.compactMap { alloChannelPost($0, channelId: channel.id) }
+      next.cursor = cursor
+      next.phase = AlloChannelsPhase.ready
+    } else {
+      next.phase = AlloChannelsPhase.failed
+    }
+    feeds[channel.id] = next
+  }
+
+  /// The feed's next page.
+  public func loadMore(_ channel: AlloChannel) async {
+    var held = feedOf(channel)
+    guard let cursor = held.cursor, !held.loadingMore, !channel.isPrivate else { return }
+    held.loadingMore = true
+    feeds[channel.id] = held
+    let path = signedIn ? "/v1/channels/\(percentEncoded(channel.id))/posts" : "/public/channels/\(percentEncoded(channel.handle))/posts"
+    let (status, body) = await call("GET", path, query: ["cursor": cursor])
+    var next = feedOf(channel)
+    next.loadingMore = false
+    if ok(status) {
+      let (rows, more) = alloChannelPage(body)
+      let seen = next.posts.map { $0.id }
+      next.posts = next.posts + rows.compactMap { alloChannelPost($0, channelId: channel.id) }.filter { !seen.contains($0.id) }
+      next.cursor = more
+    }
+    feeds[channel.id] = next
+  }
+
+  /// Follows the channel (a private one: asks to), or stops following it. False when it failed (nothing changed).
+  public func setFollowing(_ channel: AlloChannel, _ follow: Bool) async -> Bool {
+    guard signedIn else { return false }
+    keep(alloFollowed(channel, follow))
+    let (status, body) = await call(follow ? "POST" : "DELETE", "/v1/channels/\(percentEncoded(channel.id))/follow")
+    if !ok(status) {
+      keep(channel)
+      failed(body)
+      return false
+    }
+    let answered = alloChannel(alloChannelUnwrap(body, "channel")) ?? alloFollowed(channel, follow)
+    keep(answered)
+    if follow {
+      if !followed.contains(where: { $0.id == answered.id }) { followed = [answered] + followed }
+    } else {
+      followed = followed.filter { $0.id != answered.id }
+    }
+    return true
+  }
+
+  /// Mutes the channel's posts for the reader, or unmutes them.
+  public func setMuted(_ channel: AlloChannel, _ muted: Bool) async -> Bool {
+    var next = channel
+    next.viewer.muted = muted
+    keep(next)
+    let (status, body) = await call("PUT", "/v1/channels/\(percentEncoded(channel.id))/mute", body: jsonObject(["muted": muted ? true : false]))
+    if !ok(status) {
+      keep(channel)
+      failed(body)
+      return false
+    }
+    if let answered = alloChannel(alloChannelUnwrap(body, "channel")) { keep(answered) }
+    return true
+  }
+
+  func replace(_ post: AlloChannelPost) {
+    var held = feeds[post.channelId] ?? AlloChannelFeed()
+    held.posts = held.posts.map { $0.id == post.id ? post : $0 }
+    feeds[post.channelId] = held
+  }
+
+  /// The reader's reaction to a post: `emoji`, or none to take it away. Shown at once, put back when it fails.
+  public func react(_ channel: AlloChannel, _ post: AlloChannelPost, _ emoji: String?) async -> Bool {
+    guard signedIn else { return false }
+    if channel.isPrivate {
+      guard let source = host.privateFeed else { return false }
+      return await source.react(channel, post, emoji)
+    }
+    replace(alloReacted(post, emoji))
+    let path = "/v1/channels/\(percentEncoded(channel.id))/posts/\(percentEncoded(post.id))/reaction"
+    var answer: (Int, JSONValue?) = (0, none)
+    if let chosen = emoji {
+      answer = await call("PUT", path, body: jsonObject(["emoji": JSONValue.encode(chosen)]))
+    } else {
+      answer = await call("DELETE", path)
+    }
+    let (status, body) = answer
+    if !ok(status) {
+      replace(post)
+      failed(body)
+      return false
+    }
+    if let answered = alloChannelPost(alloChannelUnwrap(body, "post"), channelId: channel.id) { replace(answered) }
+    return true
+  }
+
+  // MARK: Admins
+
+  /// Publishes a post (admins). False when it failed.
+  public func publish(_ channel: AlloChannel, text: String, media: [AlloChannelMedia]) async -> Bool {
+    let words = text.trimmed()
+    if words.isEmpty && media.isEmpty { return false }
+    if channel.isPrivate {
+      guard let source = host.privateFeed else { return false }
+      return await source.publish(channel, words)
+    }
+    let (status, body) = await call("POST", "/v1/channels/\(percentEncoded(channel.id))/posts", body: alloChannelDraftJSON(words, media))
+    guard ok(status), let post = alloChannelPost(alloChannelUnwrap(body, "post"), channelId: channel.id) else {
+      failed(body)
+      return false
+    }
+    var held = feedOf(channel)
+    held.posts = [post] + held.posts.filter { $0.id != post.id }
+    held.phase = AlloChannelsPhase.ready
+    feeds[channel.id] = held
+    var touched = channel
+    touched.lastPostAt = post.publishedAt
+    keep(touched)
+    return true
+  }
+
+  /// Rewrites a post's words (admins).
+  public func edit(_ channel: AlloChannel, _ post: AlloChannelPost, text: String) async -> Bool {
+    let words = text.trimmed()
+    if words.isEmpty && post.media.isEmpty { return false }
+    let (status, body) = await call(
+      "PATCH",
+      "/v1/channels/\(percentEncoded(channel.id))/posts/\(percentEncoded(post.id))",
+      body: jsonObject(["text": words]),
+    )
+    if !ok(status) {
+      failed(body)
+      return false
+    }
+    var next = alloChannelPost(alloChannelUnwrap(body, "post"), channelId: channel.id) ?? post
+    if next.text != words { next.text = words }
+    next.edited = true
+    replace(next)
+    return true
+  }
+
+  /// Deletes a post (admins).
+  public func delete(_ channel: AlloChannel, _ post: AlloChannelPost) async -> Bool {
+    let (status, body) = await call("DELETE", "/v1/channels/\(percentEncoded(channel.id))/posts/\(percentEncoded(post.id))")
+    if !ok(status) {
+      failed(body)
+      return false
+    }
+    var held = feedOf(channel)
+    held.posts = held.posts.filter { $0.id != post.id }
+    feeds[channel.id] = held
+    return true
+  }
+
+  /// Creates a channel of `owner` (the reader or an account they operate). A private one first gets its end-to-end
+  /// conversation from the host's device (`privateMaker`), keyed by its handle, the reader its first admin.
+  public func create(owner: String, handle: String, name: String, description: String, avatarUrl: String? = none, kind: String = "standard") async -> AlloChannelCreated {
+    let key = handle.trimmed().lowercased()
+    guard alloChannelHandleValid(key) else { return AlloChannelCreated(error: "invalid_handle") }
+    var fields: [String: JSONValue] = [
+      "ownerAccountId": JSONValue.encode(owner),
+      "handle": JSONValue.encode(key),
+      "name": JSONValue.encode(name.trimmed()),
+      "description": JSONValue.encode(description.trimmed()),
+      "kind": JSONValue.encode(kind == "private" ? "private" : "standard"),
+    ]
+    if let avatar = avatarUrl { fields["avatarUrl"] = JSONValue.encode(avatar) }
+    if kind == "private" {
+      guard let maker = host.privateMaker, let reader = host.readerId else { return AlloChannelCreated(error: "private_unavailable") }
+      guard let conversation = await maker.make("channel:\(key)", [reader]) else { return AlloChannelCreated(error: "private_unavailable") }
+      fields["conversationId"] = JSONValue.encode(conversation)
+    }
+    let (status, reply) = await call("POST", "/v1/channels", body: jsonObject(fields))
+    guard ok(status), let made = alloChannel(alloChannelUnwrap(reply, "channel")) else {
+      failed(reply)
+      return AlloChannelCreated(error: reply?["error"]?["code"]?.string ?? "failed")
+    }
+    keep(made)
+    yours = [made] + yours.filter { $0.id != made.id }
+    return AlloChannelCreated(channel: made)
+  }
+}
+
+/// A new post's body: its words and media.
+public func alloChannelDraftJSON(_ text: String, _ media: [AlloChannelMedia]) -> JSONValue {
+  var items: [JSONValue] = []
+  for medium in media {
+    var entry: [String: JSONValue] = ["kind": JSONValue.encode(medium.kind), "url": JSONValue.encode(medium.url)]
+    if !medium.mime.isEmpty { entry["mime"] = JSONValue.encode(medium.mime) }
+    if let width = medium.width { entry["width"] = JSONValue.encode(width) }
+    if let height = medium.height { entry["height"] = JSONValue.encode(height) }
+    if let alt = medium.alt { entry["alt"] = JSONValue.encode(alt) }
+    items.append(jsonObject(entry))
+  }
+  return jsonObject(["text": JSONValue.encode(text), "media": JSONValue.encode(items)])
+}

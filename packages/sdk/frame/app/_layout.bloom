@@ -1,0 +1,8 @@
+/// The frame draws nothing: its one screen listens to the page that frames it.
+struct RootLayout: View {
+  let content: View
+
+  var body: some View {
+    VStack(spacing: .none) { content }
+  }
+}

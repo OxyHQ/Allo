@@ -14,6 +14,9 @@
 import { createManagedTeamRoutes } from './managedTeams';
 import { Router, type RequestHandler } from 'express';
 import { createInstanceRoutes } from './instances';
+import { createDeviceRoutes } from './devices';
+import { createKtRoutes } from './kt';
+import type { DeviceServiceDeps } from '../../services/platform/deviceService';
 import { createKeyPackageRoutes } from './keyPackages';
 import { createConversationRoutes } from './conversations';
 import { createEventRoutes } from './events';
@@ -24,16 +27,23 @@ import { createBackupRoutes } from './backups';
 import { createPresenceRoutes } from './presence';
 import { createStatusRoutes } from './statuses';
 import { createCallRoutes } from './calls';
+import { createChannelRoutes, type ChannelRouteDeps } from '../channels';
 
 export interface V1RouterDeps {
   /** `requireInstance()` from `middleware/instanceAuth.ts`, or a test double. */
   instanceAuth: RequestHandler;
+  /** The device registration's verifier and first-party list (tests inject them). */
+  devices?: DeviceServiceDeps;
+  /** Channels' account authority (ADR 0004); Oxy when absent. */
+  channels?: ChannelRouteDeps;
 }
 
 export function createV1Router(deps: V1RouterDeps): Router {
   const router = Router();
   router.use(createManagedTeamRoutes(deps));
   router.use(createInstanceRoutes(deps));
+  router.use(createDeviceRoutes(deps.devices ?? {}));
+  router.use(createKtRoutes());
   router.use(createKeyPackageRoutes(deps));
   router.use(createConversationRoutes(deps));
   router.use(createEventRoutes(deps));
@@ -44,5 +54,6 @@ export function createV1Router(deps: V1RouterDeps): Router {
   router.use(createPresenceRoutes(deps));
   router.use(createStatusRoutes(deps));
   router.use(createCallRoutes(deps));
+  router.use(createChannelRoutes(deps.channels));
   return router;
 }

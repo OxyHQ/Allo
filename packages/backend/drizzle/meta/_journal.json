@@ -92,6 +92,34 @@
       "when": 1792052194863,
       "tag": "0012_native_call_push",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796951410363,
+      "tag": "0013_device_directory",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796963798098,
+      "tag": "0014_kt_epochs",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796973985726,
+      "tag": "0015_channels",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796981723859,
+      "tag": "0016_switch_clean_cut",
+      "breakpoints": true
     }
   ]
 }

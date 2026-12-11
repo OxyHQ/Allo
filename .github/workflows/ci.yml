@@ -85,6 +85,11 @@ jobs:
               - *shared
               - '.dockerignore'
               - 'packages/backend/**'
+              # The image's `kt` stage (allo-kt) builds from these.
+              - 'packages/engine/Cargo.toml'
+              - 'packages/engine/Cargo.lock'
+              - 'packages/engine/kt/**'
+              - 'packages/engine/xtask/**'
               - 'packages/contracts/**'
               - 'vendor/**'
               - 'packages/shared-types/**'
@@ -100,6 +105,10 @@ jobs:
             backend:
               - *sdk
               - 'packages/backend/**'
+              # kt.realdb.test.ts runs the real allo-kt.
+              - 'packages/engine/Cargo.toml'
+              - 'packages/engine/Cargo.lock'
+              - 'packages/engine/kt/**'
             frontend:
               - *sdk
               - 'packages/frontend/**'
@@ -231,6 +240,17 @@ jobs:
       # postinstall builds @allo/shared-types, which the backend compiles against.
       - name: Install
         run: bun install --frozen-lockfile
+
+      # The Key Transparency directory the backend runs as its child process
+      # (ADR 0003, 3.2): kt.realdb.test.ts runs the real binary. The toolchain
+      # the Engine workflow and the image's `kt` stage pin.
+      - name: Build allo-kt
+        working-directory: packages/engine
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          cargo build -p allo-kt --release --locked
+          echo "ALLO_KT_BIN=$PWD/target/release/allo-kt" >> "$GITHUB_ENV"
 
       - name: Typecheck backend
         run: bun run typecheck:backend
@@ -680,11 +700,46 @@ jobs:
               bun run --cwd packages/backend db:migrate --target-database=allo --phase=$phase
           done
 
+      # The clean cut's script as the deploy's pre-rollout one-shot runs it
+      # (`sh -c "db:clean-cut … && db:migrate …"`): on a migrated database 0016
+      # is applied, so the gate passes and says so; a mode it does not know fails.
+      - name: The clean cut's gate runs in the image (the deploy's one-shot)
+        run: |
+          set -euo pipefail
+          out=$(docker run --rm --network host -e DATABASE_URL "$IMAGE" sh -c \
+            'bun run --cwd packages/backend db:clean-cut --target-database=allo --mode=gate && bun run --cwd packages/backend db:migrate --target-database=allo --phase=pre')
+          echo "$out"
+          grep -q 'clean cut (0016_switch_clean_cut): APPLIED' <<<"$out"
+          if docker run --rm --network host -e DATABASE_URL "$IMAGE" \
+            bun run --cwd packages/backend db:clean-cut --target-database=allo --mode=delete; then
+            echo "::error::db:clean-cut accepted an unknown mode"; exit 1
+          fi
+
+      # allo-kt, the Key Transparency directory, is in the image, runs as the
+      # runtime user and answers its line protocol: init with two test keys,
+      # then the empty directory's head (epoch 0).
+      - name: allo-kt runs in the image
+        run: |
+          set -euo pipefail
+          test "$(docker run --rm --entrypoint sh "$IMAGE" -c 'echo $ALLO_KT_BIN')" = /usr/local/bin/allo-kt
+          vrf=$(head -c 32 /dev/urandom | base64 | tr -d '\n')
+          sign=$(head -c 32 /dev/urandom | base64 | tr -d '\n')
+          out=$(printf '{"op":"init","vrfKey":"%s","signingKey":"%s"}\n{"op":"head"}\n' "$vrf" "$sign" |
+            docker run --rm -i --entrypoint allo-kt "$IMAGE" serve)
+          echo "$out"
+          grep -q '"vrfPublicKey"' <<<"$out"
+          grep -q '"epoch":0' <<<"$out"
+
       - name: Boot in production mode and answer the load balancer
         run: |
           set -euo pipefail
+          # With the Key Transparency keys, as production runs: the publisher
+          # starts allo-kt as the server's child process within its first sweep.
+          export ALLO_KT_VRF_KEY="$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
+          export ALLO_KT_SIGNING_KEY="$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
           docker run -d --name allo-smoke --network host \
             -e NODE_ENV=production -e PORT=8080 -e DATABASE_URL \
+            -e ALLO_KT_VRF_KEY -e ALLO_KT_SIGNING_KEY \
             "$IMAGE"
           for _ in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8080/health/ready >/dev/null 2>&1; then break; fi
@@ -697,6 +752,16 @@ jobs:
           echo "GET / -> $root"
           grep -q '"status":"ready"' <<<"$ready"
           grep -q 'Welcome to Allo API' <<<"$root"
+          # The publisher sweeps every 5 s and starts the directory on its first.
+          for _ in $(seq 1 20); do
+            if docker exec allo-smoke sh -c 'ps -o args | grep -q "^/usr/local/bin/allo-kt serve"'; then break; fi
+            sleep 1
+          done
+          docker exec allo-smoke ps -o pid,user,args
+          docker exec allo-smoke sh -c 'ps -o args | grep -q "^/usr/local/bin/allo-kt serve"'
+          if docker logs allo-smoke 2>&1 | grep -q 'kt publisher failed'; then
+            echo "::error::the KT publisher failed"; docker logs allo-smoke 2>&1 | tail -n 40; exit 1
+          fi
           # ECS stops a task with SIGTERM; the drain must run, not a kill.
           # Captured first: `docker logs | grep -q` dies of SIGPIPE under pipefail.
           docker stop -t 20 allo-smoke >/dev/null

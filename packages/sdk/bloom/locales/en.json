@@ -1,0 +1,109 @@
+{
+  "allo": {
+    "send": {
+      "search": "Search",
+      "failed": "Couldn't load people",
+      "retry": "Try again",
+      "nobody": "Search for someone to send this to",
+      "noResults": "No one found",
+      "message": "Write a message…",
+      "send": "Send",
+      "sendSeparately": "Send separately",
+      "notSent": "Couldn't send. Try again."
+    },
+    "inbox": {
+      "you": "You",
+      "newDevice": "A new device started using your chats",
+      "empty": "No messages yet",
+      "emptyHint": "Messages you send and receive show up here, end-to-end encrypted.",
+      "title": "Chat",
+      "new": "New message"
+    },
+    "channels": {
+      "title": "Channels",
+      "tabFollowing": "Following",
+      "tabDiscover": "Discover",
+      "search": "Search channels",
+      "loadFailed": "Couldn't load channels",
+      "discoverEmpty": "No channels yet",
+      "noResults": "No channels found",
+      "followingEmpty": "You don't follow any channel yet",
+      "followingEmptyDesc": "Channels you follow appear here. Find some in Discover.",
+      "followers_one": "{{count}} follower",
+      "followers_other": "{{count}} followers",
+      "follow": "Follow",
+      "following": "Following",
+      "requested": "Requested",
+      "request": "Ask to follow",
+      "mute": "Mute",
+      "unmute": "Unmute",
+      "muted": "Muted",
+      "react": "React",
+      "edited": "Edited",
+      "video": "Video",
+      "file": "File",
+      "photo": "Photo",
+      "compose": "New post",
+      "composePlaceholder": "Write to your followers…",
+      "editPlaceholder": "Edit the post",
+      "addMedia": "Add photos or videos",
+      "publish": "Publish",
+      "failed": "Something went wrong. Try again.",
+      "deleted": "This channel was deleted",
+      "privateTitle": "This channel is private",
+      "privateDesc": "Its posts are end-to-end encrypted. Ask to follow, and an admin approves.",
+      "requestedDesc": "Your request was sent. You'll see its posts once an admin approves it.",
+      "feedFailed": "Couldn't load posts",
+      "noPosts": "No posts yet",
+      "notFound": "Channel not found",
+      "notFoundDesc": "It may be private, or its link may be wrong.",
+      "create": {
+        "handleTaken": "This handle is taken",
+        "handleRule": "3 to 32 letters a–z, digits or _",
+        "privateFailed": "Couldn't set up the private channel on this device. Try again.",
+        "owner": "Whose channel",
+        "ownerHint": "Whoever operates that account can publish in it.",
+        "addPicture": "Add a picture",
+        "changePicture": "Change picture",
+        "name": "Name",
+        "namePlaceholder": "What people will see",
+        "handle": "Handle",
+        "about": "About",
+        "aboutPlaceholder": "What this channel posts",
+        "kind": "Who can follow",
+        "standard": "Anyone (standard)",
+        "private": "People you approve (private)",
+        "privateDesc": "End-to-end encrypted: only followers you approve can read it, never on the web, at most 2,000 followers.",
+        "standardDesc": "Public: anyone can follow, find it in Discover and read it on the web at its link.",
+        "privateUnavailable": "Private channels need Allo's encrypted chats on this device, so they can't be made here.",
+        "submit": "Create channel",
+        "title": "New channel"
+      }
+    },
+    "chats": {
+      "unavailable": "Chats aren't available yet",
+      "unavailableHint": "Allo couldn't start your chats here. Try again in a moment."
+    },
+    "get": {
+      "title": "Get Allo",
+      "hint": "Your chats, calls and more, in Allo's own app."
+    },
+    "conversation": {
+      "missing": "This chat isn't here",
+      "missingHint": "It may have been removed, or it belongs to another account."
+    },
+    "new": {
+      "nobody": "Search for someone to write to",
+      "noDevice": "{name} isn't on Allo yet."
+    },
+    "web": {
+      "title": "Your chats open in Allo",
+      "hint": "Chats are end-to-end encrypted. On the web they open in Allo for now; soon they'll be right here.",
+      "open": "Open Allo"
+    },
+    "handoff": {
+      "title": "Your chats are in Allo",
+      "hint": "Allo is on this phone, so your chats open there."
+    }
+  }
+}

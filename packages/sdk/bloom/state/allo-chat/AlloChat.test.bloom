@@ -1,0 +1,464 @@
+import AlloChat
+import AlloShare
+import MlsEngine
+
+// A small Allo server in memory: the routes `AlloChat` calls, the deliveries of each device, and Key Transparency answers
+// from a real `allo-kt` for fixed test devices (`KtFixture.test.bloom`). It checks no signature (the engine's own tests and
+// the backend's do); it records which requests were signed.
+
+func fixture() -> JSONValue {
+  JSON.parse(KT_FIXTURE)
+}
+
+/// One fixed test key (base64 secret, public) of a device in the fixture.
+func seed(_ id: String) -> (String, String) {
+  let pair = fixture()["seeds"]?[id]?.array ?? []
+  return (pair[0].string ?? "", pair[1].string ?? "")
+}
+
+func reply(_ status: Int, _ body: JSONValue) -> AlloReply {
+  AlloReply(status: status, text: JSON.stringify(body))
+}
+
+func fail(_ status: Int, _ code: String) -> AlloReply {
+  reply(status, jsonObject(["error": jsonObject(["code": String.encode(code), "message": String.encode(code)])]))
+}
+
+func strings(_ list: [String]) -> JSONValue {
+  Array.encode(list, { String.encode($0) })
+}
+
+func values(_ list: [JSONValue]) -> JSONValue {
+  Array.encode(list, { $0 })
+}
+
+final class FakeConversation {
+  let id: String
+  let groupId: String
+  /// `dm` or `channel` (ADR 0004): a channel's followers are added to `members` when approved.
+  var kind: String = "dm"
+  var members: [String]
+  /// A channel's admins: only they post (`app_message` beyond 1 KiB) or commit as members.
+  var admins: [String] = []
+  var epoch: Int = 0
+  var groupInfo: String = ""
+  /// Active leaves: instance id → account id.
+  var leaves: [String: String] = [:]
+
+  init(id: String, groupId: String, members: [String]) {
+    self.id = id
+    self.groupId = groupId
+    self.members = members
+  }
+
+  func summary() -> JSONValue {
+    jsonObject([
+      "id": String.encode(self.id),
+      "kind": String.encode(self.kind),
+      "mlsGroupId": String.encode(self.groupId),
+      "epoch": Int.encode(self.epoch),
+      "members": values(self.members.map { jsonObject(["accountId": String.encode($0)]) }),
+    ])
+  }
+}
+
+final class FakeAllo {
+  /// Which fixture device a registration's signing key is.
+  var idsByKey: [String: String] = [:]
+  var accountOf: [String: String] = [:]
+  var keyPackages: [String: [JSONValue]] = [:]
+  var conversations: [FakeConversation] = []
+  var deliveries: [String: [JSONValue]] = [:]
+  var seq = 0
+  var later = false
+  var removed: [String] = []
+  var registrations = 0
+  var unsigned: [String] = []
+
+  init() {
+    for id in ["a-mention", "a-allo", "b-allo", "a-new"] {
+      self.idsByKey[seed(id).1] = id
+    }
+  }
+
+  var transport: AlloTransport {
+    AlloTransport(
+      target: { path, query in query.isEmpty ? path : path + "?" + query.keys.sorted().map { "\($0)=\(query[$0] ?? "")" }.joined("&") },
+      send: { request in self.handle(request) },
+    )
+  }
+
+  func deliver(_ to: String, _ conversation: FakeConversation, _ kind: String, _ sender: String, _ payload: String) {
+    self.seq += 1
+    let event = jsonObject([
+      "id": String.encode("e\(self.seq)"),
+      "conversationId": String.encode(conversation.id),
+      "seq": Int.encode(self.seq),
+      "kind": String.encode(kind),
+      "epoch": Int.encode(conversation.epoch),
+      "senderAccountId": String.encode(self.accountOf[sender] ?? ""),
+      "senderInstanceId": String.encode(sender),
+      "payload": String.encode(payload),
+      "blobIds": strings([]),
+      "createdAt": String.encode("2026-12-11T10:00:00.000Z"),
+    ])
+    var list = self.deliveries[to] ?? []
+    list.append(jsonObject(["cursor": String.encode("c\(self.seq)"), "conversationId": String.encode(conversation.id), "event": event]))
+    self.deliveries[to] = list
+  }
+
+  func handle(_ request: AlloRequest) -> AlloReply {
+    let path = request.path
+    let me = request.headers["X-Allo-Instance"] ?? ""
+    if path.hasPrefix("/v1/kt/") {
+      let source = fixture()
+      if path == "/v1/kt/epoch" {
+        return reply(200, (self.later ? source["laterEpoch"] : source["epoch"]) ?? JSONValue.null)
+      }
+      let account = path.replacingOccurrences(of: "/v1/kt/lookup/", with: "")
+      guard let found = (self.later ? source["laterLookup"] : source["lookup"])?[account] else {
+        return fail(404, "not_found")
+      }
+      return reply(200, found)
+    }
+    if path == "/v1/devices" {
+      if request.headers["X-Oxy-App-Assertion"] == none {
+        return fail(403, "forbidden")
+      }
+      let key = request.body?["signingPublicKey"]?.string ?? ""
+      guard let id = self.idsByKey[key] else {
+        return fail(403, "forbidden")
+      }
+      self.registrations += 1
+      self.accountOf[id] = id.hasPrefix("a-") ? "alice" : "bob"
+      return reply(201, jsonObject(["device": jsonObject(["id": String.encode(id)]), "applicationId": String.encode("app"), "directoryUpdateId": String.encode("u1")]))
+    }
+    if path.hasPrefix("/v1/instances/") && request.method == "DELETE" {
+      self.removed.append(path.replacingOccurrences(of: "/v1/instances/", with: ""))
+      return reply(200, jsonObject([:]))
+    }
+    if me.isEmpty || request.headers["X-Allo-Signature"] == none {
+      self.unsigned.append("\(request.method) \(path)")
+      return fail(401, "unauthorized")
+    }
+    if path == "/v1/key-packages" {
+      if request.method == "PUT" {
+        var held = self.keyPackages[me] ?? []
+        for kp in request.body?["keyPackages"]?.array ?? [] {
+          held.append(kp)
+        }
+        self.keyPackages[me] = held
+      }
+      return reply(200, jsonObject(["available": Int.encode((self.keyPackages[me] ?? []).count)]))
+    }
+    if path == "/v1/key-packages/claim" {
+      var out: [JSONValue] = []
+      var missing: [String] = []
+      for id in (request.body?["instanceIds"]?.array ?? []).compactMap({ $0.string }) {
+        var held = self.keyPackages[id] ?? []
+        if held.isEmpty {
+          missing.append(id)
+          continue
+        }
+        let kp = held.removeFirst()
+        self.keyPackages[id] = held
+        out.append(jsonObject(["instanceId": String.encode(id), "ciphersuite": Int.encode(1), "ref": kp["ref"] ?? JSONValue.null, "data": kp["data"] ?? JSONValue.null]))
+      }
+      return reply(200, jsonObject(["keyPackages": values(out), "missing": strings(missing)]))
+    }
+    let account = self.accountOf[me] ?? ""
+    if path == "/v1/conversations" && request.method == "GET" {
+      return reply(200, jsonObject(["conversations": values(self.conversations.filter { $0.members.contains(account) }.map { $0.summary() })]))
+    }
+    if path == "/v1/conversations" && request.method == "POST" && request.body?["kind"]?.string == "channel" {
+      let others = (request.body?["memberAccountIds"]?.array ?? []).compactMap { $0.string }
+      let conversation = FakeConversation(id: "conv\(self.conversations.count + 1)", groupId: request.body?["mlsGroupId"]?.string ?? "", members: [account] + others)
+      conversation.kind = "channel"
+      conversation.admins = [account] + others
+      conversation.leaves[me] = account
+      if let first = request.body?["initialCommit"] {
+        conversation.epoch = 1
+        conversation.groupInfo = first["commit"]?["groupInfo"]?.string ?? ""
+      }
+      self.conversations.append(conversation)
+      return reply(201, jsonObject(["conversation": conversation.summary(), "created": Bool.encode(true)]))
+    }
+    if path == "/v1/conversations" && request.method == "POST" {
+      let peer = request.body?["memberAccountIds"]?[0]?.string ?? ""
+      if let held = self.conversations.first(where: { $0.members.contains(peer) && $0.members.contains(account) }) {
+        return reply(200, jsonObject(["conversation": held.summary(), "created": Bool.encode(false)]))
+      }
+      let conversation = FakeConversation(id: "conv\(self.conversations.count + 1)", groupId: request.body?["mlsGroupId"]?.string ?? "", members: [account, peer])
+      conversation.leaves[me] = account
+      if let first = request.body?["initialCommit"] {
+        conversation.epoch = 1
+        conversation.groupInfo = first["commit"]?["groupInfo"]?.string ?? ""
+        for leaf in first["commit"]?["addedLeaves"]?.array ?? [] {
+          conversation.leaves[leaf["instanceId"]?.string ?? ""] = leaf["accountId"]?.string ?? ""
+        }
+        let welcome = first["commit"]?["welcome"]?["payload"]?.string ?? ""
+        for to in (first["commit"]?["welcome"]?["recipients"]?.array ?? []).compactMap({ $0.string }) {
+          self.deliver(to, conversation, "mls_welcome", me, welcome)
+        }
+      }
+      self.conversations.append(conversation)
+      return reply(201, jsonObject(["conversation": conversation.summary(), "created": Bool.encode(true)]))
+    }
+    for conversation in self.conversations {
+      let base = "/v1/conversations/\(conversation.id)"
+      if path == base {
+        return reply(200, jsonObject(["conversation": conversation.summary()]))
+      }
+      if path == base + "/group-info" {
+        if request.method == "PUT" {
+          conversation.groupInfo = request.body?["data"]?.string ?? ""
+          return AlloReply(status: 204, text: "")
+        }
+        return reply(200, jsonObject(["groupInfo": jsonObject(["epoch": Int.encode(conversation.epoch), "signerInstanceId": String.encode(me), "data": String.encode(conversation.groupInfo), "createdAt": String.encode("2026-12-11T10:00:00.000Z")])]))
+      }
+      if path == base + "/events" {
+        let kind = request.body?["kind"]?.string ?? ""
+        let payload = request.body?["payload"]?.string ?? ""
+        if (request.body?["epoch"]?.int ?? -1) != conversation.epoch {
+          return fail(409, "epoch_conflict")
+        }
+        if conversation.kind == "channel" && !conversation.admins.contains(account) {
+          // The backend's rule: a follower only joins (external, resync) and reacts (one small block).
+          let commitKind = request.body?["commit"]?["kind"]?.string ?? "member"
+          if (kind == "mls_commit" && commitKind == "member") || kind == "mls_proposal" || (kind == "app_message" && payload.count > 1400) {
+            return fail(403, "forbidden")
+          }
+        }
+        let others = conversation.leaves.keys.filter { $0 != me }.sorted()
+        if kind == "mls_commit" {
+          for to in others {
+            self.deliver(to, conversation, kind, me, payload)
+          }
+          conversation.epoch = conversation.epoch + 1
+          conversation.groupInfo = request.body?["commit"]?["groupInfo"]?.string ?? conversation.groupInfo
+          conversation.leaves[me] = account
+        } else {
+          for to in others {
+            self.deliver(to, conversation, kind, me, payload)
+          }
+        }
+        return reply(201, jsonObject(["event": jsonObject(["id": String.encode("e\(self.seq)"), "seq": Int.encode(self.seq), "createdAt": String.encode("2026-12-11T10:00:00.000Z")])]))
+      }
+    }
+    if path == "/v1/sync" {
+      let after = request.query["cursor"] ?? "MA"
+      let n = after == "MA" ? 0 : cursorNumber(after)
+      let waiting = (self.deliveries[me] ?? []).filter { cursorNumber($0["cursor"]?.string ?? "c0") > n }
+      return reply(200, jsonObject(["deliveries": values(waiting), "nextCursor": String.encode(after), "hasMore": Bool.encode(false)]))
+    }
+    if path == "/v1/sync/ack" {
+      return AlloReply(status: 204, text: "")
+    }
+    return fail(404, "not_found")
+  }
+}
+
+func outcomeName(_ outcome: AlloSendOutcome) -> String {
+  switch outcome {
+  case .sent:
+    return "sent"
+  case .noDevice:
+    return "noDevice"
+  case .unavailable:
+    return "unavailable"
+  case .failed(let why):
+    return "failed " + why
+  }
+}
+
+func cursorNumber(_ cursor: String) -> Int {
+  Int(cursor.replacingOccurrences(of: "c", with: "")) ?? 0
+}
+
+func chat(_ server: FakeAllo, _ account: String, _ device: String, store: String, assertion: Bool = true) -> AlloChat {
+  let host = AlloChatHost(
+    accountId: account,
+    apiURL: "https://allo.test",
+    platform: "android",
+    deviceName: device == "a-mention" ? "Mention en Pixel" : "Allo en Pixel",
+    authorization: { "Bearer token-\(account)" },
+    appAssertion: { assertion ? "assertion-\(device)" : none },
+  )
+  return AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: store), fixedKey: seed(device))
+}
+
+@MainActor
+func sendAndRead() async -> [String] {
+  let server = FakeAllo()
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.send.alice")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.send.bob")
+  var out: [String] = []
+  out.append("\(await bob.start()) \(await mention.start()) \(mention.deviceId ?? "-") \(mention.phase == AlloChatPhase.ready)")
+  // Each device keeps key packages on the server, and nobody's first look at their own list is an alert.
+  out.append("\((server.keyPackages["a-mention"] ?? []).count) \(mention.alerts.count)")
+  out.append("\(await mention.send("mira https://mention.earth/p/1", to: "bob") == AlloSendOutcome.sent)")
+  out.append("\(mention.conversations.count) " + mention.thread(mention.conversations[0].id).map { $0.text }.joined("|"))
+  await bob.sync()
+  out.append("\(bob.conversations.count) \(bob.conversations[0].peer) \(bob.conversations[0].unread) " + bob.messages.map { "\($0.sender):\($0.text)" }.joined("|"))
+  // Bob answers in the same conversation, and Mention reads it.
+  out.append("\(await bob.reply("qué bueno", in: bob.conversations[0].id) == AlloSendOutcome.sent)")
+  await mention.sync()
+  out.append(mention.messages.map { $0.text }.joined("|"))
+  out.append("unsigned \(server.unsigned.count)")
+  return out
+}
+
+test("Mention's device registers itself and sends at once; the other person's device reads it") {
+  #expect(await sendAndRead() == [
+    "true true a-mention true",
+    "\(ALLO_KEY_PACKAGE_TARGET) 0",
+    "true",
+    "1 mira https://mention.earth/p/1",
+    "1 alice 1 alice:mira https://mention.earth/p/1",
+    "true",
+    "mira https://mention.earth/p/1|qué bueno",
+    "unsigned 0",
+  ])
+}
+
+@MainActor
+func noDeviceAndUnproven() async -> [String] {
+  let server = FakeAllo()
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.nodevice.alice")
+  let unproven = chat(server, "alice", "a-mention", store: "test.chat.unproven", assertion: false)
+  let toCarol = await mention.send("hola", to: "carol")
+  let fromUnproven = await unproven.send("hola", to: "bob")
+  return ["\(toCarol == AlloSendOutcome.noDevice)", "\(fromUnproven == AlloSendOutcome.unavailable)", "\(unproven.phase == AlloChatPhase.unavailable("no_app_assertion"))"]
+}
+
+test("a person with no device is handed a link; an app that cannot prove itself is no device") {
+  #expect(await noDeviceAndUnproven() == ["true", "true", "true"])
+}
+
+@MainActor
+func alertAndRemove() async -> [String] {
+  let server = FakeAllo()
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.alert.alice")
+  var out: [String] = ["\(await mention.start()) \(mention.alerts.count)"]
+  server.later = true
+  await mention.checkOwnDevices()
+  out.append(mention.alerts.map { "\($0.id) \(alloAppName($0.app))" }.joined("|"))
+  if let alert = mention.alerts.first {
+    out.append("\(await mention.remove(alert)) " + server.removed.joined(",") + " \(mention.alerts.count)")
+  }
+  return out
+}
+
+test("a device that appears on the account is an alert, and Quitar removes it") {
+  #expect(await alertAndRemove() == ["true 0", "a-new Allo", "true a-new 0"])
+}
+
+@MainActor
+func restart() async -> [String] {
+  let server = FakeAllo()
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.restart.bob")
+  let first = chat(server, "alice", "a-mention", store: "test.chat.restart.alice")
+  let bobStarted = await bob.start()
+  let before = await first.send("antes", to: "bob")
+  var out: [String] = ["\(bobStarted) " + outcomeName(before)]
+  let registered = server.registrations
+  let again = chat(server, "alice", "a-mention", store: "test.chat.restart.alice")
+  let restarted = await again.start()
+  out.append("\(restarted) \(server.registrations == registered) \(again.deviceId ?? "-") " + again.messages.map { $0.text }.joined("|"))
+  let after = await again.send("después", to: "bob")
+  out.append(outcomeName(after))
+  await bob.sync()
+  out.append(bob.messages.map { $0.text }.joined("|"))
+  // What reached the store is sealed: no message text in it.
+  let saved = KeyValueStore(name: "test.chat.restart.alice").string("alice") ?? ""
+  out.append("\(!saved.isEmpty) \(!saved.contains("antes"))")
+  return out
+}
+
+test("the device and its chats survive a restart, sealed: no second registration") {
+  #expect(await restart() == ["true sent", "true true a-mention antes", "sent", "antes|después", "true true"])
+}
+func phaseName(_ phase: AlloChatPhase) -> String {
+  switch phase {
+  case .idle:
+    return "idle"
+  case .starting:
+    return "starting"
+  case .ready:
+    return "ready"
+  case .unavailable(let why):
+    return "unavailable:" + why
+  }
+}
+
+@MainActor
+func privateChannel() async -> [String] {
+  let server = FakeAllo()
+  let alice = chat(server, "alice", "a-mention", store: "test.chat.channel.alice")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.channel.bob")
+  var out: [String] = ["\(await alice.start()) \(await bob.start())"]
+  // A follower cannot make Alice's channel; Alice, its admin, can.
+  var refused = ""
+  do {
+    let _ = try await bob.createChannel("ch-1", admins: ["alice"])
+  } catch let failure as MlsEngineError {
+    refused = failure.code
+  } catch {
+    refused = "other"
+  }
+  out.append(refused)
+  var made: AlloConversation? = none
+  do {
+    made = try await alice.createChannel("ch-1", admins: ["alice"])
+  } catch {
+    out.append("create failed")
+  }
+  let conversationId = made?.id ?? ""
+  out.append("\(alice.channels.count) \(alice.conversations.count) \(made?.channelId ?? "-") \(server.conversations[0].kind)")
+  // The backend approved Bob's request: his device joins by itself.
+  server.conversations[0].members.append("bob")
+  do {
+    let joined = try await bob.joinChannel(conversationId: conversationId)
+    out.append("joined \(joined.channelId) \(bob.channels.count)")
+  } catch {
+    out.append("join failed")
+  }
+  await alice.sync()
+  // Alice posts; Bob reads it and reacts; Bob's own post is refused by his engine.
+  out.append(outcomeName(await alice.publish("primer post", inChannel: conversationId)))
+  await bob.sync()
+  let post = bob.thread(conversationId).first
+  out.append("\(post?.sender ?? "-"):\(post?.text ?? "-")")
+  out.append(outcomeName(await bob.publish("hola", inChannel: conversationId)))
+  out.append(outcomeName(await bob.react("👍", to: post?.id ?? "", inChannel: conversationId)))
+  await alice.sync()
+  let mine = alice.thread(conversationId).first?.id ?? ""
+  out.append(alice.reactions(to: mine, inChannel: conversationId).map { "\($0.key) \($0.count)" }.joined("|"))
+  // Oxy says Bob is an admin now: Alice's device writes it into the group, and Bob can post.
+  out.append("\(await alice.syncChannelAdmins(conversationId, admins: ["bob", "alice"]))")
+  await bob.sync()
+  out.append("\((await bob.channelAdmins(conversationId))?.admin ?? false)")
+  server.conversations[0].admins.append("bob")
+  out.append(outcomeName(await bob.publish("ahora sí", inChannel: conversationId)))
+  await alice.sync()
+  out.append(alice.thread(conversationId).map { $0.text }.joined("|"))
+  return out
+}
+
+test("a private channel: its admin posts, an approved follower joins by itself and only reacts, admins come from the group") {
+  #expect(await privateChannel() == [
+    "true true",
+    "forbidden",
+    "1 0 ch-1 channel",
+    "joined ch-1 1",
+    "sent",
+    "alice:primer post",
+    "failed forbidden",
+    "sent",
+    "👍 1",
+    "true",
+    "true",
+    "sent",
+    "primer post|ahora sí",
+  ])
+}

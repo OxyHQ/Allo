@@ -46,6 +46,10 @@ AWS_ACCOUNT_ID="${AWS_ACCOUNT_ID:-}"
 AWS_PARTITION="${AWS_PARTITION:-aws}"
 POST_DEPLOY_SMOKE_SCRIPT="${POST_DEPLOY_SMOKE_SCRIPT:-}"
 POST_DEPLOY_TASK_COMMAND_JSON="${POST_DEPLOY_TASK_COMMAND_JSON:-}"
+# `true` prints a one-shot's CloudWatch log when it SUCCEEDS as well, not only
+# when it fails: Allo's pre-rollout one-shot prints the clean cut's dry run
+# (migration 0016), which the release's job log has to show either way.
+PRINT_ONE_SHOT_LOGS="${PRINT_ONE_SHOT_LOGS:-false}"
 # Exit code a smoke script uses to say "this failed, and rolling back cannot fix
 # it" — a check that crosses a boundary this deploy does not own (a CDN in front
 # of the origin, another service the route consults). Reverting the image for one
@@ -68,6 +72,10 @@ if ! [[ "$POLL_INTERVAL" =~ ^[0-9]+$ ]] || (( POLL_INTERVAL < 1 )); then
 fi
 if [[ "$RUN_MIGRATIONS" != "true" && "$RUN_MIGRATIONS" != "false" ]]; then
   echo "::error::RUN_MIGRATIONS must be either 'true' or 'false'."
+  exit 1
+fi
+if [[ "$PRINT_ONE_SHOT_LOGS" != "true" && "$PRINT_ONE_SHOT_LOGS" != "false" ]]; then
+  echo "::error::PRINT_ONE_SHOT_LOGS must be either 'true' or 'false'."
   exit 1
 fi
 # Validated HERE rather than at the run, so a malformed command fails the deploy
@@ -354,7 +362,7 @@ print_one_shot_logs() {
   ' "$rendered_task_definition_file")"
 
   if [[ -z "$task_id" || -z "$log_group" || -z "$log_stream_prefix" ]]; then
-    echo "::warning::Unable to derive the CloudWatch log stream for failed $label task $task_arn."
+    echo "::warning::Unable to derive the CloudWatch log stream for $label task $task_arn."
     return 0
   fi
 
@@ -364,7 +372,7 @@ print_one_shot_logs() {
     --log-stream-name "$log_stream" \
     --limit 200 \
     --start-from-head)"; then
-    echo "::warning::Unable to read CloudWatch logs for failed $label task $task_arn."
+    echo "::warning::Unable to read CloudWatch logs for $label task $task_arn."
     return 0
   fi
 
@@ -426,6 +434,9 @@ run_one_shot_command() {
     ' <<<"$task_json")"
     echo "::error::$label task failed (exit=$exit_code, stopped=$stopped_reason, container=$container_reason)."
     return 1
+  fi
+  if [[ "$PRINT_ONE_SHOT_LOGS" == "true" ]]; then
+    print_one_shot_logs "$active_one_shot_task_arn" "$label"
   fi
   echo "$label completed successfully"
 }

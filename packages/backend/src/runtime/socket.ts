@@ -170,6 +170,16 @@ export function createSocketServer(server: http.Server, deps: SocketServerDeps):
     instanceRevoked(accountId, event) {
       delivery.enqueue('instance.revoked', event, [accountRoom(accountId)]);
     },
+    deviceAdded(accountId, event) {
+      delivery.enqueue('device.added', event, [accountRoom(accountId)]);
+    },
+    ktEpoch(accountIds, event) {
+      delivery.enqueue('kt.epoch', event, accountIds.map(accountRoom));
+    },
+    channelPosted(accountIds, event) {
+      if (accountIds.length > 0)
+        delivery.enqueue('channel.post', event, accountIds.map(accountRoom));
+    },
     keyPackagesLow(instanceId, event) {
       delivery.enqueue('keypackages.low', event, [instanceRoom(instanceId)]);
     },

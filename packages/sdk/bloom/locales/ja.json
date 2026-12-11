@@ -1,0 +1,109 @@
+{
+  "allo": {
+    "send": {
+      "search": "検索",
+      "failed": "ユーザーを読み込めませんでした",
+      "retry": "再試行",
+      "nobody": "送る相手を検索",
+      "noResults": "見つかりませんでした",
+      "message": "メッセージを入力…",
+      "send": "送信",
+      "sendSeparately": "個別に送信",
+      "notSent": "送信できませんでした。もう一度お試しください。"
+    },
+    "inbox": {
+      "you": "あなた",
+      "newDevice": "新しいデバイスがあなたのチャットを使い始めました",
+      "empty": "まだメッセージはありません",
+      "emptyHint": "送受信したメッセージはエンドツーエンドで暗号化され、ここに表示されます。",
+      "title": "チャット",
+      "new": "新しいメッセージ"
+    },
+    "chats": {
+      "unavailable": "チャットはまだ利用できません",
+      "unavailableHint": "Allo はここでチャットを開始できませんでした。しばらくしてからもう一度お試しください。"
+    },
+    "get": {
+      "title": "Allo を入手",
+      "hint": "チャットや通話などは Allo アプリで。"
+    },
+    "conversation": {
+      "missing": "このチャットはここにありません",
+      "missingHint": "削除されたか、別のアカウントのチャットの可能性があります。"
+    },
+    "new": {
+      "nobody": "メッセージを送る相手を検索",
+      "noDevice": "{name} さんはまだ Allo を使っていません。"
+    },
+    "web": {
+      "title": "チャットは Allo で開きます",
+      "hint": "チャットはエンドツーエンドで暗号化されています。ウェブでは当面 Allo で開きますが、まもなくここで使えるようになります。",
+      "open": "Allo を開く"
+    },
+    "handoff": {
+      "title": "チャットは Allo にあります",
+      "hint": "この端末には Allo があるため、チャットはそちらで開きます。"
+    },
+    "channels": {
+      "title": "チャンネル",
+      "tabFollowing": "フォロー中",
+      "tabDiscover": "見つける",
+      "search": "チャンネルを検索",
+      "loadFailed": "チャンネルを読み込めませんでした",
+      "discoverEmpty": "まだチャンネルはありません",
+      "noResults": "チャンネルが見つかりません",
+      "followingEmpty": "まだチャンネルをフォローしていません",
+      "followingEmptyDesc": "フォロー中のチャンネルがここに表示されます。「見つける」で探してみましょう。",
+      "followers_one": "フォロワー {{count}} 人",
+      "followers_other": "フォロワー {{count}} 人",
+      "follow": "フォロー",
+      "following": "フォロー中",
+      "requested": "リクエスト済み",
+      "request": "フォローをリクエスト",
+      "mute": "ミュート",
+      "unmute": "ミュート解除",
+      "muted": "ミュート中",
+      "react": "リアクション",
+      "edited": "編集済み",
+      "video": "動画",
+      "file": "ファイル",
+      "photo": "写真",
+      "compose": "新しい投稿",
+      "composePlaceholder": "フォロワーに向けて書く…",
+      "editPlaceholder": "投稿を編集",
+      "addMedia": "写真や動画を追加",
+      "publish": "公開",
+      "failed": "問題が発生しました。もう一度お試しください。",
+      "deleted": "このチャンネルは削除されました",
+      "privateTitle": "このチャンネルは非公開です",
+      "privateDesc": "投稿はエンドツーエンドで暗号化されています。フォローをリクエストすると管理者が承認します。",
+      "requestedDesc": "リクエストを送信しました。管理者が承認すると投稿が表示されます。",
+      "feedFailed": "投稿を読み込めませんでした",
+      "noPosts": "まだ投稿はありません",
+      "notFound": "チャンネルが見つかりません",
+      "notFoundDesc": "非公開か、リンクが間違っている可能性があります。",
+      "create": {
+        "title": "新しいチャンネル",
+        "owner": "チャンネルの所有者",
+        "ownerHint": "そのアカウントを運営する人は誰でも投稿できます。",
+        "addPicture": "画像を追加",
+        "changePicture": "画像を変更",
+        "name": "名前",
+        "namePlaceholder": "表示される名前",
+        "handle": "ハンドル",
+        "handleRule": "a–z・数字・_ で3〜32文字",
+        "handleTaken": "このハンドルは使用されています",
+        "about": "概要",
+        "aboutPlaceholder": "このチャンネルの投稿内容",
+        "kind": "フォローできる人",
+        "standard": "誰でも（標準）",
+        "private": "承認した人（非公開）",
+        "standardDesc": "公開：誰でもフォローでき、発見で見つけられ、リンクからウェブで読めます。",
+        "privateDesc": "エンドツーエンド暗号化：承認したフォロワーだけが読めます。ウェブには表示されず、フォロワーは最大2,000人です。",
+        "privateUnavailable": "非公開チャンネルにはこの端末で Allo の暗号化チャットが必要なため、ここでは作成できません。",
+        "privateFailed": "この端末で非公開チャンネルを準備できませんでした。もう一度お試しください。",
+        "submit": "チャンネルを作成"
+      }
+    }
+  }
+}

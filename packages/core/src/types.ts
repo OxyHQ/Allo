@@ -293,7 +293,7 @@ export interface ConversationView {
   /** Missing means the ordinary offline-capable mode. Denied views contain no transcript metadata. */
   access?: 'allowed' | 'checking' | 'blocked' | 'unavailable';
   id: string;
-  kind: 'dm' | 'group';
+  kind: 'dm' | 'group' | 'channel';
   appId: string;
   /** From the E2EE `conversation` message; `null` until one arrives. The UI composes person names via `people`. */
   title: string | null;

@@ -12,6 +12,9 @@ export * from './common';
 // Client instances and enrollment
 export * from './instances';
 
+// Devices of the new system: registered by the Oxy session and an app assertion (ADR 0003)
+export * from './devices';
+
 // Request signing headers and message
 export * from './requestSigning';
 
@@ -33,6 +36,9 @@ export * from './calls';
 
 // Status updates: one ciphertext, a key sealed per device, 24 hours.
 export * from './statuses';
+
+// Channels: an Oxy account publishes, people follow and react (ADR 0004)
+export * from './channels';
 
 // Presence: who has a device connected, and the rules about who may ask.
 export * from './presence';

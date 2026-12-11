@@ -1,0 +1,16 @@
+// The engine on Android and iOS: the Rust library (`packages/engine`) behind three calls. Android's Kotlin
+// (`android/so/oxy/bloom/std/AlloEngine.kt`) loads `liballo_engine.so` and calls its JNI functions
+// (`so.oxy.allo.engine.AlloEngineNative`); iOS's Swift (`ios/AlloEngine.swift`) calls the static library's C ABI
+// (`packages/engine/include/allo_engine.h`). Each call runs off the main thread. Imported by
+// `lib/mls-engine/Transport.native.bloom` only.
+
+extern native "AlloEngine" {
+  /// A new engine with no identity: its handle.
+  @extern("engineCreate") public func engineCreate() async throws -> Int
+  /// An engine from a saved state (base64): its handle.
+  @extern("engineFromState") public func engineFromState(_ state: String) async throws -> Int
+  /// One JSON request to the engine `handle`, its JSON reply.
+  @extern("engineHandle") public func engineHandle(_ handle: Int, _ request: String) async throws -> String
+  /// Frees the engine `handle`.
+  @extern("engineFree") public func engineFree(_ handle: Int) async throws -> Bool
+}

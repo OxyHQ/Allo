@@ -1,0 +1,24 @@
+{
+  "name": "@allo/engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Allo's end-to-end encryption engine in Rust (OpenMLS) and its web build (ADR 0003)",
+  "type": "module",
+  "scripts": {
+    "build:wasm": "./scripts/build-wasm.sh",
+    "bench:wasm": "bun bench/wasm.ts"
+  },
+  "devDependencies": {
+    "bun-types": "1.4.3"
+  },
+  "exports": {
+    ".": {
+      "types": "./web/index.d.ts",
+      "default": "./web/index.js"
+    }
+  },
+  "files": [
+    "web",
+    "pkg"
+  ]
+}

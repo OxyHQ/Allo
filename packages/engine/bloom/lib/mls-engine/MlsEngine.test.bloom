@@ -1,0 +1,166 @@
+import MlsEngine
+
+func pair() async throws -> (MlsEngine, MlsEngine) {
+  let alice = try await MlsEngine.create()
+  let _ = try await alice.createIdentity(accountId: "alice", instanceId: "a1")
+  let bob = try await MlsEngine.create()
+  let _ = try await bob.createIdentity(accountId: "bob", instanceId: "b1")
+  return (alice, bob)
+}
+
+let GROUP = "Z3JvdXAtMQ=="
+
+test("two instances: a group, a Welcome, messages both ways") {
+  let (alice, bob) = try await pair()
+  try await alice.createGroup(GROUP)
+  let packages = try await bob.keyPackages(2)
+  #expect(packages.count == 2)
+  let commit = try await alice.commit(GROUP, add: [packages[0].wire])
+  #expect(commit.epoch == 0)
+  #expect(try await alice.mergePending(GROUP) == 1)
+  #expect(try await bob.joinWelcome(commit.welcome ?? "") == GROUP)
+  let sealed = try await alice.encrypt(GROUP, text: "hola bob")
+  let opened = try await bob.process(GROUP, message: sealed)
+  #expect(opened.kind == "application")
+  #expect(opened.text == "hola bob")
+  #expect(opened.sender?.accountId == "alice")
+  let back = try await alice.process(GROUP, message: try await bob.encrypt(GROUP, text: "hola alice"))
+  #expect(back.text == "hola alice")
+  #expect(try await alice.members(GROUP).count == 2)
+}
+
+test("a message from a future epoch fails with future_epoch and leaves the group as it was") {
+  let (alice, bob) = try await pair()
+  try await alice.createGroup(GROUP)
+  let first = try await alice.commit(GROUP, add: [try await bob.keyPackages(1)[0].wire])
+  let _ = try await alice.mergePending(GROUP)
+  let _ = try await bob.joinWelcome(first.welcome ?? "")
+  let carol = try await MlsEngine.create()
+  let _ = try await carol.createIdentity(accountId: "carol", instanceId: "c1")
+  let second = try await alice.commit(GROUP, add: [try await carol.keyPackages(1)[0].wire])
+  let _ = try await alice.mergePending(GROUP)
+  let early = try await alice.encrypt(GROUP, text: "early")
+  var refused = false
+  do {
+    let _ = try await bob.process(GROUP, message: early)
+  } catch {
+    refused = true
+  }
+  #expect(refused)
+  #expect(try await bob.epoch(GROUP) == 1)
+  #expect(try await bob.process(GROUP, message: second.commit).kind == "commit")
+  #expect(try await bob.process(GROUP, message: early).text == "early")
+}
+
+test("an external joiner is admitted only from the verified chain") {
+  let (alice, bob) = try await pair()
+  try await alice.createGroup(GROUP)
+  let first = try await alice.commit(GROUP, add: [try await bob.keyPackages(1)[0].wire])
+  let _ = try await alice.mergePending(GROUP)
+  let _ = try await bob.joinWelcome(first.welcome ?? "")
+  let bob2 = try await MlsEngine.create()
+  let me = try await bob2.createIdentity(accountId: "bob", instanceId: "b2")
+  let join = try await bob2.joinExternal(try await alice.groupInfo(GROUP))
+  var refused = false
+  do {
+    let _ = try await alice.process(GROUP, message: join.commit)
+  } catch {
+    refused = true
+  }
+  #expect(refused)
+  let trusted = ["bob": [MlsTrustedInstance(id: "b2", signingPublicKey: me.signingPublicKey)]]
+  #expect(try await alice.process(GROUP, message: join.commit, trusted: trusted).kind == "commit")
+  #expect(try await bob2.mergePending(GROUP) == 2)
+  let second = try await bob2.encrypt(GROUP, text: "segundo")
+  #expect(try await alice.process(GROUP, message: second).text == "segundo")
+}
+
+test("a saved state reopens and keeps reading") {
+  let (alice, bob) = try await pair()
+  try await alice.createGroup(GROUP)
+  let first = try await alice.commit(GROUP, add: [try await bob.keyPackages(1)[0].wire])
+  let _ = try await alice.mergePending(GROUP)
+  let _ = try await bob.joinWelcome(first.welcome ?? "")
+  let reopened = try await MlsEngine.restore(try await bob.exportState())
+  let again = try await alice.encrypt(GROUP, text: "otra vez")
+  #expect(try await reopened.process(GROUP, message: again).text == "otra vez")
+  try await bob.close()
+  try await reopened.close()
+}
+
+test("a device's keys come before its id, and its requests are signed with them") {
+  let engine = try await MlsEngine.create()
+  let keys = try await engine.prepareDevice()
+  #expect(try await engine.prepareDevice() == keys)
+  let me = try await engine.createIdentity(accountId: "alice", instanceId: "a-mention")
+  #expect(me.signingPublicKey == keys.signingPublicKey)
+  let headers = try await engine.signRequest(method: "PUT", target: "/v1/key-packages", timestampMs: 1765400000000, body: "{}")
+  #expect(headers["X-Allo-Instance"] == "a-mention")
+  #expect(headers["X-Allo-Timestamp"] == "1765400000000")
+  #expect((headers["X-Allo-Signature"] ?? "").count == 88)
+  let auth = try await engine.signSocket(timestampMs: 5)
+  #expect(auth["instanceId"]?.string == "a-mention")
+  let upload = try await engine.keyPackageUpload(3)
+  #expect(upload["keyPackages"]?.array?.count == 3)
+}
+
+test("nothing is added or sealed for a device no verified list holds") {
+  let (alice, bob) = try await pair()
+  let package = (try await bob.keyPackageUpload(1))["keyPackages"]?.array?[0]
+  let claimed = jsonObject(["instanceId": String.encode("b1"), "ciphersuite": Int.encode(1), "ref": package?["ref"] ?? JSONValue.null, "data": package?["data"] ?? JSONValue.null])
+  let direct = try await alice.prepareDirect(peer: "bob", claimed: Array.encode([claimed], { $0 }))
+  #expect(direct.refused == ["b1"])
+  #expect(direct.request["kind"]?.string == "dm")
+  #expect(direct.groupInfo != none)
+  var code = ""
+  var accounts: [String] = []
+  do {
+    let _ = try await alice.seal(direct.groupId, text: "hola")
+  } catch let failure as MlsEngineError {
+    code = failure.code
+    accounts = failure.accounts
+  }
+  #expect(code == "unverified")
+  #expect(accounts == ["alice"])
+}
+
+test("the state at rest opens only under its storage key") {
+  let (alice, _) = try await pair()
+  let key = "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio="
+  let sealed = try await alice.exportSealed(storageKey: key)
+  let other = try await MlsEngine.create()
+  var refused = false
+  do {
+    try await other.restoreSealed(storageKey: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", sealed: sealed)
+  } catch {
+    refused = true
+  }
+  #expect(refused)
+  try await other.restoreSealed(storageKey: key, sealed: sealed)
+  let headers = try await other.signRequest(method: "GET", target: "/v1/sync", timestampMs: 1)
+  #expect(headers["X-Allo-Instance"] == "a1")
+}
+
+test("a private channel: only an admin creates it, and a follower seals only reactions") {
+  let (alice, bob) = try await pair()
+  var code = ""
+  do {
+    let _ = try await bob.prepareChannel(channelId: "ch-1", admins: ["alice"], claimed: Array.encode([JSONValue](), { $0 }))
+  } catch let failure as MlsEngineError {
+    code = failure.code
+  }
+  #expect(code == "forbidden")
+  let channel = try await alice.prepareChannel(channelId: "ch-1", admins: ["alice"], claimed: Array.encode([JSONValue](), { $0 }))
+  #expect(channel.request["kind"]?.string == "channel")
+  #expect(channel.groupInfo != none)
+  let info = try await alice.channelInfo(channel.groupId)
+  #expect(info?.channelId == "ch-1")
+  #expect(info?.admins == ["alice"])
+  #expect(info?.admin == true)
+  let changed = try await alice.channelAdmins(channel.groupId, admins: ["alice", "bob"], key: "admins-1")
+  #expect(changed["kind"]?.string == "mls_commit")
+  #expect(try await alice.mergePending(channel.groupId) == 1)
+  #expect((try await alice.channelInfo(channel.groupId))?.admins == ["alice", "bob"])
+  try await alice.createGroup(GROUP)
+  #expect(try await alice.channelInfo(GROUP) == none)
+}

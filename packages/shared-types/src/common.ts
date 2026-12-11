@@ -88,6 +88,9 @@ export const ALLO_ERROR_CODES = [
   'transfer_key_missing',
   'backup_not_found',
   'rate_limited',
+  'handle_taken',
+  'gone',
+  'channel_full',
   'unavailable',
   'internal',
 ] as const;

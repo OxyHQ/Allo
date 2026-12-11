@@ -495,6 +495,34 @@ diff -u \
   "$test_directory/reconciliation-failure/expected.log" \
   "$test_directory/reconciliation-failure/aws.log"
 
+# PRINT_ONE_SHOT_LOGS=true: a one-shot that succeeds prints its log too (Allo's
+# pre-rollout one-shot carries the clean cut's dry run), after the migration and
+# after the post-deploy reconciliation, and nothing else changes.
+RELEASE_EXTRA_ENV=(PRINT_ONE_SHOT_LOGS=true)
+run_release one-shot-logs-on-success true true false
+printf '%s\n' \
+  reconcile \
+  tasklogs \
+  'service:arn:aws:ecs:test:task-definition/deploy-test:2:desired=1' \
+  smoke \
+  reconcile \
+  tasklogs \
+  >"$test_directory/one-shot-logs-on-success/expected.log"
+diff -u \
+  "$test_directory/one-shot-logs-on-success/expected.log" \
+  "$test_directory/one-shot-logs-on-success/aws.log"
+grep -F \
+  "[migration] fixture failure" \
+  "$test_directory/one-shot-logs-on-success/output.log" \
+  >/dev/null
+RELEASE_EXTRA_ENV=(PRINT_ONE_SHOT_LOGS=yes)
+run_release one-shot-logs-invalid false true false
+: >"$test_directory/one-shot-logs-invalid/expected.log"
+diff -u \
+  "$test_directory/one-shot-logs-invalid/expected.log" \
+  "$test_directory/one-shot-logs-invalid/aws.log"
+RELEASE_EXTRA_ENV=()
+
 run_release migration-failure false true false 1
 printf '%s\n' \
   reconcile \

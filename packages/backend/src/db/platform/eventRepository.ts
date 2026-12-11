@@ -35,7 +35,13 @@
 import { findManagedTeam } from './managedTeamRepository';
 import { and, asc, eq, gt, inArray } from 'drizzle-orm';
 import { uuidv7 } from '@oxy.so/db';
-import { SERVER_SENDER_ID, type ControlEvent, type SubmitEventRequest } from '@allo/shared-types';
+import {
+  CHANNEL_FOLLOWER_MAX_PAYLOAD_BASE64,
+  groupInfoMaxBase64,
+  SERVER_SENDER_ID,
+  type ControlEvent,
+  type SubmitEventRequest,
+} from '@allo/shared-types';
 import { AlloHttpError, forbidden, notFound, validationFailed } from '../../utils/httpErrors';
 import { getDb, type AlloDatabaseOrTransaction, type AlloTransaction } from '../index';
 import { requireTransaction } from '../moderation/transactionGuard';
@@ -160,6 +166,26 @@ export async function appendClientEvent(
       replayed: true,
       recipients: [],
     };
+  }
+
+  // Only a private channel's tree may need a GroupInfo past 256 KiB (ADR 0004, 5).
+  if (
+    request.commit?.groupInfo !== undefined &&
+    request.commit.groupInfo.length > groupInfoMaxBase64(conversation.kind)
+  )
+    throw new AlloHttpError('payload_too_large', 'The GroupInfo is larger than allowed');
+
+  // A private channel (ADR 0004, 5): its admins send; a follower only brings its
+  // own devices in (an external commit or a resync) and reacts (an application
+  // message of one padded block). Every other commit or proposal is refused.
+  if (conversation.kind === 'channel' && member.role === 'member') {
+    const ownJoin =
+      request.kind === 'mls_commit' &&
+      (request.commit?.kind === 'external' || request.commit?.kind === 'resync');
+    const reaction =
+      request.kind === 'app_message' &&
+      request.payload.length <= CHANNEL_FOLLOWER_MAX_PAYLOAD_BASE64;
+    if (!ownJoin && !reaction) throw forbidden('Only the channel’s admins can send this');
   }
 
   // MLS maintenance remains available so existing devices can recover history.

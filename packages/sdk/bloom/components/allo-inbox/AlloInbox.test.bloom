@@ -1,0 +1,56 @@
+import AlloChat
+import AlloInbox
+import AlloShare
+
+func message(_ id: String, _ sender: String, _ text: String) -> AlloMessage {
+  AlloMessage(id: id, conversationId: "c1", sender: sender, text: text, at: 1.0)
+}
+
+test("a row's last line is the newest message, the reader's marked as theirs") {
+  #expect(alloLastLine([], me: "me") == "")
+  #expect(alloLastLine([message("1", "ana", "hola")], me: "me") == "hola")
+  #expect(alloLastLine([message("1", "ana", "hola"), message("2", "me", "qué tal")], me: "me") == "You: qué tal")
+}
+
+test("bubbles run by sender: first, middle, last, and a lone one single") {
+  let thread = [message("1", "ana", "a"), message("2", "ana", "b"), message("3", "ana", "c"), message("4", "me", "d"), message("5", "ana", "e")]
+  #expect([0, 1, 2, 3, 4].map { alloRunPosition(thread, $0) } == ["first", "middle", "last", "single", "single"])
+}
+
+@MainActor
+func inboxPeople() async -> [String] {
+  var asked: [String] = []
+  let host = AlloPeople(
+    readerId: "me",
+    fetch: { request in
+      asked.append(request.path)
+      if request.path == "/users/u1" {
+        return JSON.parse("{\"data\":{\"id\":\"u1\",\"username\":\"ana\",\"name\":{\"displayName\":\"Ana\"}}}")
+      }
+      throw AlloStepFailure()
+    },
+    picture: { _ in "" },
+  )
+  let people = AlloInboxPeople()
+  await people.load(host, ["u1", "u2"])
+  await people.load(host, ["u1"])
+  return [asked.joined(separator: ","), people.name("u1"), people.name("u2")]
+}
+
+struct AlloStepFailure: Error {}
+
+test("the people of the chats are read from Oxy once each; one not found is shown by id") {
+  #expect(await inboxPeople() == ["/users/u1,/users/u2", "Ana", "u2"])
+}
+
+test("a chats screen shows the skeleton while the device starts, the chats once ready, and not available when it cannot") {
+  #expect(alloChatsView(AlloChatPhase.idle, holding: false) == AlloChatsView.loading)
+  #expect(alloChatsView(AlloChatPhase.starting, holding: false) == AlloChatsView.loading)
+  #expect(alloChatsView(AlloChatPhase.ready, holding: false) == AlloChatsView.ready)
+  #expect(alloChatsView(AlloChatPhase.unavailable("status_404"), holding: false) == AlloChatsView.unavailable)
+}
+
+test("chats already held stay in view while the device starts again or cannot reach Allo") {
+  #expect(alloChatsView(AlloChatPhase.starting, holding: true) == AlloChatsView.ready)
+  #expect(alloChatsView(AlloChatPhase.unavailable("unreachable"), holding: true) == AlloChatsView.ready)
+}
