@@ -369,7 +369,7 @@ jobs:
   # The Allo app (packages/frontend, pure Bloom; docs/allo-bloom-app.md): `bloom check` for the web and Android, `bloom test`,
   # and the production web build (deploy/web/build.sh, which deploy-web.yml releases). `bloom.json` reads its siblings by the
   # paths of the owner's tree (OxyHQ/Allo, OxyHQ/Bloom and OxyHQ/oxy side by side), so the job lays them out the same way:
-  # Bloom's `main` (its only line) and oxy's `bloom` (where its Bloom packages live until oxy#2560), with a compiler built from
+  # Bloom's and oxy's `main` (their Bloom packages' line), with a compiler built from
   # that Bloom (cached by its commit). The engine's wasm is built first: the web build bundles it and the tests load it. The
   # Android app's Kotlin is compiled by app-android.yml.
   app:
@@ -395,7 +395,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: OxyHQ/oxy
-          ref: bloom
+          ref: main
           path: oxy
           persist-credentials: false
       - name: Record what is built

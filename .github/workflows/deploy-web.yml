@@ -7,8 +7,7 @@ name: Deploy Web (Bloom)
 # commit still main's head when the upload starts, so production never goes back to an older commit.
 #
 # What it builds with: the app at the released commit and the repositories `packages/frontend/bloom.json` reads by path, laid out as
-# the owner's tree (Allo, Bloom and oxy side by side): Bloom's `main` (its only line) and oxy's `bloom` (its Bloom packages, until
-# oxy#2560 moves them to `main`), each at its head at that moment, recorded in the job summary. The compiler is built FROM SOURCE at
+# the owner's tree (Allo, Bloom and oxy side by side): Bloom's and oxy's `main` (their Bloom packages' line), each at its head at that moment, recorded in the job summary. The compiler is built FROM SOURCE at
 # that Bloom commit (cached by it), the engine's wasm from this commit. Nothing is uploaded unless the app checks, passes its tests
 # and builds.
 #
@@ -64,7 +63,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: OxyHQ/oxy
-          ref: bloom
+          ref: main
           path: oxy
           persist-credentials: false
       - name: Record what is built

@@ -151,12 +151,12 @@ the person signs in with Oxy, Key Transparency instead of approvals; Mention a f
 - `packages/sdk/bloom` (`AlloSDK`): `AlloLinks`, `AlloShare`, `AlloSendSheet`, en/es strings, 16 tests over a
   faked Oxy (no network).
 - BloomUI `AvatarSelectionMark`.
-- Mention `bloom`: the share sheet on Allo's grid; `check-bloom-against-origin.sh` and the Bloom workflows check out
-  OxyHQ/Allo's `bloom` beside the app.
+- Mention `main`: the share sheet on Allo's grid; `check-bloom-against-origin.sh` and the Bloom workflows check out
+  OxyHQ/Allo's `main` beside the app.
 - `scripts/sync-shared-checkout.sh` and `scripts/check-stale-worktree.mjs` (the same files as Bloom, Mention, Gemies
-  and oxy). The shared Allo checkout (`OxyHQ/Allo` beside the others) is on `bloom`, because Mention reads the SDK
-  from it by path.
+  and oxy). The shared Allo checkout (`OxyHQ/Allo` beside the others) is on `main`, which Mention reads the SDK
+  from by path.
 
-Other branches on OxyHQ/Allo (left as they are; Allo keeps only `main` and `bloom`): `autobump/oxy-packages`,
+Other branches on OxyHQ/Allo (left as they are; Allo keeps only `main`): `autobump/oxy-packages`,
 `chore/bloom-chat-header-back-navigation`, `chore/oxy-platforms-copyright`, `codex/bloom-empty-state-coverage`,
 `dependabot/bun/oxy-platform-831a4617fc`, `feat/pre-push-hook`, `perf/immutable-static-assets`.
