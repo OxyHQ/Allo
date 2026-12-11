@@ -134,8 +134,10 @@ every verified device of its admins (role `admin`) and of each approved follower
   `publish(_:inChannel:)`, `react`, `reactions(to:inChannel:)`, `channelAdmins` and `syncChannelAdmins` (the host calls
   it with Oxy's answer before an admin publishes); private channels are `chat.channels`, never in the inbox's
   `conversations`.
-- **GroupInfo size**: `GROUP_INFO_MAX_BYTES` (256 KiB today) holds a tree of roughly 600 leaves; a channel near the
-  limit needs a larger cap for `channel` conversations (about 4 MiB), which the backend sets with the `channel` kind.
+- **GroupInfo size**: `GROUP_INFO_MAX_BYTES` (256 KiB) holds a tree of roughly 600 leaves, so a `channel`
+  conversation takes up to `CHANNEL_GROUP_INFO_MAX_BYTES` (2.5 MiB, about 7,000 leaves at roughly 350 bytes each),
+  which still fits base64-encoded in the 4 MiB JSON body beside its commit. The server holds every other kind to
+  256 KiB (`payload_too_large`).
 
 ## 6. Screens (AlloSDK, three layers)
 

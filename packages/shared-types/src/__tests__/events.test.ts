@@ -5,6 +5,7 @@ import {
   commitKindSchema,
   controlEventSchema,
   conversationEventSchema,
+  CHANNEL_GROUP_INFO_MAX_BASE64,
   GROUP_INFO_MAX_BASE64,
   GROUP_INFO_MAX_BYTES,
   listEventsQuerySchema,
@@ -177,7 +178,7 @@ describe('submitEventRequestSchema', () => {
     expect(
       commitInfoSchema.safeParse({
         ...commit.commit,
-        groupInfo: 'A'.repeat(GROUP_INFO_MAX_BASE64 + 4),
+        groupInfo: 'A'.repeat(CHANNEL_GROUP_INFO_MAX_BASE64 + 4),
       }).success,
     ).toBe(false);
   });

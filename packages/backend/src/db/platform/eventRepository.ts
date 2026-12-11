@@ -37,6 +37,7 @@ import { and, asc, eq, gt, inArray } from 'drizzle-orm';
 import { uuidv7 } from '@oxy.so/db';
 import {
   CHANNEL_FOLLOWER_MAX_PAYLOAD_BASE64,
+  groupInfoMaxBase64,
   SERVER_SENDER_ID,
   type ControlEvent,
   type SubmitEventRequest,
@@ -166,6 +167,13 @@ export async function appendClientEvent(
       recipients: [],
     };
   }
+
+  // Only a private channel's tree may need a GroupInfo past 256 KiB (ADR 0004, 5).
+  if (
+    request.commit?.groupInfo !== undefined &&
+    request.commit.groupInfo.length > groupInfoMaxBase64(conversation.kind)
+  )
+    throw new AlloHttpError('payload_too_large', 'The GroupInfo is larger than allowed');
 
   // A private channel (ADR 0004, 5): its admins send; a follower only brings its
   // own devices in (an external commit or a resync) and reacts (an application

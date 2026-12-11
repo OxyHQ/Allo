@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { GROUP_INFO_MAX_BASE64 } from '../events';
+import { CHANNEL_GROUP_INFO_MAX_BASE64, GROUP_INFO_MAX_BASE64 } from '../events';
 import {
   groupInfoResponseSchema,
   putGroupInfoRequestSchema,
@@ -28,8 +28,10 @@ describe('storedGroupInfoSchema', () => {
     expect(storedGroupInfoSchema.safeParse({ ...stored, data: '' }).success).toBe(false);
     expect(storedGroupInfoSchema.safeParse({ ...stored, data: 'not base64!' }).success).toBe(false);
     expect(
-      storedGroupInfoSchema.safeParse({ ...stored, data: 'A'.repeat(GROUP_INFO_MAX_BASE64 + 4) })
-        .success,
+      storedGroupInfoSchema.safeParse({
+        ...stored,
+        data: 'A'.repeat(CHANNEL_GROUP_INFO_MAX_BASE64 + 4),
+      }).success,
     ).toBe(false);
     expect(storedGroupInfoSchema.safeParse({ ...stored, createdAt: 'yesterday' }).success).toBe(
       false,
@@ -64,8 +66,10 @@ describe('putGroupInfoRequestSchema', () => {
       false,
     );
     expect(
-      putGroupInfoRequestSchema.safeParse({ epoch: 7, data: 'A'.repeat(GROUP_INFO_MAX_BASE64 + 4) })
-        .success,
+      putGroupInfoRequestSchema.safeParse({
+        epoch: 7,
+        data: 'A'.repeat(CHANNEL_GROUP_INFO_MAX_BASE64 + 4),
+      }).success,
     ).toBe(false);
   });
 });

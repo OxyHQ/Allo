@@ -482,6 +482,27 @@ describe('a private channel', () => {
     expect(small.body?.error?.message ?? '').not.toContain('admins');
   });
 
+  it('only a channel conversation takes a GroupInfo past 256 KiB (its tree is far larger)', async () => {
+    const { owner, conversationId } = await privateChannel();
+    const big = Buffer.alloc(300 * 1024, 7).toString('base64');
+    const commit = (id: string) =>
+      owner.signed('post', `/v1/conversations/${id}/events`, {
+        idempotencyKey: `big-${Math.random()}`,
+        kind: 'mls_commit',
+        epoch: 0,
+        payload: base64('commit'),
+        commit: { newEpoch: 1, groupInfo: big, addedLeaves: [], removedLeaves: [] },
+      });
+    expect((await commit(conversationId)).status).toBe(201);
+    const group = await owner.signed('post', '/v1/conversations', {
+      kind: 'group',
+      mlsGroupId: mlsGroupId(),
+      memberAccountIds: [],
+      idempotencyKey: `g-${Math.random()}`,
+    });
+    expect((await commit(group.body.conversation.id)).status).toBe(413);
+  });
+
   it('a private channel names a channel conversation its creator administers', async () => {
     const me = await TestInstance.register(h.app, accountId('pnot'));
     const group = await me.signed('post', '/v1/conversations', {

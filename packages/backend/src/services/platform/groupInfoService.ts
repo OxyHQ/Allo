@@ -22,7 +22,12 @@ import {
  * never raises `group_info_missing` itself.
  */
 
-import type { GroupInfoResponse, PutGroupInfoRequest, StoredGroupInfo } from '@allo/shared-types';
+import {
+  groupInfoMaxBase64,
+  type GroupInfoResponse,
+  type PutGroupInfoRequest,
+  type StoredGroupInfo,
+} from '@allo/shared-types';
 import { getDb, type AlloDatabase } from '../../db';
 import {
   findActiveLeaf,
@@ -94,6 +99,8 @@ export async function putGroupInfo(
     // row describes when the write lands.
     const conversation = await lockConversation(conversationId, tx);
     if (!conversation) throw notFound('Conversation not found');
+    if (request.data.length > groupInfoMaxBase64(conversation.kind))
+      throw new AlloHttpError('payload_too_large', 'The GroupInfo is larger than allowed');
     await requireUnchangedParticipants(conversationId, participants, tx);
     const leaf = await findActiveLeaf(conversationId, caller.instanceId, tx);
     if (!leaf) throw forbidden('This instance holds no active leaf in the conversation');
