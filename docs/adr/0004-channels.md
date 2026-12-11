@@ -122,6 +122,20 @@ every verified device of its admins (role `admin`) and of each approved follower
   every device keeps, and a commit path of 13 levels. Beyond that a phone's join and memory are the cost, not the
   server. `PRIVATE_CHANNEL_MAX_FOLLOWERS = 2000` is enforced when a request is made and when it is approved.
 - Not on the web, not in Discover, no previews; push stays generic (ADR 0003, 8.4).
+- **In the engine** (`allo-engine`, built): the extension is type `0xF0A1` (private use), canonical JSON
+  `{"admins":[...],"channelId":"..."}`, listed in the group's required capabilities; every Allo leaf (key packages, a
+  group's creator, an external joiner) advertises it, so chats are unchanged and a device that cannot keep the rules
+  cannot be in a channel. `prepareChannel` adds only admins' verified devices; `channelAdmins` is an admin's
+  GroupContextExtensions commit; `channelInfo` reads the group. Every member refuses (`forbidden`, group untouched) a
+  commit or proposal whose sender is not an admin, and any commit that drops the extension or changes its channel id;
+  an external commit (a follower's own join or resync) may not change the admins. A follower's device therefore never
+  commits a key update of its own: its leaves are refreshed by admins' commits. The dropped-message count lives in
+  memory (`channelInfo.dropped`), not in the saved state. AlloSDK's `AlloChat` has `createChannel`, `joinChannel`,
+  `publish(_:inChannel:)`, `react`, `reactions(to:inChannel:)`, `channelAdmins` and `syncChannelAdmins` (the host calls
+  it with Oxy's answer before an admin publishes); private channels are `chat.channels`, never in the inbox's
+  `conversations`.
+- **GroupInfo size**: `GROUP_INFO_MAX_BYTES` (256 KiB today) holds a tree of roughly 600 leaves; a channel near the
+  limit needs a larger cap for `channel` conversations (about 4 MiB), which the backend sets with the `channel` kind.
 
 ## 6. Screens (AlloSDK, three layers)
 

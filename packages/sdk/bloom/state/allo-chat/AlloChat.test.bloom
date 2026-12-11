@@ -1,5 +1,6 @@
 import AlloChat
 import AlloShare
+import MlsEngine
 
 // A small Allo server in memory: the routes `AlloChat` calls, the deliveries of each device, and Key Transparency answers
 // from a real `allo-kt` for fixed test devices (`KtFixture.test.bloom`). It checks no signature (the engine's own tests and
@@ -34,7 +35,11 @@ func values(_ list: [JSONValue]) -> JSONValue {
 final class FakeConversation {
   let id: String
   let groupId: String
-  let members: [String]
+  /// `dm` or `channel` (ADR 0004): a channel's followers are added to `members` when approved.
+  var kind: String = "dm"
+  var members: [String]
+  /// A channel's admins: only they post (`app_message` beyond 1 KiB) or commit as members.
+  var admins: [String] = []
   var epoch: Int = 0
   var groupInfo: String = ""
   /// Active leaves: instance id → account id.
@@ -49,7 +54,7 @@ final class FakeConversation {
   func summary() -> JSONValue {
     jsonObject([
       "id": String.encode(self.id),
-      "kind": String.encode("dm"),
+      "kind": String.encode(self.kind),
       "mlsGroupId": String.encode(self.groupId),
       "epoch": Int.encode(self.epoch),
       "members": values(self.members.map { jsonObject(["accountId": String.encode($0)]) }),
@@ -165,6 +170,19 @@ final class FakeAllo {
     if path == "/v1/conversations" && request.method == "GET" {
       return reply(200, jsonObject(["conversations": values(self.conversations.filter { $0.members.contains(account) }.map { $0.summary() })]))
     }
+    if path == "/v1/conversations" && request.method == "POST" && request.body?["kind"]?.string == "channel" {
+      let others = (request.body?["memberAccountIds"]?.array ?? []).compactMap { $0.string }
+      let conversation = FakeConversation(id: "conv\(self.conversations.count + 1)", groupId: request.body?["mlsGroupId"]?.string ?? "", members: [account] + others)
+      conversation.kind = "channel"
+      conversation.admins = [account] + others
+      conversation.leaves[me] = account
+      if let first = request.body?["initialCommit"] {
+        conversation.epoch = 1
+        conversation.groupInfo = first["commit"]?["groupInfo"]?.string ?? ""
+      }
+      self.conversations.append(conversation)
+      return reply(201, jsonObject(["conversation": conversation.summary(), "created": Bool.encode(true)]))
+    }
     if path == "/v1/conversations" && request.method == "POST" {
       let peer = request.body?["memberAccountIds"]?[0]?.string ?? ""
       if let held = self.conversations.first(where: { $0.members.contains(peer) && $0.members.contains(account) }) {
@@ -203,6 +221,13 @@ final class FakeAllo {
         let payload = request.body?["payload"]?.string ?? ""
         if (request.body?["epoch"]?.int ?? -1) != conversation.epoch {
           return fail(409, "epoch_conflict")
+        }
+        if conversation.kind == "channel" && !conversation.admins.contains(account) {
+          // The backend's rule: a follower only joins (external, resync) and reacts (one small block).
+          let commitKind = request.body?["commit"]?["kind"]?.string ?? "member"
+          if (kind == "mls_commit" && commitKind == "member") || kind == "mls_proposal" || (kind == "app_message" && payload.count > 1400) {
+            return fail(403, "forbidden")
+          }
         }
         let others = conversation.leaves.keys.filter { $0 != me }.sorted()
         if kind == "mls_commit" {
@@ -364,4 +389,76 @@ func phaseName(_ phase: AlloChatPhase) -> String {
   case .unavailable(let why):
     return "unavailable:" + why
   }
+}
+
+@MainActor
+func privateChannel() async -> [String] {
+  let server = FakeAllo()
+  let alice = chat(server, "alice", "a-mention", store: "test.chat.channel.alice")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.channel.bob")
+  var out: [String] = ["\(await alice.start()) \(await bob.start())"]
+  // A follower cannot make Alice's channel; Alice, its admin, can.
+  var refused = ""
+  do {
+    let _ = try await bob.createChannel("ch-1", admins: ["alice"])
+  } catch let failure as MlsEngineError {
+    refused = failure.code
+  } catch {
+    refused = "other"
+  }
+  out.append(refused)
+  var made: AlloConversation? = none
+  do {
+    made = try await alice.createChannel("ch-1", admins: ["alice"])
+  } catch {
+    out.append("create failed")
+  }
+  let conversationId = made?.id ?? ""
+  out.append("\(alice.channels.count) \(alice.conversations.count) \(made?.channelId ?? "-") \(server.conversations[0].kind)")
+  // The backend approved Bob's request: his device joins by itself.
+  server.conversations[0].members.append("bob")
+  do {
+    let joined = try await bob.joinChannel(conversationId: conversationId)
+    out.append("joined \(joined.channelId) \(bob.channels.count)")
+  } catch {
+    out.append("join failed")
+  }
+  await alice.sync()
+  // Alice posts; Bob reads it and reacts; Bob's own post is refused by his engine.
+  out.append(outcomeName(await alice.publish("primer post", inChannel: conversationId)))
+  await bob.sync()
+  let post = bob.thread(conversationId).first
+  out.append("\(post?.sender ?? "-"):\(post?.text ?? "-")")
+  out.append(outcomeName(await bob.publish("hola", inChannel: conversationId)))
+  out.append(outcomeName(await bob.react("👍", to: post?.id ?? "", inChannel: conversationId)))
+  await alice.sync()
+  let mine = alice.thread(conversationId).first?.id ?? ""
+  out.append(alice.reactions(to: mine, inChannel: conversationId).map { "\($0.key) \($0.count)" }.joined("|"))
+  // Oxy says Bob is an admin now: Alice's device writes it into the group, and Bob can post.
+  out.append("\(await alice.syncChannelAdmins(conversationId, admins: ["bob", "alice"]))")
+  await bob.sync()
+  out.append("\((await bob.channelAdmins(conversationId))?.admin ?? false)")
+  server.conversations[0].admins.append("bob")
+  out.append(outcomeName(await bob.publish("ahora sí", inChannel: conversationId)))
+  await alice.sync()
+  out.append(alice.thread(conversationId).map { $0.text }.joined("|"))
+  return out
+}
+
+test("a private channel: its admin posts, an approved follower joins by itself and only reacts, admins come from the group") {
+  #expect(await privateChannel() == [
+    "true true",
+    "forbidden",
+    "1 0 ch-1 channel",
+    "joined ch-1 1",
+    "sent",
+    "alice:primer post",
+    "failed forbidden",
+    "sent",
+    "👍 1",
+    "true",
+    "true",
+    "sent",
+    "primer post|ahora sí",
+  ])
 }

@@ -20,6 +20,11 @@
 //   external commit when this device is not in it yet, then the message, sealed.
 // - **Receiving**: the sync stream (`GET /v1/sync`), opened in order and acked; the socket (`/v1`, its handshake signed by
 //   the device on every connect) nudges it and says when a device of the account appeared.
+// - **Private channels** (ADR 0004, 5): a `channel` conversation whose group holds every verified device of its admins and
+//   of each approved follower. An admin creates it (`createChannel`), publishes (`publish`) and writes Oxy's admins into it
+//   (`syncChannelAdmins`); an approved follower's device joins by itself (`joinChannel`); anyone in it reacts (`react`).
+//   The engine refuses a follower's post and drops one that arrives anyway. Channels stay out of `conversations` (the
+//   inbox): they are `channels`.
 //
 // The host hands in its session as functions (`AlloChatHost`), so the SDK never holds an Oxy token; requests go through an
 // `AlloTransport` (HTTP by default; a test hands its own server).
@@ -126,6 +131,23 @@ public struct AlloConversation: Codable, Equatable, Identifiable {
   /// When the last message was, epoch milliseconds.
   public var lastAt: Double = 0.0
   public var unread: Int = 0
+  /// The channel a private channel's conversation is (ADR 0004), empty for a chat.
+  public var channelId: String = ""
+}
+
+/// A reaction in a private channel, decrypted on this device: one per person per message (a new one replaces it).
+public struct AlloChannelReaction: Codable, Equatable {
+  public let conversationId: String
+  /// The message (its event id) reacted to.
+  public let messageId: String
+  public let account: String
+  public let key: String
+}
+
+/// One reaction and how many people chose it, as a channel's post shows it.
+public struct AlloReactionCount: Equatable {
+  public let key: String
+  public let count: Int
 }
 
 /// One message, as this device shows it.
@@ -167,6 +189,7 @@ struct AlloChatRecord: Codable, Equatable {
   var conversations: [AlloConversation] = []
   var messages: [AlloMessage] = []
   var alerts: [AlloDeviceAlert] = []
+  var reactions: [AlloChannelReaction] = []
 }
 
 /// Where the sealed state is kept between launches (only sealed bytes).
@@ -199,8 +222,10 @@ public func alloAppName(_ app: String) -> String {
 @MainActor
 public final class AlloChat {
   public private(set) var phase: AlloChatPhase = AlloChatPhase.idle
-  /// The conversations this device is in, the latest first.
+  /// The conversations this device is in, the latest first (chats only; private channels are `channels`).
   public private(set) var conversations: [AlloConversation] = []
+  /// The private channels this device is in (ADR 0004), the latest first.
+  public private(set) var channels: [AlloConversation] = []
   /// Every message this device holds, oldest first (`thread(_:)` for one conversation).
   public private(set) var messages: [AlloMessage] = []
   /// Devices that appeared on the account since this device first looked.
@@ -431,7 +456,9 @@ public final class AlloChat {
   }
 
   func publish() {
-    self.conversations = self.record.conversations.sorted { $0.lastAt > $1.lastAt }
+    let sorted = self.record.conversations.sorted { $0.lastAt > $1.lastAt }
+    self.conversations = sorted.filter { $0.channelId.isEmpty }
+    self.channels = sorted.filter { !$0.channelId.isEmpty }
     self.messages = self.record.messages
     self.alerts = self.record.alerts
   }
@@ -555,10 +582,17 @@ public final class AlloChat {
 
   /// Seals and posts one text message, looking up any account the engine cannot vouch for once.
   func post(_ text: String, in conversation: AlloConversation) async throws {
+    let body = JSON.stringify(jsonObject(["v": Int.encode(1), "t": String.encode("text"), "body": String.encode(text)]))
+    let id = try await self.postSealed(body, in: conversation)
+    self.remember(AlloMessage(id: id, conversationId: conversation.id, sender: self.host.accountId, text: text, at: Date.now.millisecondsSince1970), unread: false)
+    try await self.save()
+  }
+
+  /// Seals one app message (`body`, its JSON) and posts it: the event id the server gave.
+  func postSealed(_ body: String, in conversation: AlloConversation) async throws -> String {
     guard let engine = self.engine else {
       throw AlloStepError(code: "not_started")
     }
-    let body = JSON.stringify(jsonObject(["v": Int.encode(1), "t": String.encode("text"), "body": String.encode(text)]))
     var event = JSONValue.null
     do {
       event = try await engine.seal(conversation.groupId, text: body)
@@ -573,11 +607,8 @@ public final class AlloChat {
     }
     try await self.save()
     let key = event["idempotencyKey"]?.string ?? ""
-    let now = Date.now.millisecondsSince1970
     let answer = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversation.id))/events", body: event)
-    let id = answer["event"]?["id"]?.string ?? key
-    self.remember(AlloMessage(id: id, conversationId: conversation.id, sender: self.host.accountId, text: text, at: now), unread: false)
-    try await self.save()
+    return answer["event"]?["id"]?.string ?? key
   }
 
   /// The conversation with `person` this device can seal into: held, else the server's (joined by external commit), else
@@ -751,6 +782,209 @@ public final class AlloChat {
     return await self.send(text, to: conversation.peer)
   }
 
+  // MARK: Private channels (ADR 0004, 5)
+
+  /// The private channel `channelId`'s conversation, made by this device (its account one of `admins`): every verified
+  /// device of the admins is added, followers join later by themselves. The conversation's id goes into
+  /// `POST /v1/channels` (`conversationId`); thrown codes are Allo's or the engine's (`forbidden` for a non-admin).
+  public func createChannel(_ channelId: String, admins: [String]) async throws -> AlloConversation {
+    if !(await self.start()) {
+      throw AlloStepError(code: "unavailable")
+    }
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    if let held = self.record.conversations.first(where: { $0.channelId == channelId }) {
+      return held
+    }
+    try await self.trustEpoch()
+    var instances: [String] = []
+    for account in admins {
+      let _ = try await self.lookUp(account)
+      for device in (try await engine.verifiedDevices(account))?.devices ?? [] {
+        if device.id != self.deviceId && !instances.contains(device.id) {
+          instances.append(device.id)
+        }
+      }
+    }
+    var claimed: JSONValue = Array.encode([JSONValue](), { $0 })
+    if !instances.isEmpty {
+      let claim = try await self.signed("POST", "/v1/key-packages/claim", body: jsonObject(["instanceIds": Array.encode(instances, { String.encode($0) })]))
+      claimed = claim["keyPackages"] ?? claimed
+    }
+    let prepared = try await engine.prepareChannel(channelId: channelId, admins: admins, claimed: claimed)
+    try await self.save()
+    var created: JSONValue = JSONValue.null
+    do {
+      created = try await self.signed("POST", "/v1/conversations", body: prepared.request)
+    } catch let failure as AlloStepError {
+      try? await engine.deleteGroup(prepared.groupId)
+      throw failure
+    }
+    guard let id = created["conversation"]?["id"]?.string else {
+      throw AlloStepError(code: "invalid_answer")
+    }
+    if prepared.request["initialCommit"] != none {
+      let _ = try await engine.mergePending(prepared.groupId)
+    }
+    if let info = prepared.groupInfo {
+      let _ = try? await self.signed("PUT", "/v1/conversations/\(percentEncoded(id))/group-info", body: jsonObject(["epoch": Int.encode(0), "data": String.encode(info)]))
+    }
+    let conversation = AlloConversation(id: id, groupId: prepared.groupId, peer: "", channelId: channelId)
+    self.keep(conversation)
+    try await self.save()
+    return conversation
+  }
+
+  /// A private channel whose follow request was approved: this device joins its conversation by external commit (its
+  /// tree checked against Key Transparency first). Also for an admin's device that was not in it.
+  public func joinChannel(conversationId: String) async throws -> AlloConversation {
+    if !(await self.start()) {
+      throw AlloStepError(code: "unavailable")
+    }
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    if let held = self.record.conversations.first(where: { $0.id == conversationId }) {
+      return held
+    }
+    try await self.trustEpoch()
+    let summary = try await self.signed("GET", "/v1/conversations/\(percentEncoded(conversationId))")
+    guard let group = summary["conversation"]?["mlsGroupId"]?.string else {
+      throw AlloStepError(code: "invalid_answer")
+    }
+    let joined = try await self.join(AlloConversation(id: conversationId, groupId: group, peer: ""))
+    guard let channel = try await engine.channelInfo(group) else {
+      // Not a channel after all: leave it as the chat it is.
+      return joined
+    }
+    let conversation = AlloConversation(id: conversationId, groupId: group, peer: "", channelId: channel.channelId)
+    self.record.conversations = self.record.conversations.map { $0.id == conversationId ? conversation : $0 }
+    self.publish()
+    try await self.save()
+    return conversation
+  }
+
+  /// A post in a private channel (an admin's device): `.sent`, or `.failed("forbidden")` when this account is no admin.
+  public func publish(_ text: String, inChannel conversationId: String) async -> AlloSendOutcome {
+    guard let conversation = self.record.conversations.first(where: { $0.id == conversationId && !$0.channelId.isEmpty }) else {
+      return AlloSendOutcome.failed("not_found")
+    }
+    return await self.attempt { try await self.post(text, in: conversation) }
+  }
+
+  /// This person's reaction (`key`, an emoji) to a private channel's message, encrypted; `remove` takes it back.
+  public func react(_ key: String, to messageId: String, inChannel conversationId: String, remove: Bool = false) async -> AlloSendOutcome {
+    guard let conversation = self.record.conversations.first(where: { $0.id == conversationId && !$0.channelId.isEmpty }) else {
+      return AlloSendOutcome.failed("not_found")
+    }
+    let body = jsonObject([
+      "v": Int.encode(1),
+      "t": String.encode("reaction"),
+      "target": jsonObject(["kind": String.encode("event"), "id": String.encode(messageId)]),
+      "key": String.encode(key),
+      "op": String.encode(remove ? "remove" : "add"),
+    ])
+    let outcome = await self.attempt { let _ = try await self.postSealed(JSON.stringify(body), in: conversation) }
+    if outcome == AlloSendOutcome.sent {
+      self.rememberReaction(conversationId, body, from: self.host.accountId)
+      try? await self.save()
+    }
+    return outcome
+  }
+
+  /// The reactions to one message of a private channel, the most chosen first.
+  public func reactions(to messageId: String, inChannel conversationId: String) -> [AlloReactionCount] {
+    var counts: [String: Int] = [:]
+    for r in self.record.reactions {
+      if r.conversationId == conversationId && r.messageId == messageId {
+        counts[r.key] = (counts[r.key] ?? 0) + 1
+      }
+    }
+    return counts.keys.sorted().map { AlloReactionCount(key: $0, count: counts[$0] ?? 0) }.sorted { $0.count > $1.count }
+  }
+
+  /// The admins (accounts) a private channel's group names, and whether this account is one; none when it is not held.
+  public func channelAdmins(_ conversationId: String) async -> MlsChannel? {
+    guard let engine = self.engine else {
+      return none
+    }
+    guard let conversation = self.record.conversations.first(where: { $0.id == conversationId }) else {
+      return none
+    }
+    do {
+      return try await engine.channelInfo(conversation.groupId)
+    } catch {
+      return none
+    }
+  }
+
+  /// An admin's device writes `admins` (Oxy's current answer for the owner account) into the channel's group when they
+  /// differ from what it names: true when the group says so afterwards.
+  public func syncChannelAdmins(_ conversationId: String, admins: [String]) async -> Bool {
+    guard let engine = self.engine else {
+      return false
+    }
+    guard let conversation = self.record.conversations.first(where: { $0.id == conversationId && !$0.channelId.isEmpty }) else {
+      return false
+    }
+    var wanted: [String] = []
+    for admin in admins.sorted() {
+      if !wanted.contains(admin) {
+        wanted.append(admin)
+      }
+    }
+    do {
+      guard let held = try await engine.channelInfo(conversation.groupId) else {
+        return false
+      }
+      if held.admins == wanted {
+        return true
+      }
+      let event = try await engine.channelAdmins(conversation.groupId, admins: wanted)
+      try await self.save()
+      do {
+        let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversation.id))/events", body: event)
+      } catch {
+        try? await engine.clearPending(conversation.groupId)
+        return false
+      }
+      let _ = try await engine.mergePending(conversation.groupId)
+      try await self.save()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /// One step as an outcome: `.sent`, or the failure's code.
+  func attempt(_ step: () async throws -> Void) async -> AlloSendOutcome {
+    do {
+      try await step()
+      return AlloSendOutcome.sent
+    } catch let failure as AlloStepError {
+      return AlloSendOutcome.failed(failure.code)
+    } catch let failure as MlsEngineError {
+      return AlloSendOutcome.failed(failure.code)
+    } catch {
+      return AlloSendOutcome.failed("failed")
+    }
+  }
+
+  /// A decrypted reaction kept: one per person per message, `remove` takes it back.
+  func rememberReaction(_ conversationId: String, _ message: JSONValue, from account: String) {
+    let target = message["target"]?["id"]?.string ?? ""
+    let key = message["key"]?.string ?? ""
+    if target.isEmpty || key.isEmpty {
+      return
+    }
+    self.record.reactions = self.record.reactions.filter { !($0.conversationId == conversationId && $0.messageId == target && $0.account == account) }
+    if message["op"]?.string != "remove" {
+      self.record.reactions.append(AlloChannelReaction(conversationId: conversationId, messageId: target, account: account, key: key))
+    }
+    self.publish()
+  }
+
   // MARK: Receiving
 
   /// Reads the sync stream from the saved cursor, opens each event in order and acks what was read. A call while one runs
@@ -811,8 +1045,12 @@ public final class AlloChat {
       if kind == "mls_welcome" {
         let opened = try await engine.open(none, event: event)
         if let group = opened.groupId {
-          let peer = try await self.peerOf(conversationId)
-          self.keep(AlloConversation(id: conversationId, groupId: group, peer: peer))
+          if let channel = try await engine.channelInfo(group) {
+            self.keep(AlloConversation(id: conversationId, groupId: group, peer: "", channelId: channel.channelId))
+          } else {
+            let peer = try await self.peerOf(conversationId)
+            self.keep(AlloConversation(id: conversationId, groupId: group, peer: peer))
+          }
           for account in opened.unverified ?? [] {
             let _ = try? await self.lookUp(account)
           }
@@ -826,10 +1064,13 @@ public final class AlloChat {
       let opened = try await engine.open(conversation?.groupId, event: event)
       if opened.kind == "application" {
         if let message = opened.message {
+          let sender = opened.sender?.accountId ?? (event["senderAccountId"]?.string ?? "")
           if message["t"]?.string == "text" {
-            let sender = opened.sender?.accountId ?? (event["senderAccountId"]?.string ?? "")
             let at = Date.parse(iso8601: event["createdAt"]?.string ?? "")?.millisecondsSince1970 ?? Date.now.millisecondsSince1970
             self.remember(AlloMessage(id: event["id"]?.string ?? "", conversationId: conversationId, sender: sender, text: message["body"]?.string ?? "", at: at), unread: sender != self.host.accountId)
+          }
+          if message["t"]?.string == "reaction" {
+            self.rememberReaction(conversationId, message, from: sender)
           }
         }
       }
