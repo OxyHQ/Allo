@@ -20,8 +20,8 @@ groups of its engine) and is bound by `docs/platform/threat-model.md`.
 6. Las pantallas viven una sola vez en **AlloSDK** (`AlloChannelsScreen`, `AlloChannelScreen`, el compositor) y Allo y
    Mention (`/channels`) solo las envuelven.
 7. **Mudanza del canal de Mention** (preparada, sin ejecutar): cada publicación pasa, en orden y con su fecha, a un canal
-   estándar de Allo; después se borra de Mention y cada enlace antiguo `/p/<id>` (mention.earth y mention.org) redirige para siempre (301) al
-   mensaje nuevo. Solo se ejecuta cuando los canales estén en producción y tú lo digas.
+   estándar de Allo; después se borra de Mention, corte limpio: los enlaces antiguos `/p/<id>` dan 404, sin
+   redirecciones. Solo se ejecuta cuando los canales estén en producción y tú lo digas.
 8. Coste extra: cero (el Postgres y el backend que Allo ya tiene; los medios en Oxy).
 
 ## 1. What a channel is
@@ -58,7 +58,7 @@ for audit and the owner's moderation) and never sent to readers.
   (jsonb, ≤ 10 items: `{ kind: image|video|file, url, mime, width?, height?, alt?, bytes? }`, each `url` on Oxy Cloud),
   `state` (`live` | `deleted`), `published_at`, `edited_at`, `source_ref` (unique per channel: the import's key and
   the client's idempotency key), `created_at`. A deleted post keeps its row (text and media cleared) so its URL
-  answers 410 and the migration's mapping stays valid.
+  answers 410 rather than a recycled id.
 - `channel_post_reactions`: `post_id`, `account_id`, `emoji` (≤ 16 chars), `created_at`; unique (post, account): one
   reaction per person, a new one replaces it.
 
@@ -97,8 +97,7 @@ posts waits for the `notify` rule (ADR 0003, 5.2) and is a later step.
 The allo.you Worker (`packages/frontend/worker`) renders `/ch/<handle>` and `/ch/<handle>/<postId>` itself from the
 public API: plain HTML (channel header, posts, reactions counts, "Follow in Allo"), `<link rel="canonical">`, Open
 Graph and Twitter tags (title, description, the first image), JSON-LD (`SocialMediaPosting` / `ProfilePage`),
-indexable; a private or missing channel is the 404 page, a deleted post 410. `robots.txt` allows `/ch/`. These are the
-targets of Mention's 301s (8).
+indexable; a private or missing channel is the 404 page, a deleted post 410. `robots.txt` allows `/ch/`.
 
 ## 5. Private channels (end to end)
 
@@ -176,14 +175,14 @@ Built in Mention's draft pull request #2634 (branch `channel-move-to-allo`, not 
    Allo channel, then for each post `POST /v1/channels/:id/posts` with `sourceRef = mention:<postId>` and `publishedAt`
    = its original date. A rerun answers the same posts (200). Media already on Oxy Cloud is re-linked by URL; anything
    else is copied to Oxy storage first. Each success is a row of Mention's `channel_moves` (migration `0190`, `pre`:
-   `mention_post_id` → `allo_channel_handle`, `allo_post_id`, `moved_at`), never pruned.
+   `mention_post_id` → `allo_channel_handle`, `allo_post_id`, `moved_at`): the move's own record, for the report, the
+   rerun and the rollback, never a redirect table.
 3. **Delete** (`--mode=delete --confirm=moveChannelToAllo`, a separate go): only posts with a `channel_moves` row, through
    Mention's own deletion path (`DELETE /posts/:id`'s), so caches and federation tombstones behave.
 
-**Redirect**: Mention answers `GET /p/<id>` (with or without the trailing slash, on `mention.earth` and its alias
-`mention.org`) with `301 https://allo.you/ch/<handle>/<alloPostId>` for every mapped id, forever; it keeps the table in
-memory and rereads it every 5 minutes. ActivityPub requests and the post's subpages (`/quotes`, `/reposts`) do not
-redirect.
+**No redirects (owner, 2026-12-11: a clean cut)**: a moved post is deleted from Mention and its old `/p/<id>` answers
+Mention's ordinary 404 for a deleted post. Nothing in Mention points readers to Allo; the channel's own Mention profile
+can say where it went, if the owner wants.
 
 **Rollback**: before the delete pass nothing is lost (delete the Allo posts by their `sourceRef`, drop the rows). After
 it the posts can be restored from the Allo copies and the reports (text, media URLs, dates), but their likes, replies
@@ -201,11 +200,11 @@ the Allo channel.
 | 5 | 2,000 followers for private | Tree size and joins on a phone (5) |
 | 6 | No server-side link unfurling | No SSRF surface; pages carry their own Open Graph |
 | 7 | Screens once in AlloSDK, hosts wrap them | The owner's SDK rules |
-| 8 | Mention's channel moves (not copies), 301 forever | The owner chose "move"; old links keep working |
+| 8 | Mention's channel moves (not copies), a clean cut with no redirects | The owner chose "move" and prefers clean cuts; old links 404 |
 
 ## 10. What needs the owner
 
 - Approval of migration `0015_channels` before it reaches `main` (and so production).
 - The go for the Mention move, after channels are live in production; then a separate go for the delete pass.
-- Approval of Mention's draft pull request #2634 (the `channel_moves` migration and the `/p/<id>` redirect) before it
+- Approval of Mention's draft pull request #2634 (the script and its `channel_moves` migration) before it
   merges into Mention's `main`.

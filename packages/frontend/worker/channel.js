@@ -6,8 +6,7 @@
  *
  * Only a live standard channel has a page. The API answers 404 for a private or
  * missing channel and 410 for a deleted channel or post, and so does the page:
- * a private channel is never on the web. Mention's old post URLs 301 here
- * after its channel moves (ADR 0004, 8), so a post's URL is permanent.
+ * a private channel is never on the web. A post's URL is permanent.
  */
 
 const API_ORIGIN = 'https://api.allo.you';

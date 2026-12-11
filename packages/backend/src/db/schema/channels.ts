@@ -11,8 +11,7 @@
  * never sent to readers (the channel is the author).
  *
  * A deleted post keeps its row with its text and media cleared, so its public
- * URL answers 410 and a migration's mapping (Mention's `/p/<id>` 301s) never
- * points at a recycled id.
+ * URL answers 410 rather than a recycled id.
  */
 
 import { sql } from 'drizzle-orm';
