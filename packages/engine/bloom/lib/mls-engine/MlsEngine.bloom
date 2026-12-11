@@ -15,17 +15,28 @@
 // the group as it was (queue it); a commit stays pending until `mergePending` or `clearPending`; an external joiner is
 // admitted only when `trusted` lists it with its enrolled key. `exportState` is the whole state in the clear, for the
 // host to keep encrypted (in a `SecretVault`-wrapped store).
+//
+// The messaging core (ADR 0003, milestone 3, step 2) builds what a device sends Allo's API and reads what it receives,
+// with no I/O of its own: `prepareDevice` (the keys `POST /v1/devices` registers), `signRequest` / `signSocket` (the
+// instance-signed headers), `keyPackageUpload`, `ktTrustEpoch` / `ktAcceptLookup` (the device lists, verified against Key
+// Transparency and kept in the state), `prepareDirect` (a 1:1 conversation with every verified device of both people),
+// `joinGroup` (external commit), `seal` (a message, refused with `unverified` while a member's device is not verified)
+// and `open` (one event of the sync stream). `exportSealed` / `restoreSealed` keep the state at rest under a storage key
+// the host holds in a `SecretVault`.
 
 /// A failure the engine reported: `code` is `no_identity`, `unknown_group`, `future_epoch`, `stale_epoch`,
 /// `join_refused`, `decrypt` or `invalid_state`.
 public struct MlsEngineError: Equatable {
   public let code: String
   public let message: String
+  /// For `unverified`: the accounts whose devices to look up in Key Transparency before trying again.
+  public var accounts: [String] = []
 }
 
 struct EngineFault: Codable {
   let code: String
   let message: String
+  let accounts: [String]?
 }
 
 public struct MlsIdentity: Codable, Equatable {
@@ -187,7 +198,82 @@ struct OpRequest: Codable {
 }
 
 func failed(_ fault: EngineFault?) -> MlsEngineError {
-  MlsEngineError(code: fault?.code ?? "invalid_state", message: fault?.message ?? "the engine gave no answer")
+  MlsEngineError(code: fault?.code ?? "invalid_state", message: fault?.message ?? "the engine gave no answer", accounts: fault?.accounts ?? [])
+}
+
+/// A device's public keys before the server names it: what `POST /v1/devices` registers.
+public struct MlsDeviceKeys: Codable, Equatable {
+  public let signingPublicKey: String
+  public let transferPublicKey: String
+}
+
+/// One device of an account as Key Transparency lists it.
+public struct MlsVerifiedDevice: Codable, Equatable {
+  public let id: String
+  /// The Oxy application it is (Allo, Mention).
+  public let app: String
+  public let platform: String
+  public let sign: String
+  public let transfer: String
+}
+
+/// An account's device list as this engine verified it.
+public struct MlsVerifiedList: Codable, Equatable {
+  public let epoch: Int
+  public let version: Int
+  public let devices: [MlsVerifiedDevice]
+}
+
+/// What a newly verified list changed: `first` when none was held, the devices added, the ids removed.
+public struct MlsListChange: Codable, Equatable {
+  public let first: Bool
+  public let added: [MlsVerifiedDevice]
+  public let removed: [String]
+}
+
+public struct MlsLookup: Codable, Equatable {
+  public let list: MlsVerifiedList
+  public let change: MlsListChange
+}
+
+/// A signed epoch of the log (`GET /v1/kt/epoch`, with its keys) or a proof at one (`GET /v1/kt/lookup/:account`).
+public struct MlsKtEpoch: Codable, Equatable {
+  public let epoch: Int
+  public let rootHash: String
+  public let signature: String
+  public let vrfPublicKey: String?
+  public let signingPublicKey: String?
+  public let proof: String?
+}
+
+/// What `open` made of one event: `joined` (then `groupId`, `unverified`), `application` (then `text`, `plaintext`,
+/// `sender`, `message`), `commit` (then `removedSelf`), `proposal`, `control` (then `control`) or `own`.
+public struct MlsOpened: Codable, Equatable {
+  public let kind: String
+  public let epoch: Int?
+  public let groupId: String?
+  public let unverified: [String]?
+  public let text: String?
+  public let plaintext: String?
+  public let sender: MlsSender?
+  public let message: JSONValue?
+  public let removedSelf: Bool?
+  public let control: JSONValue?
+}
+
+/// A 1:1 conversation ready to post: `request` is the body of `POST /v1/conversations`; `groupInfo` (epoch 0, when nobody
+/// could be added yet) is published with `PUT .../group-info`; `refused` are claimed instances not verified.
+public struct MlsDirect: Equatable {
+  public let groupId: String
+  public let request: JSONValue
+  public let groupInfo: String?
+  public let refused: [String]
+}
+
+/// An external join ready to post: `event` is the body of `POST /v1/conversations/:id/events`.
+public struct MlsJoin: Equatable {
+  public let groupId: String
+  public let event: JSONValue
 }
 
 /// One instance's engine. Free it with `close()` when the account signs out.
@@ -334,6 +420,145 @@ public struct MlsEngine: Equatable {
     let reply = try JSON.decode(TextReply.self, from: try await self.call(JSON.encode(OpRequest.self, OpRequest(op: "exportState"))))
     guard let ok = reply.ok else { throw failed(reply.error) }
     return ok
+  }
+
+  /// One request built from `fields` (JSON values), its `ok` value, or the engine's failure thrown.
+  func json(_ op: String, _ fields: [String: JSONValue] = [:]) async throws -> JSONValue {
+    var request = fields
+    request["op"] = String.encode(op)
+    let reply = JSON.parse(try await self.call(JSON.stringify(jsonObject(request))))
+    if let error = reply["error"] {
+      throw MlsEngineError(
+        code: error["code"]?.string ?? "invalid_state",
+        message: error["message"]?.string ?? "",
+        accounts: (error["accounts"]?.array ?? []).compactMap { $0.string },
+      )
+    }
+    return reply["ok"] ?? JSONValue.null
+  }
+
+  /// The device's keys before `POST /v1/devices` names it; `createIdentity` (with no `signingKey`) takes them.
+  public func prepareDevice() async throws -> MlsDeviceKeys {
+    let decode = MlsDeviceKeys.self.decode
+    return try decode(try await self.json("prepareDevice"), "prepareDevice")
+  }
+
+  /// The three `X-Allo-*` headers of an instance-signed request: `target` is the path with its query, `body` the exact
+  /// text sent (empty for none).
+  public func signRequest(method: String, target: String, timestampMs: Int, body: String = "") async throws -> [String: String] {
+    let ok = try await self.json("signRequest", [
+      "method": String.encode(method), "target": String.encode(target), "timestampMs": Int.encode(timestampMs), "body": String.encode(body),
+    ])
+    var out: [String: String] = [:]
+    for (name, value) in ok.object ?? [:] {
+      if let text = value.string {
+        out[name] = text
+      }
+    }
+    return out
+  }
+
+  /// The socket handshake's `auth` (`{instanceId, timestamp, signature}`), made anew on every connect.
+  public func signSocket(timestampMs: Int) async throws -> JSONValue {
+    try await self.json("signSocket", ["timestampMs": Int.encode(timestampMs)])
+  }
+
+  /// The body of `PUT /v1/key-packages`: `count` (1 to 50) new key packages.
+  public func keyPackageUpload(_ count: Int) async throws -> JSONValue {
+    try await self.json("keyPackageUpload", ["count": Int.encode(count)])
+  }
+
+  /// Trusts `GET /v1/kt/epoch`'s answer: the first pins the log's keys, and an answer under other keys is refused. The
+  /// newest epoch trusted.
+  public func ktTrustEpoch(_ answer: JSONValue) async throws -> Int {
+    (try await self.json("ktTrustEpoch", answer.object ?? [:])).int ?? 0
+  }
+
+  /// Verifies `GET /v1/kt/lookup/:account`'s answer and keeps the account's device list: what changed against the
+  /// list held before (the alert of a new device of your own account comes from here, never from the server's word).
+  public func ktAcceptLookup(account: String, _ answer: JSONValue) async throws -> MlsLookup {
+    var fields = answer.object ?? [:]
+    fields["account"] = String.encode(account)
+    let decode = MlsLookup.self.decode
+    return try decode(try await self.json("ktAcceptLookup", fields), "ktAcceptLookup")
+  }
+
+  /// The account's device list as verified, or none.
+  public func verifiedDevices(_ account: String) async throws -> MlsVerifiedList? {
+    let ok = try await self.json("verifiedDevices", ["account": String.encode(account)])
+    if ok.object == none {
+      return none
+    }
+    let decode = MlsVerifiedList.self.decode
+    return try decode(ok, "verifiedDevices")
+  }
+
+  /// A 1:1 conversation with `peer` from the claim's key packages (`claimed`, the `keyPackages` of
+  /// `POST /v1/key-packages/claim`): only verified devices of both people are added. The first commit stays pending until
+  /// the server answers (`mergePending` when created; `deleteGroup` when the conversation already existed).
+  public func prepareDirect(peer: String, claimed: JSONValue, conversationKey: String? = none, commitKey: String? = none) async throws -> MlsDirect {
+    var fields: [String: JSONValue] = ["peer": String.encode(peer), "claimed": claimed]
+    if let key = conversationKey {
+      fields["conversationKey"] = String.encode(key)
+    }
+    if let key = commitKey {
+      fields["commitKey"] = String.encode(key)
+    }
+    let ok = try await self.json("prepareDirect", fields)
+    return MlsDirect(
+      groupId: ok["groupId"]?.string ?? "",
+      request: ok["request"] ?? JSONValue.null,
+      groupInfo: ok["groupInfo"]?.string,
+      refused: (ok["refused"]?.array ?? []).compactMap { $0.string },
+    )
+  }
+
+  /// Joins a conversation from its stored GroupInfo by external commit, once every leaf is verified. Pending until
+  /// `mergePending` (or `clearPending` on `epoch_conflict`).
+  public func joinGroup(_ groupInfo: String, key: String? = none) async throws -> MlsJoin {
+    var fields: [String: JSONValue] = ["groupInfo": String.encode(groupInfo)]
+    if let k = key {
+      fields["key"] = String.encode(k)
+    }
+    let ok = try await self.json("joinGroup", fields)
+    return MlsJoin(groupId: ok["groupId"]?.string ?? "", event: ok["event"] ?? JSONValue.null)
+  }
+
+  /// One message for the group, as the event to post (`SubmitEventRequest`). Refused with `unverified` (and the accounts
+  /// to look up) while a member's device is not in a verified list.
+  public func seal(_ groupId: String, text: String, key: String? = none) async throws -> JSONValue {
+    var fields: [String: JSONValue] = ["groupId": String.encode(groupId), "text": String.encode(text)]
+    if let k = key {
+      fields["key"] = String.encode(k)
+    }
+    return try await self.json("seal", fields)
+  }
+
+  /// One event of the sync stream (`ConversationEvent`) of the group `groupId` (the conversation's `mlsGroupId`; none for
+  /// a Welcome to a group not held yet). A message from a future epoch throws `future_epoch`: keep it for later.
+  public func open(_ groupId: String?, event: JSONValue) async throws -> MlsOpened {
+    var fields: [String: JSONValue] = ["event": event]
+    if let id = groupId {
+      fields["groupId"] = String.encode(id)
+    }
+    let decode = MlsOpened.self.decode
+    return try decode(try await self.json("open", fields), "open")
+  }
+
+  /// Forgets a group (a conversation that already existed, a left one).
+  public func deleteGroup(_ groupId: String) async throws {
+    let _ = try await self.json("deleteGroup", ["groupId": String.encode(groupId)])
+  }
+
+  /// The state sealed (AES-256-GCM) under `storageKey` (32 bytes, base64; kept in a `SecretVault`): what may be written to
+  /// disk.
+  public func exportSealed(storageKey: String) async throws -> String {
+    (try await self.json("exportSealed", ["storageKey": String.encode(storageKey)])).string ?? ""
+  }
+
+  /// Makes this engine the one `exportSealed` sealed (`decrypt` when the key does not open it).
+  public func restoreSealed(storageKey: String, sealed: String) async throws {
+    let _ = try await self.json("restoreSealed", ["storageKey": String.encode(storageKey), "sealed": String.encode(sealed)])
   }
 
   /// Frees the engine.

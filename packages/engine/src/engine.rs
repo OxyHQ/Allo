@@ -32,6 +32,12 @@ use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
+use openmls_traits::crypto::OpenMlsCrypto;
+use openmls_traits::random::OpenMlsRand;
+use openmls_traits::signatures::Signer;
+use openmls_traits::types::{AeadType, HashType, HpkeAeadType, HpkeConfig, HpkeKdfType, HpkeKemType};
+
+use crate::directory::Directory;
 
 /// Ciphersuite 1, the one every group uses.
 pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
@@ -58,6 +64,9 @@ pub enum EngineError {
     Decrypt(String),
     /// A call that does not fit the group's state (no leaf, a pending commit, bad input).
     InvalidState(String),
+    /// Devices of these accounts are not in the lists this engine verified against Key Transparency: look the accounts
+    /// up (`ktAcceptLookup`) and try again. Nothing was encrypted to, or admitted from, them.
+    Unverified(Vec<String>),
 }
 
 impl EngineError {
@@ -70,6 +79,7 @@ impl EngineError {
             EngineError::JoinRefused(_) => "join_refused",
             EngineError::Decrypt(_) => "decrypt",
             EngineError::InvalidState(_) => "invalid_state",
+            EngineError::Unverified(_) => "unverified",
         }
     }
 }
@@ -88,6 +98,13 @@ impl std::fmt::Display for EngineError {
             EngineError::JoinRefused(why) => write!(f, "external join refused: {why}"),
             EngineError::Decrypt(why) => write!(f, "{why}"),
             EngineError::InvalidState(why) => write!(f, "{why}"),
+            EngineError::Unverified(accounts) => {
+                write!(
+                    f,
+                    "devices of {} are not in a verified device list",
+                    accounts.join(", ")
+                )
+            }
         }
     }
 }
@@ -191,6 +208,13 @@ struct Identity {
     signer: SignatureKeyPair,
 }
 
+/// The X25519 transfer key's HPKE configuration (history, ADR 0003 section 4).
+const TRANSFER_HPKE: HpkeConfig = HpkeConfig(
+    HpkeKemType::DhKem25519,
+    HpkeKdfType::HkdfSha256,
+    HpkeAeadType::AesGcm128,
+);
+
 impl Identity {
     fn credential_with_key(&self) -> CredentialWithKey {
         CredentialWithKey {
@@ -208,6 +232,13 @@ pub struct Engine {
     /// Groups joined by an external commit the server has not accepted yet. OpenMLS merges an external
     /// commit as it builds it, so "pending" is the engine's: refused, the group is dropped.
     pending_joins: HashSet<Vec<u8>>,
+    /// A device's keys made before the server names it (`prepare_device`): the signing key pair and the seed of the
+    /// transfer key. `create_identity` takes them.
+    prepared: Option<(SignatureKeyPair, Vec<u8>)>,
+    /// The seed of this instance's X25519 transfer key (32 bytes; the key pair is derived from it).
+    transfer_seed: Option<Vec<u8>>,
+    /// The device lists verified against Key Transparency, and the log's pinned keys.
+    pub directory: Directory,
 }
 
 impl Default for Engine {
@@ -252,7 +283,65 @@ impl Engine {
             identity: None,
             groups: HashMap::new(),
             pending_joins: HashSet::new(),
+            prepared: None,
+            transfer_seed: None,
+            directory: Directory::default(),
         }
+    }
+
+    /// The device's keys before it is registered (`POST /v1/devices` sends their public halves; the server answers the
+    /// instance id `create_identity` then takes): a new Ed25519 signing key and an X25519 transfer key, kept in the
+    /// state. Calling it again gives the same keys, or the identity's once there is one.
+    pub fn prepare_device(&mut self) -> Result<(Vec<u8>, Vec<u8>), EngineError> {
+        if let Some(i) = &self.identity {
+            let seed = self
+                .transfer_seed
+                .clone()
+                .ok_or_else(|| EngineError::InvalidState("no transfer key".into()))?;
+            return Ok((i.signer.public().to_vec(), self.transfer_public(&seed)?));
+        }
+        if self.prepared.is_none() {
+            let signer = SignatureKeyPair::new(SignatureScheme::ED25519).map_err(invalid("key generation"))?;
+            let seed = self.random(32)?;
+            self.prepared = Some((signer, seed));
+        }
+        let (signer, seed) = self.prepared.as_ref().expect("prepared");
+        Ok((signer.public().to_vec(), self.transfer_public(seed)?))
+    }
+
+    fn transfer_public(&self, seed: &[u8]) -> Result<Vec<u8>, EngineError> {
+        Ok(self
+            .provider
+            .crypto()
+            .derive_hpke_keypair(TRANSFER_HPKE, seed)
+            .map_err(invalid("transfer key"))?
+            .public)
+    }
+
+    /// This instance's X25519 transfer public key, once it has one.
+    pub fn transfer_public_key(&self) -> Result<Vec<u8>, EngineError> {
+        let seed = self
+            .transfer_seed
+            .as_ref()
+            .ok_or_else(|| EngineError::InvalidState("no transfer key".into()))?;
+        self.transfer_public(seed)
+    }
+
+    /// `n` random bytes from the crypto provider.
+    pub fn random(&self, n: usize) -> Result<Vec<u8>, EngineError> {
+        self.provider.rand().random_vec(n).map_err(invalid("random"))
+    }
+
+    pub fn sha256(&self, data: &[u8]) -> Result<Vec<u8>, EngineError> {
+        self.provider
+            .crypto()
+            .hash(HashType::Sha2_256, data)
+            .map_err(invalid("sha256"))
+    }
+
+    /// An Ed25519 signature by the instance's key over `message` (request signing, `docs/platform/api-v1.md`).
+    pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, EngineError> {
+        self.me()?.signer.sign(message).map_err(invalid("sign"))
     }
 
     /// Makes this engine the instance `account_id:instance_id`. `signing_key` is the instance's Ed25519
@@ -269,15 +358,25 @@ impl Engine {
                 "an account or instance id is empty or holds ':'".into(),
             ));
         }
-        let signer = match signing_key {
+        let (signer, seed) = match signing_key {
             Some((private, public)) => {
                 if private.len() != 32 || public.len() != 32 {
                     return Err(EngineError::InvalidState("an Ed25519 key is 32 bytes".into()));
                 }
-                SignatureKeyPair::from_raw(SignatureScheme::ED25519, private, public)
+                (
+                    SignatureKeyPair::from_raw(SignatureScheme::ED25519, private, public),
+                    self.random(32)?,
+                )
             }
-            None => SignatureKeyPair::new(SignatureScheme::ED25519).map_err(invalid("key generation"))?,
+            None => match self.prepared.take() {
+                Some(prepared) => prepared,
+                None => (
+                    SignatureKeyPair::new(SignatureScheme::ED25519).map_err(invalid("key generation"))?,
+                    self.random(32)?,
+                ),
+            },
         };
+        self.transfer_seed = Some(seed);
         signer.store(self.provider.storage()).map_err(invalid("store signer"))?;
         let info = IdentityInfo {
             account_id: account_id.to_string(),
@@ -483,6 +582,46 @@ impl Engine {
         let id = group.group_id().as_slice().to_vec();
         self.groups.insert(id.clone(), group);
         Ok(id)
+    }
+
+    /// The group id, epoch and leaves a GroupInfo describes (its ratchet tree, verified against it), before joining.
+    pub fn group_info_leaves(&self, group_info: &[u8]) -> Result<(Vec<u8>, u64, Vec<Leaf>), EngineError> {
+        let MlsMessageBodyIn::GroupInfo(info) = unwire(group_info)? else {
+            return Err(EngineError::InvalidState("expected an mls_group_info".into()));
+        };
+        let scratch = OpenMlsRustCrypto::default();
+        let tree = info
+            .extensions()
+            .ratchet_tree()
+            .ok_or_else(|| EngineError::Decrypt("the GroupInfo carries no ratchet tree".into()))?
+            .ratchet_tree()
+            .clone();
+        let group_id = info.group_id().as_slice().to_vec();
+        let epoch = info.epoch().as_u64();
+        let (public, _) =
+            PublicGroup::from_external(scratch.crypto(), scratch.storage(), tree, info, ProposalStore::new())
+                .map_err(decrypt("the GroupInfo could not be joined"))?;
+        let leaves = public
+            .members()
+            .filter_map(|m| leaf_of(m.index.u32(), &m.credential, &m.signature_key))
+            .collect();
+        Ok((group_id, epoch, leaves))
+    }
+
+    /// The account and instance a key package names, its Ed25519 key, after validating it.
+    pub fn key_package_identity(&self, wire_bytes: &[u8]) -> Result<Leaf, EngineError> {
+        let MlsMessageBodyIn::KeyPackage(kp) = unwire(wire_bytes)? else {
+            return Err(EngineError::InvalidState("expected an mls_key_package".into()));
+        };
+        let kp = kp
+            .validate(self.provider.crypto(), ProtocolVersion::Mls10)
+            .map_err(decrypt("key package refused"))?;
+        leaf_of(
+            u32::MAX,
+            kp.leaf_node().credential(),
+            kp.leaf_node().signature_key().as_slice(),
+        )
+        .ok_or_else(|| EngineError::InvalidState("key package credential is not an Allo identity".into()))
     }
 
     /// Joins the group a stored GroupInfo describes by external commit (RFC 9420 section 12.4.3.2).
@@ -706,7 +845,7 @@ impl Engine {
     /// the clear. The host encrypts it at rest (`crypto.md` section 8).
     pub fn export_state(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        out.extend_from_slice(STATE_MAGIC);
+        out.extend_from_slice(STATE_MAGIC_V2);
         match &self.identity {
             None => out.push(0),
             Some(i) => {
@@ -730,14 +869,68 @@ impl Engine {
             put(&mut out, k);
             put(&mut out, v);
         }
+        // v2: the transfer key's seed, a prepared device's keys, the verified directory.
+        put(&mut out, self.transfer_seed.as_deref().unwrap_or(&[]));
+        match &self.prepared {
+            None => out.push(0),
+            Some((signer, seed)) => {
+                out.push(1);
+                put(&mut out, &signer.tls_serialize_detached().expect("signer encodes"));
+                put(&mut out, seed);
+            }
+        }
+        put(&mut out, &self.directory.to_bytes());
         out
+    }
+
+    /// The whole state sealed for rest under `storage_key` (32 bytes, kept by the host in a `SecretVault`): AES-256-GCM,
+    /// a fresh 12-byte nonce in front, the format's name bound as additional data. What reaches a disk is only this.
+    pub fn export_sealed(&self, storage_key: &[u8]) -> Result<Vec<u8>, EngineError> {
+        if storage_key.len() != 32 {
+            return Err(EngineError::InvalidState("a storage key is 32 bytes".into()));
+        }
+        let nonce = self.random(12)?;
+        let sealed = self
+            .provider
+            .crypto()
+            .aead_encrypt(
+                AeadType::Aes256Gcm,
+                storage_key,
+                &self.export_state(),
+                &nonce,
+                SEALED_STATE_AAD,
+            )
+            .map_err(invalid("seal state"))?;
+        Ok([nonce, sealed].concat())
+    }
+
+    /// An engine from [`Engine::export_sealed`]: `unreadable` when the key is not the one it was sealed under or the bytes
+    /// were altered.
+    pub fn import_sealed(storage_key: &[u8], sealed: &[u8]) -> Result<Engine, EngineError> {
+        if storage_key.len() != 32 || sealed.len() < 12 + 16 {
+            return Err(EngineError::InvalidState("a sealed state and its 32-byte key".into()));
+        }
+        let crypto = OpenMlsRustCrypto::default();
+        let state = crypto
+            .crypto()
+            .aead_decrypt(
+                AeadType::Aes256Gcm,
+                storage_key,
+                &sealed[12..],
+                &sealed[..12],
+                SEALED_STATE_AAD,
+            )
+            .map_err(|_| EngineError::Decrypt("the sealed state does not open under this key".into()))?;
+        Engine::import_state(&state)
     }
 
     /// An engine from [`Engine::export_state`].
     pub fn import_state(bytes: &[u8]) -> Result<Engine, EngineError> {
         let bad = || EngineError::InvalidState("the state bytes do not decode".into());
         let mut r = Reader { bytes, at: 0 };
-        if r.take(STATE_MAGIC.len()).ok_or_else(bad)? != STATE_MAGIC {
+        let magic = r.take(STATE_MAGIC.len()).ok_or_else(bad)?;
+        let v2 = magic == STATE_MAGIC_V2;
+        if magic != STATE_MAGIC && !v2 {
             return Err(bad());
         }
         let mut engine = Engine::new();
@@ -773,6 +966,19 @@ impl Engine {
                 values.insert(k, v);
             }
         }
+        if v2 {
+            let seed = r.field().ok_or_else(bad)?;
+            if !seed.is_empty() {
+                engine.transfer_seed = Some(seed.to_vec());
+            }
+            if r.take(1).ok_or_else(bad)?[0] == 1 {
+                let mut signer_bytes = r.field().ok_or_else(bad)?;
+                let signer = SignatureKeyPair::tls_deserialize(&mut signer_bytes).map_err(|_| bad())?;
+                let seed = r.field().ok_or_else(bad)?.to_vec();
+                engine.prepared = Some((signer, seed));
+            }
+            engine.directory = Directory::from_bytes(r.field().ok_or_else(bad)?).ok_or_else(bad)?;
+        }
         if r.at != bytes.len() {
             return Err(bad());
         }
@@ -788,6 +994,9 @@ impl Engine {
 }
 
 const STATE_MAGIC: &[u8] = b"allo-engine-state-v1";
+const SEALED_STATE_AAD: &[u8] = b"allo-engine-sealed-state-v1";
+/// The same length as v1, so the reader takes either: v2 adds the transfer key, a prepared device and the directory.
+const STATE_MAGIC_V2: &[u8] = b"allo-engine-state-v2";
 
 fn put(out: &mut Vec<u8>, field: &[u8]) {
     out.extend_from_slice(&(field.len() as u32).to_be_bytes());

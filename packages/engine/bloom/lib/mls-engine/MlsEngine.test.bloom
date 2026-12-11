@@ -87,3 +87,56 @@ test("a saved state reopens and keeps reading") {
   try await bob.close()
   try await reopened.close()
 }
+
+test("a device's keys come before its id, and its requests are signed with them") {
+  let engine = try await MlsEngine.create()
+  let keys = try await engine.prepareDevice()
+  #expect(try await engine.prepareDevice() == keys)
+  let me = try await engine.createIdentity(accountId: "alice", instanceId: "a-mention")
+  #expect(me.signingPublicKey == keys.signingPublicKey)
+  let headers = try await engine.signRequest(method: "PUT", target: "/v1/key-packages", timestampMs: 1765400000000, body: "{}")
+  #expect(headers["X-Allo-Instance"] == "a-mention")
+  #expect(headers["X-Allo-Timestamp"] == "1765400000000")
+  #expect((headers["X-Allo-Signature"] ?? "").count == 88)
+  let auth = try await engine.signSocket(timestampMs: 5)
+  #expect(auth["instanceId"]?.string == "a-mention")
+  let upload = try await engine.keyPackageUpload(3)
+  #expect(upload["keyPackages"]?.array?.count == 3)
+}
+
+test("nothing is added or sealed for a device no verified list holds") {
+  let (alice, bob) = try await pair()
+  let package = (try await bob.keyPackageUpload(1))["keyPackages"]?.array?[0]
+  let claimed = jsonObject(["instanceId": String.encode("b1"), "ciphersuite": Int.encode(1), "ref": package?["ref"] ?? JSONValue.null, "data": package?["data"] ?? JSONValue.null])
+  let direct = try await alice.prepareDirect(peer: "bob", claimed: Array.encode([claimed], { $0 }))
+  #expect(direct.refused == ["b1"])
+  #expect(direct.request["kind"]?.string == "dm")
+  #expect(direct.groupInfo != none)
+  var code = ""
+  var accounts: [String] = []
+  do {
+    let _ = try await alice.seal(direct.groupId, text: "hola")
+  } catch let failure as MlsEngineError {
+    code = failure.code
+    accounts = failure.accounts
+  }
+  #expect(code == "unverified")
+  #expect(accounts == ["alice"])
+}
+
+test("the state at rest opens only under its storage key") {
+  let (alice, _) = try await pair()
+  let key = "KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio="
+  let sealed = try await alice.exportSealed(storageKey: key)
+  let other = try await MlsEngine.create()
+  var refused = false
+  do {
+    try await other.restoreSealed(storageKey: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", sealed: sealed)
+  } catch {
+    refused = true
+  }
+  #expect(refused)
+  try await other.restoreSealed(storageKey: key, sealed: sealed)
+  let headers = try await other.signRequest(method: "GET", target: "/v1/sync", timestampMs: 1)
+  #expect(headers["X-Allo-Instance"] == "a1")
+}

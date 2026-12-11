@@ -7,8 +7,10 @@
 //! - iOS and any C host: `capi` (`allo_engine_*`, header `include/allo_engine.h`), a static library.
 
 pub mod api;
+pub mod directory;
 pub mod engine;
 pub mod kt;
+pub mod messaging;
 
 #[cfg(any(feature = "capi", target_os = "ios"))]
 pub mod capi;

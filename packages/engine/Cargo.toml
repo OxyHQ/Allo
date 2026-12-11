@@ -41,6 +41,7 @@ jni = "0.21"
 [dev-dependencies]
 allo-kt = { path = "kt" }
 tokio = { version = "1", features = ["rt", "macros"] }
+sha2 = "0.10"
 
 [profile.release]
 opt-level = "z"

@@ -28,13 +28,31 @@
 //! | `ktVerifyEpoch` | `signingPublicKey`, `epoch`, `rootHash`, `signature` | `true` |
 //! | `ktVerifyLookup` | `vrfPublicKey`, `epoch`, `rootHash`, `account`, `proof` | `{version, devices}` |
 //! | `ktVerifyHistory` | the same | `[{epoch, version, devices}]` |
+//! | `prepareDevice` | | `{signingPublicKey, transferPublicKey}`: the device's keys before `POST /v1/devices` names it |
+//! | `transferKey` | | the X25519 transfer public key (base64) |
+//! | `signRequest` | `method`, `target` (path and query), `timestampMs`, optional `body` (the exact text) | the three `X-Allo-*` headers |
+//! | `signSocket` | `timestampMs` | `{instanceId, timestamp, signature}` (`SocketAuth`) |
+//! | `keyPackageUpload` | `count` (1 to 50) | the body of `PUT /v1/key-packages` |
+//! | `ktTrustEpoch` | the answer of `GET /v1/kt/epoch` | the newest trusted epoch (the first pins the log's keys) |
+//! | `ktAcceptLookup` | `account` and the answer of `GET /v1/kt/lookup/:account` | `{list: {epoch, version, devices}, change: {first, added, removed}}` |
+//! | `verifiedDevices` | `account` | `{epoch, version, devices}` or `null` |
+//! | `prepareDirect` | `peer`, `claimed` (the claim's `keyPackages`), optional `conversationKey`, `commitKey` | `{groupId, request, groupInfo, refused}` |
+//! | `joinGroup` | `groupInfo` (base64), optional `key` | `{groupId, event}` |
+//! | `seal` | `groupId`, `text` or `plaintext`, optional `key` | the event to post (`SubmitEventRequest`) |
+//! | `open` | optional `groupId`, `event` (`ConversationEvent`), optional `trusted` | `{kind, ...}` (`messaging::open`) |
+//! | `exportSealed` | `storageKey` (32 bytes, base64) | the state sealed with AES-256-GCM (base64): what the host may write to disk |
+//! | `restoreSealed` | `storageKey`, `sealed` | `null`: this session's engine is now the sealed one (`decrypt` when it does not open) |
+//!
+//! `unverified` errors carry `accounts`: the accounts whose devices to look up in Key Transparency before trying again.
 //!
 //! A new engine with a saved state is [`Session::from_state`] (the hosts' `importState`).
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Map, Value};
 
+use crate::directory::Directory;
 use crate::engine::{Admission, Engine, EngineError, IdentityInfo, Leaf, Processed};
+use crate::messaging;
 
 /// An engine behind the JSON boundary.
 pub struct Session {
@@ -89,6 +107,12 @@ fn device_list(value: &[u8]) -> Result<Value, EngineError> {
             "key transparency: the device list is not a JSON array".into(),
         )),
     }
+}
+
+fn number(req: &Map<String, Value>, name: &str) -> Result<u64, EngineError> {
+    field(req, name)?
+        .as_u64()
+        .ok_or_else(|| bad(&format!("`{name}` is not a whole number")))
 }
 
 fn b64(bytes: &[u8]) -> Value {
@@ -153,6 +177,10 @@ impl Session {
         };
         match reply {
             Ok(value) => json!({ "ok": value }).to_string(),
+            Err(EngineError::Unverified(accounts)) => {
+                let e = EngineError::Unverified(accounts.clone());
+                json!({ "error": { "code": e.code(), "message": e.to_string(), "accounts": accounts } }).to_string()
+            }
             Err(e) => json!({ "error": { "code": e.code(), "message": e.to_string() } }).to_string(),
         }
     }
@@ -168,7 +196,9 @@ impl Session {
                     _ => None,
                 };
                 let info = e.create_identity(text(req, "accountId")?, text(req, "instanceId")?, key)?;
-                Ok(identity_json(&info))
+                let mut out = identity_json(&info);
+                out["transferPublicKey"] = b64(&e.transfer_public_key()?);
+                Ok(out)
             }
             "identity" => Ok(e.identity().map(|i| identity_json(&i)).unwrap_or(Value::Null)),
             "keyPackages" => {
@@ -272,6 +302,11 @@ impl Session {
             "isActive" => Ok(json!(e.is_active(&bytes(req, "groupId")?)?)),
             "groups" => Ok(Value::Array(e.group_ids().iter().map(|g| b64(g)).collect())),
             "exportState" => Ok(b64(&e.export_state())),
+            "exportSealed" => Ok(b64(&e.export_sealed(&bytes(req, "storageKey")?)?)),
+            "restoreSealed" => {
+                *e = Engine::import_sealed(&bytes(req, "storageKey")?, &bytes(req, "sealed")?)?;
+                Ok(Value::Null)
+            }
             "ktVerifyEpoch" => {
                 let epoch = field(req, "epoch")?
                     .as_u64()
@@ -313,6 +348,82 @@ impl Session {
                     out.push(json!({ "epoch": epoch, "version": version, "devices": device_list(&value)? }));
                 }
                 Ok(Value::Array(out))
+            }
+            "prepareDevice" => {
+                let (sign, transfer) = e.prepare_device()?;
+                Ok(json!({ "signingPublicKey": B64.encode(sign), "transferPublicKey": B64.encode(transfer) }))
+            }
+            "transferKey" => Ok(b64(&e.transfer_public_key()?)),
+            "signRequest" => {
+                let body = req.get("body").and_then(Value::as_str).unwrap_or("");
+                messaging::sign_request(
+                    e,
+                    text(req, "method")?,
+                    text(req, "target")?,
+                    number(req, "timestampMs")?,
+                    body,
+                )
+            }
+            "signSocket" => messaging::sign_socket(e, number(req, "timestampMs")?),
+            "keyPackageUpload" => messaging::key_package_upload(e, number(req, "count")? as usize),
+            "ktTrustEpoch" => {
+                let head = e.directory.trust_epoch(
+                    &bytes(req, "vrfPublicKey")?,
+                    &bytes(req, "signingPublicKey")?,
+                    number(req, "epoch")?,
+                    &bytes(req, "rootHash")?,
+                    &bytes(req, "signature")?,
+                )?;
+                Ok(json!(head))
+            }
+            "ktAcceptLookup" => {
+                let (list, change) = e.directory.accept_lookup(
+                    text(req, "account")?,
+                    number(req, "epoch")?,
+                    &bytes(req, "rootHash")?,
+                    &bytes(req, "signature")?,
+                    &bytes(req, "proof")?,
+                )?;
+                Ok(json!({ "list": Directory::list_json(&list), "change": Directory::change_json(&change) }))
+            }
+            "verifiedDevices" => Ok(e
+                .directory
+                .list(text(req, "account")?)
+                .map(Directory::list_json)
+                .unwrap_or(Value::Null)),
+            "prepareDirect" => {
+                let claimed = match req.get("claimed") {
+                    Some(Value::Array(items)) => items.clone(),
+                    _ => return Err(bad("`claimed` is a list")),
+                };
+                messaging::prepare_direct(
+                    e,
+                    text(req, "peer")?,
+                    &claimed,
+                    req.get("conversationKey").and_then(Value::as_str),
+                    req.get("commitKey").and_then(Value::as_str),
+                )
+            }
+            "joinGroup" => messaging::join_group(e, &bytes(req, "groupInfo")?, req.get("key").and_then(Value::as_str)),
+            "seal" => {
+                let plaintext = match req.get("text") {
+                    Some(Value::String(t)) => t.as_bytes().to_vec(),
+                    _ => bytes(req, "plaintext")?,
+                };
+                messaging::seal(
+                    e,
+                    &bytes(req, "groupId")?,
+                    &plaintext,
+                    req.get("key").and_then(Value::as_str),
+                )
+            }
+            "open" => {
+                let group_id = match req.get("groupId") {
+                    Some(Value::String(_)) => Some(bytes(req, "groupId")?),
+                    _ => None,
+                };
+                let extra = admission(req)?;
+                messaging::open(e, group_id.as_deref(), field(req, "event")?, extra.as_ref())
             }
             other => Err(bad(&format!("unknown op `{other}`"))),
         }

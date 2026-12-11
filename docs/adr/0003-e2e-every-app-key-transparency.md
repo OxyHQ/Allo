@@ -561,3 +561,39 @@ Mention can only send in place once it is a device that encrypts, so the milesto
 5. **Mention's inbox**: recent chats from the engine's conversation list, the thread and the composer, from chat
    components moved out of GemiesSDK into BloomUI (`docs/bloom-migration.md`), then the `notify` rule.
 6. **Mention web** through the `allo.you` iframe (5.3).
+
+### 2026-12-11: milestone 3, step 1: app assertions in Oxy's Bloom client
+
+- **Bloom** (`AppIntegrity`, standard library, on `bloom`): `AppIntegrity.method` and
+  `playIntegrityToken(cloudProjectNumber:requestHash:)`. Android runs Google Play Integrity's standard request
+  (`com.google.android.play:integrity`, linked only into an app that names the module; the provider kept per cloud
+  project and prepared again when Google invalidates it); the web and iOS answer `.unsupported` (the web's proof is the
+  browser's `Origin`; App Attest later).
+- **oxy** (additive, on `bloom`): `OxyAccount.appAssertion()` / `appAssertionHeaders()` trade the platform's proof for
+  Oxy's `OXY-APP+JWT` (`POST /apps/assertions`; on Android over a `POST /apps/assertions/challenge`), the application
+  id read once from the app's public record, one held per session until 30 s before it expires, a refusal that holds
+  for the session not asked again. No contract changed.
+- Owner input for Android: Oxy's Play Integrity configuration (a Google Cloud project with the API, linked to the apps;
+  `integrity_unconfigured` until then) and each app's package and certificate in the registry. The web needs the app's
+  origins (`webOrigins`), which local `http://localhost` is not: local tests use the backend's test assertion path.
+
+### 2026-12-11: milestone 3, step 2: the engine's messaging core
+
+- **`allo-engine`** (sans-I/O, `src/messaging.rs`, `src/directory.rs`): `prepareDevice` (the Ed25519 signing key and
+  the X25519 transfer key made before `POST /v1/devices` names the device; `createIdentity` takes them),
+  `signRequest` / `signSocket` (the instance-signed headers of `api-v1.md`), `keyPackageUpload`, `ktTrustEpoch` (the
+  first trusted epoch pins the log's two keys; another log is refused) and `ktAcceptLookup` (a device list kept only
+  from a lookup proof at a signed epoch, never rolled back, with what changed: the alert of a new device of your own
+  account comes from here), `prepareDirect` (a 1:1 conversation adding a claimed key package of every verified device
+  of both people, nothing else), `joinGroup` (external commit, every leaf verified first; resync when the tree holds
+  our key), `seal` (refused with `unverified` and the accounts to look up while a member's device is not verified) and
+  `open` (one sync event: a Welcome, a message, a commit admitted only from the verified lists, a control, our own).
+  The state (format v2) carries the transfer key, a prepared device and the verified directory, and
+  `exportSealed` / `restoreSealed` keep it at rest under AES-256-GCM with a storage key the host holds in a
+  `SecretVault`.
+- **`MlsEngine`** (Bloom) exposes each op. Tests: `tests/messaging.rs` with a real `allo-kt` (signatures as the server
+  verifies them; every verified device of both people and not a device the log never published; Mention's message read
+  on Allo and by the peer; an external join refused until the peer's own lookup lists the device; the log neither
+  swapped nor rolled back) and the wrapper's `bloom test`.
+- Not yet: the audit proof between two held epochs (`allo-kt`'s `verify_audit` is server-side; the client takes the
+  newer signed epoch under the pinned key), the electors (removal re-keys), the outbox beyond idempotency keys.
