@@ -413,10 +413,12 @@ jobs:
             echo "| OxyHQ/Bloom | \`$bloom_sha\` |"
             echo "| OxyHQ/oxy | \`$(git -C oxy rev-parse HEAD)\` |"
           } >>"$GITHUB_STEP_SUMMARY"
-      # `bloom test` runs the compiled tests under Bun.
+      # `bloom test` runs the compiled tests under Bun, at Allo's one pin.
+      - name: Expose Allo's bun pin to setup-bun
+        run: ln -s Allo/package.json package.json
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version-file: Allo/package.json
+          bun-version-file: package.json
       - name: Restore the compiler of this Bloom commit
         id: bloom-bin
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
