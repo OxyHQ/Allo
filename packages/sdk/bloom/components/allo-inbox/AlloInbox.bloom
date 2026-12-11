@@ -1,0 +1,218 @@
+// Allo's inbox inside another first-party app (Mention, ADR 0003, 5.1): the recent chats, one conversation's thread and its
+// composer, and the notice of a device that started using the person's chats, all over the host's `AlloChat` (the device; every
+// key stays in Allo's engine). Bloom's pieces only: `ListItem` rows with an `Avatar` and a `Badge`, `MessageBubble`s, Bloom's
+// `Composer` (the messaging bar, `layout: chat`), `EmptyState`, the skeleton, `Button`. The host places them (a sheet, a screen)
+// and hands in Oxy as `AlloPeople` for names and pictures; nothing here paints a background of its own.
+
+import AlloChat
+import AlloShare
+
+/// A skeleton row's picture.
+let ALLO_INBOX_AVATAR: Double = 44.0
+
+/// The people of the chats (their names and pictures), read from Oxy once each (`GET /users/:id`) and kept.
+@Observable
+@MainActor
+public final class AlloInboxPeople {
+  public private(set) var known: [String: AlloRecipient] = [:]
+  @ObservationIgnored var asked: [String] = []
+
+  public init() {}
+
+  /// Reads the people of `ids` not read yet; a read that fails leaves the id as it is (its row says the id until then).
+  public func load(_ host: AlloPeople, _ ids: [String]) async {
+    for id in ids {
+      if self.asked.contains(id) {
+        continue
+      }
+      self.asked.append(id)
+      do {
+        let body = try await host.fetch(AlloPeopleRequest(path: "/users/\(percentEncoded(id))", query: [:]))
+        if let found = body.flatMap({ alloRecipient($0["data"] ?? $0) }) {
+          self.known[id] = found
+        }
+      } catch {
+        // Shown by id until a later load.
+      }
+    }
+  }
+
+  /// What a row calls the person: their name, else their id.
+  public func name(_ id: String) -> String {
+    self.known[id]?.name ?? id
+  }
+}
+
+/// The last line of a conversation as its row shows it ("Tú: …" for the reader's own).
+public func alloLastLine(_ messages: [AlloMessage], me: String) -> String {
+  guard let last = messages.last else {
+    return ""
+  }
+  if last.sender == me {
+    return String(localized: "allo.inbox.you", defaultValue: "You") + ": " + last.text
+  }
+  return last.text
+}
+
+/// Where a message sits in its sender's run (`MessageBubble.groupPosition`): runs break when the sender changes.
+public func alloRunPosition(_ messages: [AlloMessage], _ index: Int) -> String {
+  let sender = messages[index].sender
+  let joinsBefore = index > 0 && messages[index - 1].sender == sender
+  let joinsAfter = index + 1 < messages.count && messages[index + 1].sender == sender
+  if joinsBefore && joinsAfter { return "middle" }
+  if joinsBefore { return "last" }
+  if joinsAfter { return "first" }
+  return "single"
+}
+
+/// `alloRunPosition` as the bubble's token.
+func alloBubblePosition(_ messages: [AlloMessage], _ index: Int) -> MessagePosition {
+  let run = alloRunPosition(messages, index)
+  if run == "first" { return "first" }
+  if run == "middle" { return "middle" }
+  if run == "last" { return "last" }
+  return "single"
+}
+
+/// The notices of devices that started using the person's chats ("Mention (Android) empezó a usar tus chats"), each with
+/// Quitar (removes the device from the account) and OK (keeps it).
+public struct AlloDeviceNotices: View {
+  let chat: AlloChat
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .sm) {
+      for alert in chat.alerts {
+        ListItem(String(localized: "allo.inbox.newDevice", defaultValue: "A new device started using your chats"))
+        .supporting(alert.name.isEmpty ? alloAppName(alert.app) : alert.name)
+        .trailing(
+          HStack(alignment: .center, spacing: .xs) {
+            Button(String(localized: "allo.inbox.keep", defaultValue: "OK")).style(.subtle).size(.compact).onPress { chat.dismiss(alert) }
+            Button(String(localized: "allo.inbox.remove", defaultValue: "Remove")).style(.subtle).tint(.danger).size(.compact).onPress {
+              Task { let _ = await chat.remove(alert) }
+            }
+          },
+        )
+        .id(alert.id)
+      }
+    }
+    .frame(width: .full)
+  }
+}
+
+/// The recent chats, the latest first: the other person's picture and name, the last line, when, and what is unread.
+public struct AlloRecentChats: View {
+  let chat: AlloChat
+  let people: AlloPeople
+  let onOpen: (AlloConversation) -> Void
+
+  @State private var names = AlloInboxPeople()
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      AlloDeviceNotices(chat: chat)
+      if chat.phase == AlloChatPhase.starting && chat.conversations.isEmpty {
+        SkeletonGroup {
+          VStack(alignment: .leading, spacing: .sm) {
+            for i in 0..<4 {
+              HStack(alignment: .center, spacing: .sm) {
+                Skeleton("circle").frame(width: ALLO_INBOX_AVATAR, height: ALLO_INBOX_AVATAR)
+                Skeleton("text").frame(width: "1/2")
+              }
+              .id("\(i)")
+            }
+          }
+        }
+      } else if chat.conversations.isEmpty {
+        EmptyState(String(localized: "allo.inbox.empty", defaultValue: "No messages yet"))
+        .style(.compact)
+      } else {
+        for conversation in chat.conversations {
+          ListItem(names.name(conversation.peer))
+          .supporting(alloLastLine(chat.thread(conversation.id), me: chat.accountId))
+          .supportingLines(1)
+          .prefix(Avatar(people.picture(names.known[conversation.peer]?.avatar), { name: names.name(conversation.peer) }))
+          .trailing(
+            VStack(alignment: .trailing, spacing: .xs) {
+              if conversation.lastAt > 0.0 {
+                Text(Date(millisecondsSince1970: conversation.lastAt).formatted(.abbreviated)).font(.caption1).foreground(.muted)
+              }
+              if conversation.unread > 0 {
+                Badge("\(conversation.unread)")
+              }
+            },
+          )
+          .label(names.name(conversation.peer))
+          .testID("allo-chat-\(conversation.id)")
+          .onPress { onOpen(conversation) }
+          .id(conversation.id)
+        }
+      }
+    }
+    .frame(width: .full)
+    .task(id: chat.conversations.count) {
+      let _ = await chat.start()
+      await names.load(people, chat.conversations.map { $0.peer })
+    }
+  }
+}
+
+/// One conversation: its messages as bubbles (the reader's on their side), and the messaging bar under them.
+public struct AlloConversationThread: View {
+  let chat: AlloChat
+  let conversationId: String
+
+  @State private var draft: String = ""
+  @State private var sending: Bool = false
+  @State private var failed: Bool = false
+
+  func send() {
+    let text = draft.trimmed()
+    if text.isEmpty || sending { return }
+    sending = true
+    failed = false
+    Task {
+      let outcome = await chat.reply(text, in: conversationId)
+      sending = false
+      if outcome == AlloSendOutcome.sent {
+        draft = ""
+      } else {
+        failed = true
+      }
+    }
+  }
+
+  public var body: some View {
+    let messages = chat.thread(conversationId)
+    VStack(alignment: .leading, spacing: .sm) {
+      ScrollView {
+        VStack(alignment: .leading, spacing: .xs) {
+          for i in 0..<messages.count {
+            let message = messages[i]
+            VStack(alignment: message.sender == chat.accountId ? .trailing : .leading, spacing: .none) {
+              MessageBubble(message.sender == chat.accountId ? "outgoing" : "incoming", message.text)
+              .groupPosition(alloBubblePosition(messages, i))
+            }
+            .frame(width: .full)
+            .id(message.id)
+          }
+        }
+        .frame(width: .full)
+      }
+      if failed {
+        Text(String(localized: "allo.send.notSent", defaultValue: "Couldn't send. Try again.")).font(.caption1).foreground(.destructive)
+      }
+      Composer(
+        $draft,
+        {
+          layout: "chat",
+          placeholder: String(localized: "allo.send.message", defaultValue: "Write a message…"),
+          maxLines: 4,
+          busy: sending,
+          onSubmit: { _ in send() },
+        },
+      )
+    }
+    .frame(width: .full)
+    .task(id: conversationId) { chat.markRead(conversationId) }
+  }
+}

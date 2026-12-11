@@ -231,6 +231,11 @@ public final class AlloChat {
     self.fixedKey = fixedKey
   }
 
+  /// The account this device belongs to.
+  public var accountId: String {
+    self.host.accountId
+  }
+
   /// The messages of one conversation, oldest first.
   public func thread(_ conversationId: String) -> [AlloMessage] {
     self.messages.filter { $0.conversationId == conversationId }

@@ -10,6 +10,13 @@
       "send": "Send",
       "sendSeparately": "Send separately",
       "notSent": "Couldn't send. Try again."
+    },
+    "inbox": {
+      "you": "You",
+      "newDevice": "A new device started using your chats",
+      "keep": "OK",
+      "remove": "Remove",
+      "empty": "No messages yet"
     }
   }
 }
