@@ -82,7 +82,15 @@ export async function readCleanCut(
   const counts = {} as Record<(typeof CLEAN_CUT_TABLES)[number], number>;
   let total = 0;
   for (const table of CLEAN_CUT_TABLES) {
-    // A fixed list of identifiers, never input.
+    // A fixed list of identifiers, never input. The gate runs BEFORE the migrator, so a table a pending migration
+    // creates (0013's device_directory_updates, 0014's kt_epochs) may not exist yet: it holds nothing.
+    const [present] = (await client.unsafe(
+      `select to_regclass('public."${table}"') is not null as present`,
+    )) as Array<{ present: boolean }>;
+    if (!present?.present) {
+      counts[table] = 0;
+      continue;
+    }
     const rows = (await client.unsafe(`select count(*)::int as n from "${table}"`)) as Array<{
       n: number | string;
     }>;
