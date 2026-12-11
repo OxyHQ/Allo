@@ -1,0 +1,66 @@
+{
+  "$schema": "https://unpkg.com/@oxy.so/bloom-language-compiler/schema/bloom.schema.json",
+  // Allo on Android and the web with no React Native, Expo or JavaScript bundle of its own (docs/allo-bloom-app.md): a thin host over
+  // AlloSDK's screens (packages/sdk/bloom), the same ones Mention shows. `bloom build android` writes a Compose project from these
+  // sources and `bloom build web --renderer dom` compiles them to the DOM.
+  //
+  // The folders are the app (Bloom ADR 0012, the shape of Gemies' app): app/ its screens (file routes), components/ lib/ state/ its
+  // modules (components/shell is `import Shell`), each test beside its module, assets/ the pictures, locales/ the strings, public/
+  // the files the web serves as they are (App Links' assetlinks.json).
+  "name": "Allo",
+  "app": {
+    // The same id and signing key as the Expo app it replaces (`you.allo.app`, released up to 2.2.0, versionCode 2002000): the Bloom
+    // app installs over it, so `build` stays above every versionCode that app holds.
+    "id": "you.allo.app",
+    "version": "2.3.0",
+    "build": 2003000,
+    "displayName": "Allo",
+    "description": "Allo is end-to-end encrypted messaging from Oxy: chats on every device you sign in to, and channels.",
+    "colorPreset": "green",
+    "url": "https://allo.you",
+    "socialImage": "assets/images/og-image.jpg",
+    "socialImageAlt": "Allo, encrypted messaging from Oxy.",
+    "schemes": ["allo"],
+    // Android App Links: allo.you's https links (`/c/<id>`, `/ch/<handle>`) open the app, verified against
+    // https://allo.you/.well-known/assetlinks.json (public/.well-known, the Oxy release key).
+    "links": ["allo.you"],
+    "icon": "assets/images/allo-icon.png",
+    "adaptiveIcon": {
+      "foreground": "assets/images/allo-icon_foreground.png",
+      "background": "assets/images/allo-icon_background.png",
+      "monochrome": "assets/images/allo-icon_monochrome.png",
+    },
+    // The Expo app's splash: Allo's paper plane on Oxy's shared dark background.
+    "splash": "#0B0B0F",
+    "splashImage": "assets/images/splash-logo.png",
+    // The Oxy session (Gemies' bloom.json says why): the providers this app may see on Android 11+.
+    "permissions": ["so.oxy.permission.IDENTITY", "so.oxy.permission.DEVICE_SESSION"],
+    "queries": [
+      { "provider": "so.oxy.commons.identity" },
+      { "provider": "so.oxy.commons.dev.identity" },
+      { "provider": "so.oxy.commons.devicesession" },
+      { "provider": "so.oxy.commons.dev.devicesession" },
+      { "provider": "so.oxy.accounts.devicesession" },
+      { "provider": "so.oxy.accounts.dev.devicesession" },
+    ],
+    "platforms": { "android": 26, "ios": 17, "web": true },
+  },
+  // The web's documents (Bloom ADR 0013): `bloom build web` writes the Worker that asks Allo's API for every address that is no
+  // file of the build (`X-Bloom-Document: parts`) and merges its answer into the build's page: a public channel's page
+  // (`/ch/<handle>`, `/ch/<handle>/<postId>`: title, description, canonical, Open Graph, JSON-LD, its posts in the HTML; 404 for a
+  // private or missing channel, 410 for a deleted one), the home, robots.txt and the sitemap (the backend's
+  // `routes/webDocuments.ts`). Every other screen is behind sign-in and `noindex`.
+  "web": {
+    "documents": { "origin": "https://api.allo.you", "host": "allo.you" },
+  },
+  "dependencies": {
+    "Bloom": "3.0.0",
+    // AlloSDK's screens (the chats, the conversation, the channels, the devices) and, through it, Allo's engine: in this repository.
+    "AlloSDK": { "path": "../sdk/bloom" },
+    // BloomUI's Sidebar and SettingsDialog, from the Bloom checkout beside this one (OxyHQ/Allo and OxyHQ/Bloom side by side).
+    "BloomUI": { "path": "../../../Bloom/ui" },
+    // The Oxy account (OxyCore, OxyClient, OxyHost) and Oxy's sign-in dialog (OxyServices' OxyAccountSheet), from oxy's checkout.
+    "OxyCore": { "path": "../../../oxy/packages/core" },
+    "OxyServices": { "path": "../../../oxy/packages/services" },
+  },
+}

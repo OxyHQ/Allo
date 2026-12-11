@@ -1,0 +1,73 @@
+import PrivacyKit
+
+// The privacy page's store over a fake Allo API and Oxy: the settings' envelope, the switch saved or put back, the blocked people
+// named from Oxy (by id when Oxy cannot say them), and Unblock.
+
+struct FakeFailure: Error {}
+
+final class FakePrivacy {
+  var online = true
+  var blocked: [String] = ["u1", "u2"]
+  var failPut = false
+  var puts = 0
+
+  var host: PrivacyHost {
+    PrivacyHost(
+      allo: { method, path, body in try self.allo(method, path, body) },
+      oxy: { path in
+        if path == "/users/u1" {
+          return jsonObject(["data": jsonObject(["username": String.encode("ana"), "name": jsonObject(["displayName": String.encode("Ana")])])])
+        }
+        throw FakeFailure()
+      },
+    )
+  }
+
+  func settings() -> JSONValue {
+    jsonObject(["data": jsonObject(["privacy": jsonObject(["showOnlineStatus": Bool.encode(self.online)])])])
+  }
+
+  func allo(_ method: HTTPMethod, _ path: String, _ body: JSONValue?) throws -> JSONValue? {
+    if path == "/api/profile/settings/me" {
+      return self.settings()
+    }
+    if path == "/api/profile/settings" {
+      self.puts += 1
+      if self.failPut { throw FakeFailure() }
+      self.online = body?["privacy"]?["showOnlineStatus"]?.bool ?? self.online
+      return self.settings()
+    }
+    if path == "/api/profile/blocks" && method == HTTPMethod.get {
+      return jsonObject(["data": jsonObject(["blockedUsers": Array.encode(self.blocked, { String.encode($0) })])])
+    }
+    if path.hasPrefix("/api/profile/blocks/") {
+      self.blocked = self.blocked.filter { $0 != path.replacingOccurrences(of: "/api/profile/blocks/", with: "") }
+      return jsonObject(["data": jsonObject(["success": Bool.encode(true)])])
+    }
+    throw FakeFailure()
+  }
+}
+
+@MainActor
+func privacyRun() async -> [String] {
+  let server = FakePrivacy()
+  let store = PrivacyStore(host: server.host)
+  await store.load()
+  var out: [String] = ["\(store.phase == PrivacyPhase.ready) \(store.showOnlineStatus)"]
+  out.append("\(await store.setOnlineStatus(false)) \(store.showOnlineStatus) \(server.online)")
+  server.failPut = true
+  out.append("\(await store.setOnlineStatus(true)) \(store.showOnlineStatus)")
+  await store.loadBlocked()
+  out.append(store.blocked.map { "\($0.id):\($0.name):\($0.handle)" }.joined(","))
+  out.append("\(await store.unblock("u1")) \(store.blocked.map { $0.id }.joined(",")) \(server.blocked.joined(","))")
+  return out
+}
+
+test("privacy: the switch is saved, and put back when it could not be; blocked people are named from Oxy and unblocked") {
+  #expect(await privacyRun() == ["true true", "true false false", "false false", "u1:Ana:ana,u2::", "true u2 u2"])
+}
+
+test("an answer that does not say the online status leaves it on") {
+  #expect(privacyOnlineStatus(none) == true)
+  #expect(privacyBlockedIds(jsonObject(["data": jsonObject([:])])) == [])
+}

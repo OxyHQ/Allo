@@ -1,0 +1,14 @@
+import ShellKit
+
+/// The round button at the start of a root screen's top toolbar that opens the menu (the drawer), as Gemies' has it.
+public struct MenuButton: View {
+  public init() {}
+
+  public var body: some View {
+    ButtonGroup {
+      Button(Icon(.menuLine))
+      .label(String(localized: "navigation.menu", defaultValue: "Navigation menu"))
+      .onPress { MenuState.shared.show() }
+    }
+  }
+}

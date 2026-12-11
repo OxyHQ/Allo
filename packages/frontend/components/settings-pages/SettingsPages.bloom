@@ -1,0 +1,268 @@
+// Allo's settings as BloomUI's `SettingsDialog` draws them: a dialog's pane on the web (`app/_layout.bloom`), the stack's screens on
+// Android (`app/settings/[[page]].bloom`). The pages are the Expo app's that Allo can keep today: General (the account, its language,
+// log out), Devices (AlloSDK's list of the account's devices, each other one with Remove), Privacy (online status, and Blocked).
+// Notifications come with the push registration of a Bloom device, and Backup with the engine's history backup
+// (docs/allo-bloom-app.md): a page for them now would be a promise the app does not keep.
+
+import AlloApp
+import AlloDevices
+import Navigation
+import OxyAccountSheet
+import OxyClient
+import OxyCore
+import OxyHost
+import PrivacyKit
+import Session
+import SettingsDialog
+
+/// The pages the list holds, signed in; signed out General alone (where Sign in is).
+@MainActor
+public func alloSettingsGroups() -> [SettingsDialogGroup] {
+  let general = SettingsDialogPage(id: "general", title: String(localized: "settings.general.title", defaultValue: "General"), icon: .settings4)
+  if !Session.shared.signedIn {
+    return [SettingsDialogGroup(id: "app", title: String(localized: "settings.title", defaultValue: "Settings"), pages: [general])]
+  }
+  return [
+    SettingsDialogGroup(id: "app", title: String(localized: "settings.title", defaultValue: "Settings"), pages: [general]),
+    SettingsDialogGroup(
+      id: "security",
+      title: String(localized: "settings.groups.security", defaultValue: "Security"),
+      pages: [
+        SettingsDialogPage(id: "devices", title: String(localized: "settings.devices.title", defaultValue: "Devices"), icon: .smartphone),
+        SettingsDialogPage(id: "privacy", title: String(localized: "settings.privacy.title", defaultValue: "Privacy"), icon: .lock),
+      ],
+    ),
+  ]
+}
+
+/// The title of a page the list does not hold: Blocked, reached from Privacy.
+public func alloSettingsExtraTitle(_ id: String) -> String? {
+  if id == "privacy-blocked" { return String(localized: "settings.privacy.blocked", defaultValue: "Blocked") }
+  return none
+}
+
+/// What the settings say themselves.
+public func alloSettingsLabels() -> SettingsDialogLabels {
+  SettingsDialogLabels(close: String.common(.close), back: String.common(.back))
+}
+
+/// A settings page's view: plain content, which the settings frame (the dialog's pane, or a screen with its title and Back).
+public struct SettingsPageContent: View {
+  let id: String
+  private let session = Session.shared
+
+  var body: some View {
+    if id == "general" || !session.signedIn {
+      GeneralPage()
+    } else if id == "devices" {
+      DevicesPage()
+    } else if id == "privacy" {
+      PrivacyPage()
+    } else if id == "privacy-blocked" {
+      BlockedPage()
+    } else {
+      GeneralPage()
+    }
+  }
+}
+
+/// General: the account (its name and handle, its language, chosen in Oxy's Language screen) and Log out; signed out, Sign in.
+struct GeneralPage: View {
+  private let session = Session.shared
+
+  /// Asks, then closes the settings and signs this device out (its chats stay on the person's other devices).
+  func logOut() {
+    Task {
+      let sure = await confirm(
+        title: String(localized: "settings.general.logout", defaultValue: "Log out"),
+        message: String(localized: "settings.general.logoutConfirm", defaultValue: "You'll be signed out of Allo on this device. Your other devices stay signed in."),
+        confirmLabel: String(localized: "settings.general.logout", defaultValue: "Log out"),
+        cancelLabel: String.common(.cancel),
+        destructive: true,
+      )
+      if sure {
+        alloSettings.close()
+        await session.signOut()
+      }
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      if session.signedIn, let user = session.account.user {
+        SettingsSection(String(localized: "settings.general.account", defaultValue: "Account")) {
+          GroupedSection {
+            GroupedSectionItem(accountDisplayName(user) ?? user.username ?? "")
+            .description(user.username.map { "@\($0)" } ?? "")
+            .leadingView(Avatar(oxyImageURL(user.avatar, variant: "thumb") ?? "", { name: accountDisplayName(user) ?? user.username ?? "" }))
+            GroupedSectionItem(String(localized: "settings.general.language", defaultValue: "Language"))
+            .description(String(localized: "settings.general.languageHint", defaultValue: "The language of Allo and every Oxy app, chosen in your Oxy account."))
+            .descriptionLines(0)
+            .wrapControl()
+            .trailing(
+              Button(String(localized: "settings.general.change", defaultValue: "Change"))
+              .size(.compact)
+              .style(.outline)
+              .tint(.neutral)
+              .onPress { session.account.showScreen("LanguageSelector") },
+            )
+          }
+          .separator(.line)
+        }
+        GroupedSection {
+          GroupedSectionItem(String(localized: "settings.general.logout", defaultValue: "Log out"))
+          .wrapControl()
+          .trailing(
+            Button(Icon(.logoutCircle), Text(String(localized: "settings.general.logout", defaultValue: "Log out")))
+            .size(.compact)
+            .style(.outline)
+            .tint(.neutral)
+            .testID("allo-log-out")
+            .onPress { logOut() },
+          )
+        }
+        .separator(.line)
+      } else if session.resolving {
+        SettingsSkeleton(count: 2)
+      } else {
+        EmptyState(String(localized: "settings.general.signedOut", defaultValue: "You're not signed in"))
+        .description(String(localized: "auth.description", defaultValue: "Sign in with your Oxy account. Your chats are end-to-end encrypted on every device you use."))
+        .style(.compact)
+        .action(Button(String(localized: "auth.signIn", defaultValue: "Sign in with Oxy")).onPress { session.signIn() })
+      }
+    }
+    .frame(width: .full)
+  }
+}
+
+/// Devices: AlloSDK's list of the account's devices over this installation's device of the chats.
+struct DevicesPage: View {
+  var body: some View {
+    if let chat = AlloApp.shared.chat() {
+      AlloDevicesList(chat: chat)
+    }
+  }
+}
+
+/// Privacy: the online-status switch and the way to the blocked people.
+struct PrivacyPage: View {
+  var body: some View {
+    if let store = AlloApp.shared.privacy() {
+      PrivacySettings(store: store)
+    }
+  }
+}
+
+struct PrivacySettings: View {
+  let store: PrivacyStore
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .md) {
+      if store.phase == PrivacyPhase.failed {
+        EmptyState(String(localized: "settings.privacy.loadError", defaultValue: "Allo couldn't load your privacy settings"))
+        .style(.compact)
+        .action(Button(String.common(.retry)).onPress { Task { await store.load() } })
+      } else if store.phase != PrivacyPhase.ready {
+        SettingsSkeleton(count: 2)
+      } else {
+        GroupedSection {
+          GroupedSectionItem(String(localized: "settings.privacy.showOnlineStatus", defaultValue: "Show online status"))
+          .description(
+            String(
+              localized: "settings.privacy.showOnlineStatusDesc",
+              defaultValue: "Show when you're online, and see when others are. Turning it off does both: nobody sees you, and you see nobody.",
+            ),
+          )
+          .lines(0)
+          .descriptionLines(0)
+          .wrapControl()
+          .trailing(
+            Toggle(
+              Binding(
+                get: store.showOnlineStatus,
+                set: { on in
+                  Task {
+                    if !(await store.setOnlineStatus(on)) {
+                      toast(String(localized: "settings.privacy.updateError", defaultValue: "Couldn't update your privacy settings"))
+                    }
+                  }
+                },
+              ),
+            )
+            .label(String(localized: "settings.privacy.showOnlineStatus", defaultValue: "Show online status"))
+            .testID("allo-online-status"),
+          )
+          GroupedSectionItem(String(localized: "settings.privacy.blocked", defaultValue: "Blocked"))
+          .description(
+            String(
+              localized: "settings.privacy.blockedDesc",
+              defaultValue: "Blocked accounts can't send you new direct messages or invitations, or see your online status.",
+            ),
+          )
+          .descriptionLines(0)
+          .chevron()
+          .onPress { alloSettings.show("privacy-blocked") }
+        }
+        .separator(.line)
+      }
+    }
+    .frame(width: .full)
+    .task(id: Session.shared.accountId ?? "") { await store.load() }
+  }
+}
+
+/// Blocked: the people the person blocked, each with Unblock.
+struct BlockedPage: View {
+  var body: some View {
+    if let store = AlloApp.shared.privacy() {
+      BlockedList(store: store)
+    }
+  }
+}
+
+struct BlockedList: View {
+  let store: PrivacyStore
+
+  func unblock(_ person: BlockedPerson) {
+    Task {
+      if !(await store.unblock(person.id)) {
+        toast(String(localized: "settings.privacy.unblockError", defaultValue: "Couldn't unblock. Try again."))
+      }
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .md) {
+      if store.blockedPhase == PrivacyPhase.failed {
+        EmptyState(String(localized: "settings.privacy.blockedLoadError", defaultValue: "Couldn't load the people you blocked"))
+        .style(.compact)
+        .action(Button(String.common(.retry)).onPress { Task { await store.loadBlocked() } })
+      } else if store.blockedPhase != PrivacyPhase.ready {
+        ListSkeleton(count: 3)
+      } else if store.blocked.isEmpty {
+        EmptyState(String(localized: "settings.privacy.noBlocked", defaultValue: "You haven't blocked anyone"))
+        .style(.compact)
+      } else {
+        GroupedSection {
+          for person in store.blocked {
+            GroupedSectionItem(person.name.isEmpty ? (person.handle.isEmpty ? person.id : "@\(person.handle)") : person.name)
+            .description(person.name.isEmpty || person.handle.isEmpty ? "" : "@\(person.handle)")
+            .leadingView(Avatar(oxyImageURL(person.avatar, variant: "thumb") ?? "", { name: person.name.isEmpty ? person.handle : person.name }))
+            .wrapControl()
+            .trailing(
+              Button(String(localized: "settings.privacy.unblock", defaultValue: "Unblock"))
+              .size(.compact)
+              .style(.outline)
+              .tint(.neutral)
+              .onPress { unblock(person) },
+            )
+            .id(person.id)
+          }
+        }
+        .separator(.line)
+      }
+    }
+    .frame(width: .full)
+    .task(id: Session.shared.accountId ?? "") { await store.loadBlocked() }
+  }
+}

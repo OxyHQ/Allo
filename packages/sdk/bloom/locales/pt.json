@@ -100,6 +100,21 @@
         "privateFailed": "Não foi possível preparar o canal privado neste dispositivo. Tente novamente.",
         "submit": "Criar canal"
       }
+    },
+    "devices": {
+      "waiting": "À espera de entrar",
+      "lastSeen": "Visto {when}",
+      "web": "Web",
+      "thisDevice": "Este dispositivo",
+      "remove": "Remover",
+      "removeNamed": "Remover {name}",
+      "removeTitle": "Remover {name}?",
+      "removeMessage": "Sairá das tuas conversas de imediato. As tuas conversas mudam de chaves sem ele.",
+      "removeFailed": "Não foi possível remover o dispositivo. Tenta de novo.",
+      "empty": "Ainda não há dispositivos",
+      "emptyHint": "Um dispositivo junta-se às tuas conversas quando inicias sessão no Allo ou no Mention nele.",
+      "loadFailed": "Não foi possível carregar os teus dispositivos",
+      "about": "Cada dispositivo onde usas o Allo ou o Mention é um dispositivo das tuas conversas. Remove o que não reconheceres: deixará de poder ler mensagens novas."
     }
   }
 }

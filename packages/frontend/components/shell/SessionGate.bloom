@@ -1,0 +1,78 @@
+// What a screen behind sign-in shows before it can be itself: the skeleton while the session's cold boot decides, and signed out
+// the screen's toolbar over Allo's invitation to sign in with Oxy (the Expo app's welcome: one account for every Oxy app, chats
+// end-to-end encrypted). Signed in, the screen itself.
+
+import Session
+
+/// The cold boot's skeleton: a few rows of a picture and two lines.
+struct SessionSkeleton: View {
+  var body: some View {
+    SkeletonGroup {
+      VStack(alignment: .leading, spacing: .md) {
+        for i in 0..<4 {
+          HStack(alignment: .center, spacing: .sm) {
+            Skeleton("circle").frame(width: "44", height: "44")
+            VStack(alignment: .leading, spacing: .xs) {
+              Skeleton("text").frame(width: "1/3")
+              Skeleton("text").frame(width: "2/3")
+            }
+            .grow()
+          }
+          .id("\(i)")
+        }
+      }
+      .padding(.all, .lg)
+      .frame(width: .full)
+    }
+  }
+}
+
+/// The screen while nobody is signed in: Allo's mark, what it is, and Sign in.
+struct SignedOutInvitation: View {
+  let description: String
+
+  var body: some View {
+    VStack(alignment: .center, spacing: .none) {
+      EmptyState(String(localized: "auth.title", defaultValue: "Chats only you can read"))
+      .illustration(Image("allo-mark", "").frame(width: "72", height: "72").corner(.lg))
+      .description(description)
+      .action(
+        Button(String(localized: "auth.signIn", defaultValue: "Sign in with Oxy"))
+        .testID("allo-sign-in")
+        .onPress { Session.shared.signIn() },
+      )
+    }
+    .justify(.center)
+    .padding("2xl")
+    .frame(width: .full)
+    .grow()
+  }
+}
+
+/// A screen behind sign-in: `content` signed in, the skeleton while the session is decided, the invitation signed out (under the
+/// screen's own toolbar: its title and the leading items a root destination gives).
+public struct SessionGate: View {
+  let title: String
+  let description: String
+  var leading: View? = none
+  /// The screen a signed-in person sees, toolbar and all.
+  let content: View
+  private let session = Session.shared
+
+  func toolbar() -> View {
+    if let lead = leading {
+      return TopToolbar(title).presentation(.floating).navigationBarBackButtonHidden(true).toolbarLeading(lead).inPage()
+    }
+    return TopToolbar(title).presentation(.floating).inPage()
+  }
+
+  public var body: some View {
+    if session.signedIn {
+      content
+    } else if session.resolving {
+      ScrollView { SessionSkeleton() }.frame(width: .full).topToolbar(toolbar())
+    } else {
+      ScrollView { SignedOutInvitation(description: description) }.frame(width: .full).topToolbar(toolbar())
+    }
+  }
+}

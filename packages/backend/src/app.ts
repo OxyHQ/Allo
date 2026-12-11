@@ -42,6 +42,7 @@ import { getRuntimeHealthState } from './runtime/health';
 import { createBlobBodyParser, createBlobUploadHandler } from './routes/v1/blobs';
 import { createTeamAccessRoutes } from './routes/v1/managedTeams';
 import { createV1Router } from './routes/v1';
+import { createWebDocumentRoutes } from './routes/webDocuments';
 import { createPublicChannelRoutes, type ChannelRouteDeps } from './routes/channels';
 import type { DeviceServiceDeps } from './services/platform/deviceService';
 import { FIRST_PARTY_DEVICE_WEB_ORIGINS } from './config/firstPartyDevices';
@@ -89,6 +90,8 @@ export const APP_CORS_HEADERS = [
 export const JSON_BODY_LIMIT = '4mb';
 
 export interface CreateAppDependencies {
+  /** allo.you's document origin (`routes/webDocuments.ts`); a test hands one over fake reads. */
+  webDocuments?: RequestHandler;
   /** Oxy bearer auth for `/api`: sets `req.userId`, answers Oxy's own envelope. */
   auth: RequestHandler;
   /**
@@ -210,6 +213,10 @@ export function createApp(deps: CreateAppDependencies): Express {
   // The shared Helmet + CSP baseline. This API frames nothing, so the legacy
   // header says the same as the baseline's `frame-ancestors 'none'`.
   app.use(createOxySecurityHeaders({ helmet: { frameguard: { action: 'deny' } } }));
+  // allo.you's pages for its web app's Worker (Bloom ADR 0013): only a request with `X-Bloom-Document: parts`,
+  // answered before the session, the limits and the health check at `/`, so nothing of the API is reachable through
+  // allo.you. Every other request goes on.
+  app.use(deps.webDocuments ?? createWebDocumentRoutes());
   app.use(deps.cors);
   app.use(healthRoutes(deps.checkPostgres));
 

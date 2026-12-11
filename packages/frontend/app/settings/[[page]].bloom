@@ -1,0 +1,20 @@
+import Navigation
+import SettingsDialog
+import SettingsPages
+
+/// The settings on Android (`/settings`, `/settings/<page>`): BloomUI's `SettingsDialog` as the stack's screens. On the web
+/// `alloSettings` opens them as a dialog over the page instead (`app/_layout.bloom`).
+struct SettingsScreen: View {
+  let page: String?
+
+  var body: some View {
+    SettingsDialogScreen(
+      state: alloSettings,
+      page: page,
+      title: String(localized: "settings.title", defaultValue: "Settings"),
+      groups: alloSettingsGroups(),
+      content: { id in SettingsPageContent(id: id) },
+      labels: alloSettingsLabels(),
+    )
+  }
+}

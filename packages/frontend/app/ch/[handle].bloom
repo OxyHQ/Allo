@@ -1,0 +1,13 @@
+import AlloApp
+import AlloChannelScreens
+import Session
+
+/// One channel (`/ch/<handle>`, the address allo.you's channel pages always had): AlloSDK's channel, its posts, Follow, mute and
+/// reactions, and the composer for its admins.
+struct ChannelScreen: View {
+  let handle: String
+
+  var body: some View {
+    AlloChannelScreen(channels: AlloApp.shared.channels(), handle: handle, onSignIn: { Session.shared.signIn() })
+  }
+}

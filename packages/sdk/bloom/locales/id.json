@@ -100,6 +100,21 @@
         "privateFailed": "Tidak bisa menyiapkan kanal privat di perangkat ini. Coba lagi.",
         "submit": "Buat kanal"
       }
+    },
+    "devices": {
+      "waiting": "Menunggu bergabung",
+      "lastSeen": "Terakhir terlihat {when}",
+      "web": "Web",
+      "thisDevice": "Perangkat ini",
+      "remove": "Hapus",
+      "removeNamed": "Hapus {name}",
+      "removeTitle": "Hapus {name}?",
+      "removeMessage": "Perangkat ini langsung keluar dari chat Anda. Kunci percakapan Anda diganti tanpanya.",
+      "removeFailed": "Tidak dapat menghapus perangkat. Coba lagi.",
+      "empty": "Belum ada perangkat",
+      "emptyHint": "Perangkat bergabung ke chat Anda saat Anda masuk ke Allo atau Mention di perangkat itu.",
+      "loadFailed": "Tidak dapat memuat perangkat Anda",
+      "about": "Setiap perangkat tempat Anda memakai Allo atau Mention adalah perangkat chat Anda. Hapus yang tidak Anda kenali: perangkat itu tidak bisa lagi membaca pesan baru."
     }
   }
 }

@@ -1,0 +1,112 @@
+// The menu: BloomUI's one `Sidebar` given what is Allo's own, as Gemies' and Mention's are. Its header is Allo's mark and name (the
+// chats) with the close control (the drawer's) or the collapse control (docked); its destinations Chats and Channels; its secondary
+// row Settings; its foot Oxy's `ProfileButton` ("Sign in" signed out, the person and the shared account menu signed in). Calls
+// come when Allo's engine carries them (docs/allo-bloom-app.md), so there is no row for them yet.
+
+import Navigation
+import OxyAccountSheet
+import Routes
+import Session
+import SettingsDialog
+import ShellKit
+import Sidebar
+
+/// Allo's mark in the logo's box.
+let SIDEBAR_MARK = 26.0
+
+/// Whether the person folded the docked sidebar to its rail, one model the shell's column and the sidebar both read; it starts from
+/// what `MenuState` kept between launches, and the layout keeps it there.
+public let alloSidebarState = SidebarState(collapsed: MenuState.shared.collapsed)
+
+/// The column the shell gives the docked sidebar: 260 open, what its rail needs folded.
+public func alloSidebarWidth(_ collapsed: Bool) -> Double {
+  sidebarWidth(.md, collapsed: collapsed, hasAction: false)
+}
+
+/// Which destination an address is: the chats (and a conversation), the channels (and a channel), or none.
+public func alloDestination(_ pathname: String) -> String? {
+  if pathname == "/" || pathname.hasPrefix("/c/") { return "chats" }
+  if pathname == "/channels" || pathname.hasPrefix("/ch/") { return "channels" }
+  return none
+}
+
+/// A row of the menu: a destination, or a secondary row of its foot.
+func sidebarItem(_ id: String, _ label: String, _ icon: String, _ href: String?, _ action: () -> Void, secondary: Bool = false) -> SidebarNavItem {
+  SidebarNavItem(
+    id: id,
+    label: label,
+    icon: { _, size in SidebarGlyph(kind: icon, size: size) },
+    onPress: action,
+    href: href,
+    secondary: secondary,
+  )
+}
+
+/// The glyph of a menu row, at the size the row draws it.
+struct SidebarGlyph: View {
+  let kind: String
+  var size: IconSize = "22"
+
+  var body: some View {
+    if kind == "chats" {
+      Icon(.chat3).size(size)
+    } else if kind == "channels" {
+      Icon(.broadcast).size(size)
+    } else {
+      Icon(.settings4).size(size)
+    }
+  }
+}
+
+/// The menu, in the form the shell asks for: docked (beside the page from 768, folding to its rail) or the reveal drawer's.
+public struct AlloSidebar: View {
+  public let form: SidebarForm
+  private let menu = MenuState.shared
+  private let session = Session.shared
+  @Environment(\.pathname) private var pathname
+
+  func go(_ route: Route) {
+    menu.hide()
+    push(route)
+  }
+
+  func settings() {
+    menu.hide()
+    alloSettings.open()
+  }
+
+  func items() -> [SidebarNavItem] {
+    [
+      sidebarItem("chats", String(localized: "tabs.chats", defaultValue: "Chats"), "chats", "/", { go(Route.chats) }),
+      sidebarItem("channels", String(localized: "tabs.channels", defaultValue: "Channels"), "channels", "/channels", { go(Route.channels) }),
+      sidebarItem("settings", String(localized: "settings.title", defaultValue: "Settings"), "settings", none, { settings() }, secondary: true),
+    ]
+  }
+
+  public var body: some View {
+    Sidebar(
+      state: alloSidebarState,
+      items: items(),
+      selected: alloDestination(pathname),
+      size: .md,
+      logo: SidebarLogo(
+        icon: { Image("allo-mark", "").frame(width: SIDEBAR_MARK, height: SIDEBAR_MARK).corner(.md) },
+        label: String(localized: "navigation.home", defaultValue: "Allo home"),
+        onPress: { go(Route.chats) },
+        href: "/",
+        wordmark: "Allo",
+      ),
+      footer: { collapsed in
+        ProfileButton(account: session.account, expanded: !collapsed, onBeforeAddAccount: { menu.hide() })
+      },
+      onClose: { menu.hide() },
+      messages: SidebarMessages(
+        sidebar: "Allo",
+        collapse: String(localized: "navigation.collapse", defaultValue: "Collapse menu"),
+        expand: String(localized: "navigation.expand", defaultValue: "Open menu"),
+        close: String(localized: "navigation.close", defaultValue: "Close menu"),
+      ),
+      form: form,
+    )
+  }
+}

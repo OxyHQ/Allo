@@ -100,6 +100,21 @@
         "privateFailed": "Impossible de préparer la chaîne privée sur cet appareil. Réessayez.",
         "submit": "Créer la chaîne"
       }
+    },
+    "devices": {
+      "waiting": "En attente",
+      "lastSeen": "Vu {when}",
+      "web": "Web",
+      "thisDevice": "Cet appareil",
+      "remove": "Retirer",
+      "removeNamed": "Retirer {name}",
+      "removeTitle": "Retirer {name} ?",
+      "removeMessage": "Il sera déconnecté de vos discussions immédiatement. Vos conversations changent de clés sans lui.",
+      "removeFailed": "Impossible de retirer l'appareil. Réessayez.",
+      "empty": "Aucun appareil pour l'instant",
+      "emptyHint": "Un appareil rejoint vos discussions quand vous vous connectez à Allo ou Mention dessus.",
+      "loadFailed": "Impossible de charger vos appareils",
+      "about": "Chaque appareil où vous utilisez Allo ou Mention est un appareil de vos discussions. Retirez celui que vous ne reconnaissez pas : il ne pourra plus lire les nouveaux messages."
     }
   }
 }

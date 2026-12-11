@@ -1,18 +1,20 @@
 # Allo
 
-Encrypted messaging: Expo / React Native frontend, Express + Postgres backend, MLS-based `@allo/core` SDK. Agent: `allo`.
+Encrypted messaging: a 100% Bloom app (`packages/frontend`, web and Android) over AlloSDK's screens, Express + Postgres backend, the Rust OpenMLS engine (`packages/engine`). Agent: `allo`.
 
 ## Commands
 
 ```bash
 bun install                 # postinstall builds contracts, SDK, shared-types, core, react
-bun run dev                 # all packages (dev:frontend / dev:backend for one)
+bun run dev                 # all packages (dev:backend for one)
 bun run build               # all packages
-bun run typecheck           # backend, core, react, frontend; no emit
+bun run typecheck           # backend, core, react; no emit
 bun run test                # all packages
-bun run lint                # biome check . plus the frontend's expo lint
+bun run lint                # biome check .
 bun run lint:fix            # Biome safe fixes; `bun run format` formats
 bun run doctor:oxy          # Oxy dependency checks (also `i18n:check`)
+cd packages/frontend && bloom check && bloom test       # the app; `bloom dev web --port 8140` serves it
+cd packages/sdk/bloom && bloom check && bloom test      # AlloSDK's Bloom package (needs the engine's wasm: packages/engine/scripts/build-wasm.sh)
 ```
 
 Backend tests need a local Postgres and nothing else; see
@@ -22,20 +24,19 @@ Backend tests need a local Postgres and nothing else; see
 
 - Agent rules by area: [`docs/agent-rules/`](docs/agent-rules/), one file per topic (see Docs below).
 - Product and API docs: [`docs/index.mdx`](docs/index.mdx), [`docs/architecture.mdx`](docs/architecture.mdx), [`docs/platform/`](docs/platform/), ADRs in [`docs/adr/`](docs/adr/).
-- Screens: [`packages/frontend/ARCHITECTURE.md`](packages/frontend/ARCHITECTURE.md). Schema decisions: [`packages/backend/src/db/schema/CONVENTIONS.md`](packages/backend/src/db/schema/CONVENTIONS.md).
-- Packages: `packages/{frontend,backend,shared-types,core,react,contracts,sdk}`; workspace ids are `@allo/<name>`.
+- The app: [`docs/allo-bloom-app.md`](docs/allo-bloom-app.md) (plan and phases), [`frontend-architecture.md`](docs/agent-rules/frontend-architecture.md). Schema decisions: [`packages/backend/src/db/schema/CONVENTIONS.md`](packages/backend/src/db/schema/CONVENTIONS.md).
+- Packages: `packages/{frontend,backend,engine,shared-types,core,react,contracts,sdk}`; workspace ids are `@allo/<name>`. The app is `packages/frontend` (Bloom, `bloom.json`); AlloSDK's screens are `packages/sdk/bloom`.
 
 ## Conventions that differ from defaults
 
-- Biome is the only formatter and linter; add a new guard to `biome.jsonc`, never grow `packages/frontend/eslint.config.js` (it holds only what Biome cannot do).
-- Build UI only from Bloom (`@oxy.so/bloom/<subpath>`, icons from `@oxy.so/bloom/icons`); a missing piece is fixed in Bloom and released, never hand-built here.
-- Colours come from `useTheme().colors.*`, never literals. One `QueryClientProvider`, Allo's own (`lib/query/queryClient.ts`), above `OxyProvider`; every cache write is guarded with the account it was started for.
+- Biome is the only formatter and linter for the TypeScript; add a new guard to `biome.jsonc`. The app is Bloom: `bloom check` is its checker.
+- Build UI only from Bloom (`TopToolbar`, `Button`, surfaces, BloomUI); a screen another app could show lives once in AlloSDK (`packages/sdk/bloom`), the app only hosts it. A missing piece is fixed in Bloom (`scripts/ship.sh --wait` on Bloom's `main`), never hand-built here.
+- The theme is set once at the app's root and cascades; no literal colours, no shadows, pure flow layout, skeletons never spinners. Strings in `locales/`.
 - Row ids are `text` in two shapes (uuid v7 and 24-char hex): never validate an id against one shape. Id-shape rule: [postgres-and-drizzle](https://github.com/OxyHQ/oxy/blob/main/docs/postgres-and-drizzle.md).
 - Postgres is the only store; routes go through `db/<domain>/` repositories and never build SQL.
 - `oxy.middleware.auth()` takes a token only from a header starting with exactly `"Bearer "`.
 - First-party never asks people for permissions: this app acts for a person with `actingFor` on what oxy's first-party registry declares (oxy ADR 0066); permissions, scopes and consent are only for third parties.
-- Read `EXPO_PUBLIC_*` only as a literal `process.env.X`; Metro inlines nothing else (enforced by the Expo ESLint in `lint`).
-- Bump `packages/frontend` `version` only for a native change: it is the OTA runtime and store build number.
+- The app's version is `bloom.json`'s `app` (`version` and `build` together, versionCode = major × 1,000,000 + minor × 1,000 + patch); Android releases only by hand (`android-release.yml`), the web after the owner switches `vars.BLOOM_WEB_DEPLOY` on.
 
 ## Boundaries
 
@@ -47,7 +48,7 @@ Backend tests need a local Postgres and nothing else; see
 ## Testing
 
 - Backend change: `bun run typecheck` then the targeted `bun test` file; DB code uses the `*.realdb.test.ts` pattern (each creates its own database).
-- Frontend change: typecheck plus `jest`; navigation changes also run `__tests__/routes/navigationTargets.test.ts` because `tsc` cannot check routes.
+- App change: `bloom check` and `bloom test` in `packages/frontend`, and the Android Kotlin (`bloom build android --check-only`, under `.android-build/android-check.lock` on the owner's Mac; CI: `app-android.yml`). SDK change: the same in `packages/sdk/bloom`.
 - Done means `bun run lint`, `bun run typecheck` and `bun run test` pass. CI runs the same in `.github/workflows/ci.yml`.
 
 ## PRs and commits
@@ -63,11 +64,11 @@ Backend tests need a local Postgres and nothing else; see
 
 Moved-out rules, read before changing the area:
 
-- [`deployment.md`](docs/agent-rules/deployment.md): ECS deploy, migrations phases, boot gate, Android and OTA releases.
-- [`tooling-and-ci.md`](docs/agent-rules/tooling-and-ci.md): Biome and ESLint split, CI, why `tsc` cannot check routes.
-- [`frontend-architecture.md`](docs/agent-rules/frontend-architecture.md): Bloom-first screens and the Bloom language, harness mode, theming, React Query and its account scoping.
+- [`deployment.md`](docs/agent-rules/deployment.md): ECS deploy, migrations phases, boot gate, the web app's Worker and the Android release.
+- [`tooling-and-ci.md`](docs/agent-rules/tooling-and-ci.md): Biome, CI and the app's checks.
+- [`frontend-architecture.md`](docs/agent-rules/frontend-architecture.md): the Bloom app, a thin host over AlloSDK's screens; theming and checks.
 - [`data-storage.md`](docs/agent-rules/data-storage.md): Postgres, id shapes, creation-order caveat.
 - [`the-allo-platform.md`](docs/agent-rules/the-allo-platform.md), [`key-features.md`](docs/agent-rules/key-features.md), [`dependency-gotchas.md`](docs/agent-rules/dependency-gotchas.md).
 - Oxy-wide: [lint-and-format](https://github.com/OxyHQ/oxy/blob/main/docs/engineering/lint-and-format.md), [build-and-runtime-traps](https://github.com/OxyHQ/oxy/blob/main/docs/engineering/build-and-runtime-traps.md), [gate-writing](https://github.com/OxyHQ/oxy/blob/main/docs/engineering/gate-writing.md), [Bloom app conventions](https://github.com/OxyHQ/Bloom/blob/main/docs/app-conventions.mdx).
 
-Owner: OxyHQ (CODEOWNERS). Last reviewed: 2026-11-11.
+Owner: OxyHQ (CODEOWNERS). Last reviewed: 2026-12-11.

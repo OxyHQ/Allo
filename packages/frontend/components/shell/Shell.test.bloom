@@ -1,0 +1,9 @@
+import Shell
+
+test("the sidebar marks the chats for the inbox and a conversation, the channels for the list and a channel") {
+  #expect(alloDestination("/") == "chats")
+  #expect(alloDestination("/c/abc") == "chats")
+  #expect(alloDestination("/channels") == "channels")
+  #expect(alloDestination("/ch/oxy") == "channels")
+  #expect(alloDestination("/settings") == none)
+}

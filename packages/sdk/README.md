@@ -12,7 +12,7 @@ The root entry re-exports `/links` and the `TeamSnapshot` type.
 
 ## AlloSDK for Bloom (`bloom/`)
 
-The Bloom library other Oxy apps take as a path dependency (Mention today, Allo's own Bloom app later). Its chat
+The Bloom library other Oxy apps take as a path dependency (Mention), and Allo's own app (`packages/frontend`) hosts. Its chat
 screens are written once here and every app shows the same ones (ADR 0003, milestone 3).
 
 The rules it keeps:
@@ -25,7 +25,10 @@ The rules it keeps:
 3. **No app-specific branches**: nothing says "if Mention". What differs between hosts is an option or a callback the
    host fills (`invitation`, `onProfile`).
 4. **A small, stable public API**. The screens and the rule:
-   - `AlloInboxScreen(chat:people:onOpen:invitation:)`: the recent chats, New message, the device notices.
+   - `AlloInboxScreen(chat:people:onOpen:invitation:root:leading:)`: the recent chats, New message, the device notices; `root` and
+     `leading` for a host whose first screen it is (Allo's app: its shell's menu, no Back), as `AlloChannelsScreen` takes them.
+   - `AlloDevicesList(chat:)`: the account's devices (`AlloChat.devices()`), this one marked and each other one with Remove
+     (`AlloChat.removeDevice`), plain content for a host's settings page (Allo's Settings → Devices).
    - `AlloConversationScreen(chat:people:conversationId:onProfile:)`: the messages, the messaging bar.
    - `AlloChatsInAlloScreen(conversationId:)`: the card that says the chats are in Allo, opening Allo at once.
    - `alloChatPlaceHere()` / `alloChatPlace(web:alloInstalled:)`: where the chats go, decided once: the web

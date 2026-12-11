@@ -100,6 +100,21 @@
         "privateFailed": "无法在此设备上设置私密频道。请重试。",
         "submit": "创建频道"
       }
+    },
+    "devices": {
+      "waiting": "等待加入",
+      "lastSeen": "上次在线 {when}",
+      "web": "网页",
+      "thisDevice": "此设备",
+      "remove": "移除",
+      "removeNamed": "移除 {name}",
+      "removeTitle": "移除 {name}？",
+      "removeMessage": "它会立即退出你的聊天。你的对话会在没有它的情况下更换密钥。",
+      "removeFailed": "无法移除设备，请重试。",
+      "empty": "还没有设备",
+      "emptyHint": "在设备上登录 Allo 或 Mention 后，它就会加入你的聊天。",
+      "loadFailed": "无法加载你的设备",
+      "about": "你使用 Allo 或 Mention 的每台设备都是你聊天的设备。移除你不认识的设备：它将无法再读取新消息。"
     }
   }
 }
