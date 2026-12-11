@@ -96,3 +96,16 @@ fn the_value_is_canonical() {
         r#"[{"id":"a","app":"y","platform":"android","sign":"sign-a","transfer":"transfer-a"}]"#
     );
 }
+
+#[tokio::test]
+async fn an_account_the_log_never_published_is_not_found() {
+    let kt = Kt::new(&VRF, &SIGN).await.unwrap();
+    // Before any epoch, and after one that does not name the account.
+    assert_eq!(kt.lookup("carol").await.unwrap_err(), allo_kt::NOT_FOUND);
+    kt.publish(vec![("alice".into(), device_list_value(&[device("d1", "allo")]))])
+        .await
+        .unwrap();
+    assert_eq!(kt.lookup("carol").await.unwrap_err(), allo_kt::NOT_FOUND);
+    assert_eq!(kt.history("carol").await.unwrap_err(), allo_kt::NOT_FOUND);
+    assert!(kt.lookup("alice").await.is_ok());
+}

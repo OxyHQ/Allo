@@ -173,6 +173,14 @@ describe('Key Transparency', () => {
     );
     expect(history.epoch).toBe(after.epoch);
 
+    // An account the log never published (a person with no device yet) is not_found, never a 500: the client hands Allo a link.
+    const nobody = '0123456789abcdef01234567';
+    for (const path of [`/v1/kt/lookup/${nobody}`, `/v1/kt/history/${nobody}`]) {
+      const missing = await request(h.app).get(path).set(USER_HEADER, alice);
+      expect(missing.status).toBe(404);
+      expect(missing.body.error.code).toBe('not_found');
+    }
+
     // A fresh directory (another task, a restart) rebuilds every epoch from the tables and lands on the same root.
     const rebuilt = new KtDirectory(KT_KEYS, { db: h.db, binary: BIN });
     const again = await rebuilt.head();
