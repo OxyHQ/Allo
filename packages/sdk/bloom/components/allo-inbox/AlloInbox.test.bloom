@@ -48,6 +48,8 @@ test("a chats screen shows the skeleton while the device starts, the chats once 
   #expect(alloChatsView(AlloChatPhase.starting, holding: false) == AlloChatsView.loading)
   #expect(alloChatsView(AlloChatPhase.ready, holding: false) == AlloChatsView.ready)
   #expect(alloChatsView(AlloChatPhase.unavailable("status_404"), holding: false) == AlloChatsView.unavailable)
+  #expect(alloChatsView(AlloChatPhase.unavailable("no_app_assertion"), holding: false) == AlloChatsView.unverified)
+  #expect(alloChatsView(AlloChatPhase.unavailable("no_app_assertion"), holding: true) == AlloChatsView.ready)
 }
 
 test("chats already held stay in view while the device starts again or cannot reach Allo") {

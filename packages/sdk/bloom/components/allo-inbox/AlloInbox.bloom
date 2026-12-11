@@ -91,10 +91,13 @@ func alloBubbleTone(_ mine: Bool) -> MessageTone {
 }
 
 /// What a chats screen shows, from the device's phase: the skeleton while it starts (and before it has said anything), the
-/// chats once ready, "not available yet" when it cannot be a device now (Allo's service not there, no assertion, refused).
+/// chats once ready, "can't verify this app yet" when the app has no Oxy app assertion to prove itself with (Play Integrity
+/// not set up for it yet, or a copy not installed from the store), "not available yet" when it cannot be a device for any
+/// other reason (Allo's service not there, refused).
 public enum AlloChatsView: Equatable {
   case loading
   case ready
+  case unverified
   case unavailable
 }
 
@@ -103,8 +106,11 @@ public func alloChatsView(_ phase: AlloChatPhase, holding: Bool) -> AlloChatsVie
   switch phase {
   case .ready:
     return AlloChatsView.ready
-  case .unavailable(_):
-    return holding ? AlloChatsView.ready : AlloChatsView.unavailable
+  case .unavailable(let code):
+    if holding {
+      return AlloChatsView.ready
+    }
+    return code == "no_app_assertion" ? AlloChatsView.unverified : AlloChatsView.unavailable
   default:
     return holding ? AlloChatsView.ready : AlloChatsView.loading
   }
@@ -195,6 +201,23 @@ struct AlloChatsUnavailable: View {
   }
 }
 
+/// "Can't verify this app yet": Allo takes a device only from an app Oxy recognises (its app assertion, Play Integrity on
+/// Android), and this one could not prove itself; nothing is wrong with the person's chats. Try again asks again.
+struct AlloChatsUnverified: View {
+  let onRetry: () -> Void
+
+  var body: some View {
+    EmptyState(String(localized: "allo.chats.unverified", defaultValue: "Chats can't verify this app yet"))
+    .description(
+      String(
+        localized: "allo.chats.unverifiedHint",
+        defaultValue: "Your chats open only in an app Allo can verify, and it can't verify this one yet. They're safe, and they're in Allo.",
+      ),
+    )
+    .action(Button(String.common(.retry)).testID("allo-chats-unverified-retry").onPress { onRetry() })
+  }
+}
+
 /// The quiet invitation to get Allo, under the chats of an app that is not Allo when Allo is not installed: calls and every
 /// chat are in Allo.
 struct AlloGetInvitation: View {
@@ -220,6 +243,8 @@ struct AlloInboxList: View {
   var body: some View {
     if view == AlloChatsView.loading {
       AlloInboxSkeleton()
+    } else if view == AlloChatsView.unverified {
+      AlloChatsUnverified(onRetry: onRetry)
     } else if view == AlloChatsView.unavailable {
       AlloChatsUnavailable(onRetry: onRetry)
     } else if rows.isEmpty {
@@ -494,6 +519,8 @@ struct AlloConversationWaiting: View {
     ScrollView {
       if view == AlloChatsView.loading {
         AlloInboxSkeleton()
+      } else if view == AlloChatsView.unverified {
+        AlloChatsUnverified(onRetry: { Task { let _ = await chat.start() } })
       } else if view == AlloChatsView.unavailable {
         AlloChatsUnavailable(onRetry: { Task { let _ = await chat.start() } })
       } else {
