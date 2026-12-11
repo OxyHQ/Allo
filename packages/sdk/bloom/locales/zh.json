@@ -115,6 +115,10 @@
       "emptyHint": "在设备上登录 Allo 或 Mention 后，它就会加入你的聊天。",
       "loadFailed": "无法加载你的设备",
       "about": "你使用 Allo 或 Mention 的每台设备都是你聊天的设备。移除你不认识的设备：它将无法再读取新消息。"
+    },
+    "thread": {
+      "waiting": "等待对方加入",
+      "waitingHint": "对方打开 Mention 或 Allo 时发送"
     }
   }
 }

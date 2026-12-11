@@ -18,6 +18,7 @@ export * from './events';
 export * from './history';
 export * from './instances';
 export * from './moderation';
+export * from './pendingChats';
 export * from './presence';
 export * from './social';
 export * from './statuses';

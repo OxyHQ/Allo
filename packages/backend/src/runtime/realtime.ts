@@ -14,6 +14,7 @@ import type {
   ChannelPostEvent,
   DeviceAddedEvent,
   KtEpochEvent,
+  PendingReadyEvent,
   CallIncomingEvent,
   CallUpdatedEvent,
   HistoryOfferEvent,
@@ -34,6 +35,11 @@ export interface Realtime {
   deviceAdded(accountId: string, event: DeviceAddedEvent): void;
   /** `kt.epoch` to every socket of each account an epoch changed: its devices check their own list (ADR 0003, 3.2). */
   ktEpoch(accountIds: readonly string[], event: KtEpochEvent): void;
+  /**
+   * `pending.ready` to every socket of each sender account waiting for `recipient`'s first device: it is in the log now,
+   * and their devices deliver what they queued (deferred delivery, ADR 0003).
+   */
+  pendingReady(accountIds: readonly string[], event: PendingReadyEvent): void;
   /** `channel.post` to every socket of each follower account that has not muted the channel (ADR 0004). */
   channelPosted(accountIds: readonly string[], event: ChannelPostEvent): void;
   keyPackagesLow(instanceId: string, event: KeyPackagesLowEvent): void;
@@ -59,6 +65,7 @@ export const NOOP_REALTIME: Realtime = {
   instanceRevoked: () => undefined,
   deviceAdded: () => undefined,
   ktEpoch: () => undefined,
+  pendingReady: () => undefined,
   channelPosted: () => undefined,
   keyPackagesLow: () => undefined,
   historyOffer: () => undefined,

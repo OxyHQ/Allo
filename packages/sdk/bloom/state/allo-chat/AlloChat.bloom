@@ -59,6 +59,17 @@ public struct AlloChatHost {
   /// false (`alloChatNotifiesHere()`), so they come only from Allo. No device registers for chat push yet; the push registration
   /// reads this when it lands.
   public var notify: Bool = true
+  /// Tells `person` (an Oxy account id) that someone wrote to them while they have no chat device yet: the host's own
+  /// notification ("<name> sent you a message", Mention's). Never the text. None: nobody is told until they open Allo.
+  public var tellRecipient: ((String) async -> Void)? = none
+}
+
+/// The prefix of the local conversation a person's messages wait in while they have no device (deferred delivery).
+public let ALLO_PENDING_PREFIX = "pending:"
+
+/// Whether `conversationId` is a conversation waiting for its person's first device.
+public func alloIsPending(_ conversationId: String) -> Bool {
+  conversationId.hasPrefix(ALLO_PENDING_PREFIX)
 }
 
 /// One request to Allo's API: its method, path, query, the headers it carries and its JSON body.
@@ -300,6 +311,7 @@ public final class AlloChat {
   @ObservationIgnored var record = AlloChatRecord()
   @ObservationIgnored var starting: Task<Bool>? = none
   @ObservationIgnored var syncing = false
+  @ObservationIgnored var delivering = false
   @ObservationIgnored var syncAgain = false
   @ObservationIgnored var trustedEpoch = 0
   @ObservationIgnored var names: [String: String] = [:]
@@ -357,6 +369,7 @@ public final class AlloChat {
       self.phase = AlloChatPhase.ready
       await self.checkOwnDevices()
       await self.sync()
+      await self.deliverPending()
       return true
     } catch let failure as AlloStepError {
       self.phase = AlloChatPhase.unavailable(failure.code)
@@ -642,10 +655,17 @@ public final class AlloChat {
     do {
       try await self.trustEpoch()
       guard let theirs = try await self.lookUp(person) else {
-        return AlloSendOutcome.noDevice
+        return await self.queue(text, to: person)
       }
       if theirs.list.devices.isEmpty {
-        return AlloSendOutcome.noDevice
+        return await self.queue(text, to: person)
+      }
+      if self.record.conversations.contains(where: { $0.id == ALLO_PENDING_PREFIX + person }) {
+        // Earlier messages still wait for them: this one goes after them, in order.
+        await self.deliver(to: person)
+        if self.record.conversations.contains(where: { $0.id == ALLO_PENDING_PREFIX + person }) {
+          return await self.queue(text, to: person)
+        }
       }
       let _ = try await self.lookUp(self.host.accountId)
       let conversation = try await self.conversationReady(with: person)
@@ -658,6 +678,98 @@ public final class AlloChat {
     } catch {
       return AlloSendOutcome.failed("failed")
     }
+  }
+
+  // MARK: Deferred delivery
+
+  /// `text` to `person`, who has no device yet: kept on this device in their waiting conversation (sealed with the rest of
+  /// its state, never sent anywhere), the wait recorded on Allo with no content (`POST /v1/pending-chats`, so this device
+  /// hears when their first device is in the log), and the person told through the host. `.queued`.
+  func queue(_ text: String, to person: String) async -> AlloSendOutcome {
+    let waiting = ALLO_PENDING_PREFIX + person
+    if !self.record.conversations.contains(where: { $0.id == waiting }) {
+      self.record.conversations.append(AlloConversation(id: waiting, groupId: "", peer: person))
+    }
+    let id = "queued:" + base64URLEncoded(SecureRandom.bytes(12))
+    self.remember(AlloMessage(id: id, conversationId: waiting, sender: self.host.accountId, text: text, at: Date.now.millisecondsSince1970, pending: true), unread: false)
+    do {
+      try await self.save()
+    } catch {
+      return AlloSendOutcome.failed("store")
+    }
+    let _ = try? await self.signed("POST", "/v1/pending-chats", body: jsonObject(["recipient": String.encode(person)]))
+    if let tell = self.host.tellRecipient {
+      await tell(person)
+    }
+    return AlloSendOutcome.queued
+  }
+
+  /// Delivers what waits for every person whose first device is in the log now (`GET /v1/pending-chats/ready`): at start,
+  /// when the socket says one is (`pending.ready`) and on every reconnect, so a device that was offline delivers when it
+  /// is back. A person not ready yet keeps waiting.
+  public func deliverPending() async {
+    if self.phase != AlloChatPhase.ready || self.delivering {
+      return
+    }
+    let waiting = self.record.conversations.filter { alloIsPending($0.id) }.map { $0.peer }
+    if waiting.isEmpty {
+      return
+    }
+    self.delivering = true
+    defer { self.delivering = false }
+    var ready: [String] = []
+    do {
+      let answer = try await self.signed("GET", "/v1/pending-chats/ready")
+      ready = (answer["ready"]?.array ?? []).compactMap { $0.string }
+    } catch {
+      return
+    }
+    for person in waiting {
+      if ready.contains(person) {
+        await self.deliver(to: person)
+      }
+    }
+  }
+
+  /// Sends what waits for `person`, oldest first, into the conversation made with every verified device of both people,
+  /// each message leaving the waiting conversation as it goes; once none is left the waiting conversation goes and the wait
+  /// on Allo closes. A failure leaves the rest waiting for the next try.
+  func deliver(to person: String) async {
+    let waiting = ALLO_PENDING_PREFIX + person
+    let queued = self.record.messages.filter { $0.conversationId == waiting }
+    do {
+      try await self.trustEpoch()
+      guard let theirs = try await self.lookUp(person) else {
+        return
+      }
+      if theirs.list.devices.isEmpty {
+        return
+      }
+      let _ = try await self.lookUp(self.host.accountId)
+      let conversation = try await self.conversationReady(with: person)
+      for message in queued {
+        try await self.post(message.text, in: conversation)
+        self.record.messages = self.record.messages.filter { $0.id != message.id }
+        self.publish()
+        try await self.save()
+      }
+      self.record.conversations = self.record.conversations.filter { $0.id != waiting }
+      self.publish()
+      try await self.save()
+      let _ = try? await self.signed("DELETE", "/v1/pending-chats/\(percentEncoded(person))")
+    } catch {
+      return
+    }
+  }
+
+  /// The conversation to show for `conversationId`: a waiting one whose messages were delivered is the person's real
+  /// conversation now.
+  public func resolve(_ conversationId: String) -> String {
+    if !alloIsPending(conversationId) || self.record.conversations.contains(where: { $0.id == conversationId }) {
+      return conversationId
+    }
+    let person = String(conversationId.dropFirst(ALLO_PENDING_PREFIX.count))
+    return self.record.conversations.first(where: { $0.peer == person && !alloIsPending($0.id) })?.id ?? conversationId
   }
 
   /// Seals and posts one text message, looking up any account the engine cannot vouch for once.
@@ -694,7 +806,7 @@ public final class AlloChat {
   /// The conversation with `person` this device can seal into: held, else the server's (joined by external commit), else
   /// a new one with every verified device of both people.
   func conversationReady(with person: String) async throws -> AlloConversation {
-    if let held = self.record.conversations.first(where: { $0.peer == person }) {
+    if let held = self.record.conversations.first(where: { $0.peer == person && !alloIsPending($0.id) }) {
       return held
     }
     let listed = try await self.signed("GET", "/v1/conversations")
@@ -1225,8 +1337,15 @@ public final class AlloChat {
         Task.run { _ in await self.checkOwnDevices() }
       },
       socket.on("kt.epoch", namespace: "/v1") { _ in Task.run { _ in await self.checkOwnDevices() } },
+      // Someone this device waited for has a device in the log now: deliver what waits for them.
+      socket.on("pending.ready", namespace: "/v1") { _ in Task.run { _ in await self.deliverPending() } },
       socket.on("keypackages.low", namespace: "/v1") { _ in Task.run { _ in await self.topUpKeyPackages() } },
-      socket.onConnection(namespace: "/v1", connected: { _ in Task.run { _ in await self.sync() } }),
+      socket.onConnection(namespace: "/v1", connected: { _ in
+        Task.run { _ in
+          await self.sync()
+          await self.deliverPending()
+        }
+      }),
     ]
     return { for stop in stops { stop() } }
   }

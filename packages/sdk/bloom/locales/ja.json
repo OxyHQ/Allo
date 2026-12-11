@@ -115,6 +115,10 @@
       "emptyHint": "Allo または Mention にサインインすると、そのデバイスがチャットに参加します。",
       "loadFailed": "デバイスを読み込めませんでした",
       "about": "Allo や Mention を使うすべてのデバイスがチャットのデバイスです。心当たりのないものは削除してください。新しいメッセージを読めなくなります。"
+    },
+    "thread": {
+      "waiting": "参加を待っています",
+      "waitingHint": "Mention か Allo を開くと送信されます"
     }
   }
 }

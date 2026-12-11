@@ -115,6 +115,10 @@
       "emptyHint": "Um dispositivo junta-se às tuas conversas quando inicias sessão no Allo ou no Mention nele.",
       "loadFailed": "Não foi possível carregar os teus dispositivos",
       "about": "Cada dispositivo onde usas o Allo ou o Mention é um dispositivo das tuas conversas. Remove o que não reconheceres: deixará de poder ler mensagens novas."
+    },
+    "thread": {
+      "waiting": "À espera que se junte",
+      "waitingHint": "Será enviado quando abrir o Mention ou o Allo"
     }
   }
 }

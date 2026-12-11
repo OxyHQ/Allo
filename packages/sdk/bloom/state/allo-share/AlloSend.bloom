@@ -55,6 +55,9 @@ public enum AlloSendOutcome: Equatable {
   case sent
   /// The person has no device yet (or the API has no devices to give): hand Allo a link instead.
   case noDevice
+  /// The person has no device yet: the message waits on this device, sealed with its state, and goes on its own the moment
+  /// their first device is in the log (deferred delivery, ADR 0003). The person is told someone wrote.
+  case queued
   /// The host is not a device of the reader's chats (no assertion, signed out, refused): hand Allo a link instead.
   case unavailable
   /// The send failed (offline, refused): try again.
@@ -190,7 +193,7 @@ public final class AlloSendModel {
     for person in chosen {
       let outcome = await direct.send(text, person.id)
       switch outcome {
-      case .sent:
+      case .sent, .queued:
         sent.append(person)
       case .noDevice, .unavailable:
         handOff.append(person)

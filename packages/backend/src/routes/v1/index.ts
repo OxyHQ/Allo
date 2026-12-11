@@ -16,6 +16,7 @@ import { Router, type RequestHandler } from 'express';
 import { createInstanceRoutes } from './instances';
 import { createDeviceRoutes } from './devices';
 import { createKtRoutes } from './kt';
+import { createPendingChatRoutes } from './pendingChats';
 import type { DeviceServiceDeps } from '../../services/platform/deviceService';
 import { createKeyPackageRoutes } from './keyPackages';
 import { createConversationRoutes } from './conversations';
@@ -44,6 +45,7 @@ export function createV1Router(deps: V1RouterDeps): Router {
   router.use(createInstanceRoutes(deps));
   router.use(createDeviceRoutes(deps.devices ?? {}));
   router.use(createKtRoutes());
+  router.use(createPendingChatRoutes(deps));
   router.use(createKeyPackageRoutes(deps));
   router.use(createConversationRoutes(deps));
   router.use(createEventRoutes(deps));

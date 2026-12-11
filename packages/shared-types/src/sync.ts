@@ -15,6 +15,7 @@ import {
 import { callIncomingEventSchema, callUpdatedEventSchema } from './calls';
 import { statusPostedEventSchema } from './statuses';
 import { channelPostEventSchema } from './channels';
+import { pendingReadyEventSchema } from './pendingChats';
 import {
   accountIdSchema,
   base64Schema,
@@ -160,6 +161,7 @@ export const SERVER_TO_CLIENT_EVENTS = {
   'instance.revoked': instanceRevokedEventSchema,
   'device.added': deviceAddedEventSchema,
   'kt.epoch': ktEpochEventSchema,
+  'pending.ready': pendingReadyEventSchema,
   'channel.post': channelPostEventSchema,
   'keypackages.low': keyPackagesLowEventSchema,
   typing: typingEventSchema,
