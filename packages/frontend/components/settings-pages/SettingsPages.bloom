@@ -1,12 +1,14 @@
 // Allo's settings as BloomUI's `SettingsDialog` draws them: a dialog's pane on the web (`app/_layout.bloom`), the stack's screens on
 // Android (`app/settings/[[page]].bloom`). The pages are the Expo app's that Allo can keep today: General (the account, its language,
-// log out), Devices (AlloSDK's list of the account's devices, each other one with Remove), Privacy (online status, and Blocked).
+// log out), Chats (the upload quality of a chat's photos and videos), Devices (AlloSDK's list of the account's devices, each other
+// one with Remove), Privacy (online status, and Blocked).
 // Notifications come with the push registration of a Bloom device, and Backup with the engine's history backup
 // (docs/allo-bloom-app.md): a page for them now would be a promise the app does not keep.
 
 import AlloApp
 import AlloDevices
 import Navigation
+import OxyAccountCenter
 import OxyAccountSheet
 import OxyClient
 import OxyCore
@@ -14,6 +16,7 @@ import OxyHost
 import PrivacyKit
 import Session
 import SettingsDialog
+import UploadLevel
 
 /// The pages the list holds, signed in; signed out General alone (where Sign in is).
 @MainActor
@@ -22,8 +25,9 @@ public func alloSettingsGroups() -> [SettingsDialogGroup] {
   if !Session.shared.signedIn {
     return [SettingsDialogGroup(id: "app", title: String(localized: "settings.title", defaultValue: "Settings"), pages: [general])]
   }
+  let chats = SettingsDialogPage(id: "chats", title: String(localized: "settings.chats.title", defaultValue: "Chats"), icon: .chat3)
   return [
-    SettingsDialogGroup(id: "app", title: String(localized: "settings.title", defaultValue: "Settings"), pages: [general]),
+    SettingsDialogGroup(id: "app", title: String(localized: "settings.title", defaultValue: "Settings"), pages: [general, chats]),
     SettingsDialogGroup(
       id: "security",
       title: String(localized: "settings.groups.security", defaultValue: "Security"),
@@ -54,6 +58,8 @@ public struct SettingsPageContent: View {
   var body: some View {
     if id == "general" || !session.signedIn {
       GeneralPage()
+    } else if id == "chats" {
+      ChatsPage()
     } else if id == "devices" {
       DevicesPage()
     } else if id == "privacy" {
@@ -145,6 +151,16 @@ struct DevicesPage: View {
 }
 
 /// Privacy: the online-status switch and the way to the blocked people.
+/// Chats: the quality a chat's photos and videos are sent at (OxyServices' `UploadQualitySection`). Original carries the Plus badge
+/// and stays locked: Allo has no Plus to offer yet (`alloPlusEntitled`).
+struct ChatsPage: View {
+  private let session = Session.shared
+
+  var body: some View {
+    UploadQualitySection(setting: alloUploadQuality, account: session.account, subject: .chats, plus: alloPlusEntitled())
+  }
+}
+
 struct PrivacyPage: View {
   var body: some View {
     if let store = AlloApp.shared.privacy() {

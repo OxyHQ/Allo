@@ -46,7 +46,10 @@
       "unblockError": "Couldn't unblock. Try again.",
       "updateError": "Couldn't update your privacy settings"
     },
-    "title": "Settings"
+    "title": "Settings",
+    "chats": {
+      "title": "Chats"
+    }
   },
   "tabs": {
     "channels": "Channels",

@@ -1,0 +1,18 @@
+// The person's upload quality in Allo: OxyServices' choice (`UploadQualitySetting`), kept on the account as the `allo` app's,
+// shown in Settings → Chats. Original is for an app's Plus subscribers, and Allo has no Plus: `alloPlusEntitled` is false
+// until Oxy grants one (a product and its `plus` capability), so Original stays locked and an upload sends at most HD.
+// A chat's photos and videos will be encoded at `alloUploadLevel()` before they are sealed.
+
+import OxyAccountCenter
+
+/// The person's choice, on their account.
+public let alloUploadQuality = UploadQualitySetting(app: "allo")
+
+/// Whether the person has Allo's Plus: Allo has none today.
+public func alloPlusEntitled() -> Bool { false }
+
+/// The level a chat upload is encoded at (Original only with Allo's Plus).
+@MainActor
+public func alloUploadLevel() -> UploadQuality {
+  alloUploadQuality.effective(plus: alloPlusEntitled())
+}
