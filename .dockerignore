@@ -18,6 +18,14 @@ packages/react/*
 !packages/react/package.json
 packages/engine/*
 !packages/engine/package.json
+# The Dockerfile's `kt` stage builds allo-kt from these alone: the cargo
+# workspace manifest and lockfile, the crate and the workspace's other small
+# member. The engine's sources, its builds and its target/ stay out.
+!packages/engine/Cargo.toml
+!packages/engine/Cargo.lock
+!packages/engine/kt
+!packages/engine/xtask
+**/target
 
 # Tests never run in the image; nothing at runtime imports them.
 **/__tests__

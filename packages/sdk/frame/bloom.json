@@ -4,8 +4,9 @@
   // Allo's frame (ADR 0003, 5.3): the pages `allo.you/frame` serves, which Mention's web page frames so it can send a post
   // to people at once without ever holding a chat key (`/frame`, invisible) and show the reader's chats (`/frame/chat`, the chats
   // frame: AlloSDK's chat screens on Allo's origin). The page is AlloSDK's `AlloFramePage` (a device of the reader's chats on
-  // Allo's origin, driven over `AlloFrame`'s origin-checked line). Web only; served beside Allo's web app at the switch, with a
-  // Content Security Policy that lets only Mention's origins frame it (`frame-ancestors`). Not deployed yet.
+  // Allo's origin, driven over `AlloFrame`'s origin-checked line). Web only, built with `bloom build web --base /frame/` (its routes are
+  // `/` and `/chat[/<id>]` under that base) and served by allo.you's Worker (`packages/frontend/worker/frame.js`, deploy-frontends.yml)
+  // with a Content Security Policy that lets only Mention's origins frame it (`frame-ancestors`).
   "app": {
     "id": "you.allo.frame",
     "version": "1.0.0",

@@ -1,8 +1,0 @@
-import AlloFramePage
-
-/// `allo.you/frame` (`ALLO_FRAME_URL`): Allo's frame, listening to the page that frames it (Mention's).
-struct FrameScreen: View {
-  var body: some View {
-    AlloFramePage()
-  }
-}

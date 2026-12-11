@@ -35,8 +35,9 @@ public func alloFrameChatURL(_ conversationId: String?) -> String {
   }
   return "\(ALLO_FRAME_CHAT_URL)/\(id)"
 }
-/// The pages allowed to frame it and drive it: Mention's web origins.
-public let ALLO_FRAME_PARENTS: [String] = ["https://mention.org", "https://beta.mention.org"]
+/// The pages allowed to frame it and drive it: Mention's web origins, and Mention's dev server on the developer's own machine
+/// (port 4350). allo.you's Worker sends the same list as the frame's `frame-ancestors` (`packages/frontend/worker/frame.js`).
+public let ALLO_FRAME_PARENTS: [String] = ["https://mention.org", "https://beta.mention.org", "http://localhost:4350"]
 
 /// One message of the line, read.
 public enum AlloFrameMessage: Equatable {

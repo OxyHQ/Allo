@@ -18,6 +18,19 @@ on:
   # Releases main's head on demand, and still only once CI succeeded on a push
   # for it (`deploy-scope.sh gate` checks that, once, and refuses otherwise).
   workflow_dispatch:
+    inputs:
+      # The switch's clean cut (ADR 0003, 2.4; docs/agent-rules/deployment.md).
+      # Migration 0016 deletes the old system's rows, and every release's
+      # pre-rollout one-shot first runs `db:clean-cut --mode=gate`, which prints
+      # the dry run and refuses while 0016 is pending and those tables hold
+      # rows. `approve` is the owner's yes after reading that dry run: the same
+      # one-shot then lets the migrator delete them, before the new image rolls.
+      # A `workflow_run` release has no inputs and always gates.
+      clean_cut:
+        description: 'The clean cut of the old chat data (migration 0016): gate (default, refuses while it would delete rows), approve (delete them in this release)'
+        type: choice
+        options: [gate, approve]
+        default: gate
 
 # Un despliegue que no arranca no se ve en rojo en ninguna parte: CI queda en
 # verde, el PR queda fusionado y producción se queda atrás en silencio. Antes de
@@ -80,14 +93,16 @@ jobs:
       # packages/backend/Dockerfile copies the root manifests, every workspace
       # package.json, patches/, contracts, shared-types and the backend; the
       # `.dockerignore` and the release scripts (deploy-ecs-image.sh, the
-      # reviewed-image pin) change what is built or how it rolls out. The same
-      # set as CI's `image` filter. test-deploy-scope.sh reads this line.
+      # reviewed-image pin) change what is built or how it rolls out; the `kt`
+      # stage builds allo-kt from the engine's cargo workspace manifest and
+      # lockfile, `kt/` and `xtask/`. The same set as CI's `image` filter.
+      # test-deploy-scope.sh reads this line.
       - name: Decide whether anything the backend ships changed
         id: backend
         if: steps.gate.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          BACKEND_PATHS: '^(packages/(backend|contracts|shared-types)/|packages/[^/]+/package\.json$|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig\.json$|patches/|\.github/workflows/deploy-aws\.yml$|\.github/scripts/)|\.dockerignore$'
+          BACKEND_PATHS: '^(packages/(backend|contracts|shared-types)/|packages/[^/]+/package\.json$|packages/engine/(Cargo\.(toml|lock)$|kt/|xtask/)|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig\.json$|patches/|\.github/workflows/deploy-aws\.yml$|\.github/scripts/)|\.dockerignore$'
         run: bash .github/scripts/deploy-scope.sh target backend include "$BACKEND_PATHS" allo-release-backend-
 
   deploy:
@@ -168,6 +183,40 @@ jobs:
           # uno su propio secrets.REDIS_URL, dos tenían valores distintos y cada
           # despliegue lo cambiaba de clúster (incidente 2026-09-27). La task
           # definition de allo lo sigue LEYENDO; solo se quita la escritura.
+
+      # The Key Transparency log's two keys (ADR 0003, 3.2): 32 random bytes
+      # each, base64, made HERE once and never anywhere else, so nobody pastes
+      # or sees them. `put-parameter` WITHOUT `--overwrite` is the whole
+      # idempotence: the first release creates each one, every later release is
+      # refused with ParameterAlreadyExists and keeps it, because a new key
+      # would invalidate every epoch already signed and every client's pinned
+      # log key. Only ssm:PutParameter on /oxy/* is needed (oxy-infra
+      # terraform-uswest2/iam-github-usw2.tf, SSMPutOxyParamsUSW2); nothing reads
+      # them back. The value never reaches the command line, the log or an
+      # environment variable: it goes from /dev/urandom to a 0600 file the CLI
+      # reads (`file://`), masked in case anything ever echoed it, and the file
+      # is deleted. Not GitHub secrets either: GitHub would be a second copy.
+      - name: Create the Key Transparency keys in SSM once (never overwritten, never printed)
+        run: |
+          set -euo pipefail
+          umask 077
+          key_file="$(mktemp "$RUNNER_TEMP/kt-key.XXXXXX")"
+          trap 'rm -f "$key_file"' EXIT
+          for name in ALLO_KT_VRF_KEY ALLO_KT_SIGNING_KEY; do
+            path="/oxy/$APP/$name"
+            head -c 32 /dev/urandom | base64 | tr -d '\n' >"$key_file"
+            echo "::add-mask::$(cat "$key_file")"
+            if out="$(aws ssm put-parameter --name "$path" --type SecureString \
+                --value "file://$key_file" 2>&1 >/dev/null)"; then
+              echo "created $path"
+            elif grep -q 'ParameterAlreadyExists' <<<"$out"; then
+              echo "kept $path (it already exists; never overwritten)"
+            else
+              echo "::error::could not create $path: $(grep -o 'An error occurred ([A-Za-z]*)' <<<"$out" || echo 'unknown error')"
+              exit 1
+            fi
+            : >"$key_file"
+          done
 
       - name: Login to ECR
         uses: aws-actions/amazon-ecr-login@v2
@@ -265,8 +314,16 @@ jobs:
           # The container runs TypeScript directly (see the Dockerfile's CMD), so
           # there is no `dist/`; and this migrator refuses to run without both
           # arguments rather than guessing a target or a phase.
-          MIGRATION_TASK_COMMAND_JSON: >-
-            ["bun","run","--cwd","packages/backend","db:migrate","--target-database=allo","--phase=pre"]
+          #
+          # The switch's clean cut runs in the same one-shot, FIRST: the dry run
+          # of migration 0016, then `gate` refuses (and nothing is migrated or
+          # rolled) while 0016 is pending and would delete rows, unless this run
+          # was dispatched with `clean_cut: approve`. The command is assembled in
+          # the step below from that one validated choice.
+          CLEAN_CUT_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_cut || 'gate' }}
+          # Print the pre-rollout one-shot's log on success too, so the dry run
+          # is in this job's log whichever way it ends.
+          PRINT_ONE_SHOT_LOGS: 'true'
           # `post` runs AFTER the rollout, which is what the phase means: it
           # carries drops, renames and narrowings that the previous image cannot
           # tolerate. `0003` is the first `post` migration in this repo, so
@@ -275,9 +332,23 @@ jobs:
           POST_DEPLOY_TASK_COMMAND_JSON: >-
             ["bun","run","--cwd","packages/backend","db:migrate","--target-database=allo","--phase=post"]
         run: |
+          case "$CLEAN_CUT_MODE" in
+            gate | approve) ;;
+            *) echo "::error::clean_cut must be gate or approve, not '$CLEAN_CUT_MODE'"; exit 1 ;;
+          esac
+          export MIGRATION_TASK_COMMAND_JSON="$(jq -cn --arg mode "$CLEAN_CUT_MODE" '[
+            "sh", "-c",
+            "bun run --cwd packages/backend db:clean-cut --target-database=allo --mode=\($mode) && bun run --cwd packages/backend db:migrate --target-database=allo --phase=pre"
+          ]')"
+          echo "clean cut: $CLEAN_CUT_MODE"
+          # The Key Transparency log's keys, created by the step above. Without
+          # them the directory stays off (registration works, /v1/kt answers
+          # `unavailable`), so they are wired on every release.
           export TASK_SECRET_OVERRIDES_JSON='{
             "LIVEKIT_API_KEY":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/_shared/LIVEKIT_API_KEY",
-            "LIVEKIT_API_SECRET":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/_shared/LIVEKIT_API_SECRET"
+            "LIVEKIT_API_SECRET":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/_shared/LIVEKIT_API_SECRET",
+            "ALLO_KT_VRF_KEY":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/allo/ALLO_KT_VRF_KEY",
+            "ALLO_KT_SIGNING_KEY":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/allo/ALLO_KT_SIGNING_KEY"
           }'
           if [ "$ALLO_TURN_ENABLED" = "true" ]; then
             export TASK_SECRET_OVERRIDES_JSON="$(jq -c '. + {

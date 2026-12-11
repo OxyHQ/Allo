@@ -126,7 +126,8 @@ run 0 api=false FAKE_MARKER=$prefix$newer "FAKE_COMPARE=$(printf 'behind\n0')" \
 # The backend image's inputs, and nothing else, release it.
 for path in packages/frontend/app/index.tsx packages/core/src/x.ts packages/react/src/x.ts \
   packages/sdk/src/x.ts README.md docs/x.md .github/workflows/deploy-frontends.yml \
-  .github/workflows/ci.yml scripts/x.mjs performance-budgets.json; do
+  .github/workflows/ci.yml scripts/x.mjs performance-budgets.json \
+  packages/engine/src/api.rs packages/engine/bloom/lib/x.bloom packages/engine/tests/kt.rs; do
   run 0 backend=false FAKE_MARKER=$prefix$older "FAKE_COMPARE=$(printf 'ahead\n1\n%s' "$path")" \
     -- target backend include "$backend" $prefix
 done
@@ -138,7 +139,8 @@ for path in packages/backend/src/x.ts packages/backend/Dockerfile packages/share
   packages/contracts/src/x.ts packages/frontend/package.json packages/core/package.json \
   package.json bun.lock bunfig.toml tsconfig.json patches/expo@58.0.14.patch .dockerignore \
   .github/workflows/deploy-aws.yml .github/scripts/deploy-ecs-image.sh \
-  .github/scripts/reviewed-images.json; do
+  .github/scripts/reviewed-images.json packages/engine/Cargo.toml packages/engine/Cargo.lock \
+  packages/engine/kt/src/main.rs packages/engine/xtask/Cargo.toml; do
   run 0 backend=true FAKE_MARKER=$prefix$older \
     "FAKE_COMPARE=$(printf 'ahead\n2\npackages/frontend/app/index.tsx\n%s' "$path")" \
     -- target backend include "$backend" $prefix

@@ -26,6 +26,32 @@ with a warning (`src/runtime/migrationGate.ts`), because during the rollout the
 the other behaviour: every new task died on the pending `0005` (post), ECS
 rolled back, and the `post` one-shot never ran.
 
+**The Key Transparency directory.** The image's `kt` stage builds `allo-kt`
+(`packages/engine/kt`, on `rust:1.100.1-alpine3.23` pinned by digest) into
+`/usr/local/bin/allo-kt` (`ALLO_KT_BIN`); the server runs it as its child
+process. Its two keys, `/oxy/allo/ALLO_KT_VRF_KEY` and
+`/oxy/allo/ALLO_KT_SIGNING_KEY` (SecureString, 32 random bytes in base64), are
+created by `deploy-aws.yml` itself, once: `put-parameter` without `--overwrite`,
+the value from `/dev/urandom` through a 0600 file, never logged. A later release
+keeps them (ParameterAlreadyExists). Never rotate or overwrite them: every
+signed epoch and every client's pinned log key depends on them. The release
+wires both into the task definition (`TASK_SECRET_OVERRIDES_JSON`); without them
+the directory is off and `/v1/kt/*` answers `unavailable`.
+
+**The switch's clean cut (ADR 0003, 2.4).** Migration `0016_switch_clean_cut`
+(`pre`) deletes the old system's rows: instances, key packages, conversations
+and everything under them, history offers, backups, statuses, calls, blobs, and
+the (still empty) device directory and KT epochs. The pre-rollout one-shot runs
+`db:clean-cut --mode=gate` before the migrator: it prints the dry run (rows per
+table) and refuses while 0016 is pending and would delete rows, so the release
+stops before anything is migrated or rolled. After reading that dry run in the
+job log, the owner's yes is `Deploy to AWS` dispatched on `main` with
+`clean_cut: approve`: the same one-shot prints the counts again and the migrator
+deletes them, before the new image rolls. Once 0016 is applied every release
+passes the gate. `bun run db:clean-cut --target-database=allo --mode=report`
+is the dry run alone. Not reversible: the deleted rows are gone (only the
+owner's tests lived there).
+
 **Native apps.** `android-release.yml` (oxy's reusable workflow, on `seldon`)
 builds and releases the signed AAB + APK as `android-v<version>` whenever
 `packages/frontend` `version` has no release yet; `publish-update.yml` publishes

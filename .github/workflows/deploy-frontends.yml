@@ -16,6 +16,11 @@ on:
       - 'packages/react/**'
       - 'package.json'
       - 'bun.lock'
+      # Allo's frame (`/frame`, served from the same Worker): its Bloom app, the
+      # SDK it draws and the engine it runs.
+      - 'packages/sdk/frame/**'
+      - 'packages/sdk/bloom/**'
+      - 'packages/engine/**'
 
 # Nothing here writes to the repository; the Cloudflare credentials are secrets,
 # not the GITHUB_TOKEN.
@@ -23,7 +28,67 @@ permissions:
   contents: read
 
 jobs:
+  # Allo's frame (ADR 0003, 5.3): `packages/sdk/frame`, a web-only Bloom app,
+  # built with `--base /frame/` so its pages and files live under `/frame/` of
+  # allo.you; the Worker (`worker/frame.js`) serves its pages with a
+  # `frame-ancestors` limited to Mention's origins. Built as the Engine workflow
+  # builds it: Allo and OxyHQ/Bloom side by side (AlloSDK takes BloomUI from the
+  # Bloom checkout beside Allo's), the engine's wasm, and the compiler from
+  # Bloom's `main`, its only line.
+  frame:
+    name: Allo's frame (Bloom web build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      RUST_TOOLCHAIN: 1.100.1
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: Allo
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: OxyHQ/Bloom
+          ref: main
+          path: Bloom
+          persist-credentials: false
+      - name: Expose Allo's bun pin to setup-bun
+        run: ln -s Allo/package.json package.json
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Build the engine's wasm
+        working-directory: Allo/packages/engine
+        run: ./scripts/build-wasm.sh
+      - name: Install
+        working-directory: Allo
+        run: bun install --frozen-lockfile
+      - name: Build the Bloom compiler
+        working-directory: Bloom
+        run: |
+          cargo build -p bloomc --bins --locked --release
+          echo "$PWD/target/release" >> "$GITHUB_PATH"
+      - name: Build the frame for allo.you/frame
+        working-directory: Allo/packages/sdk/frame
+        run: |
+          bloom check
+          bloom build web --base /frame/
+          ls .bloom/dist/web | grep -E '^allo_engine_bg-.*\.wasm$'
+          grep -q '<base href="/frame/">' .bloom/dist/web/index.html
+      - uses: actions/upload-artifact@v7
+        with:
+          name: allo-frame
+          path: Allo/packages/sdk/frame/.bloom/dist/web
+          retention-days: 7
+          if-no-files-found: error
+
   deploy-frontend:
+    needs: frame
     runs-on: ubuntu-latest
     # One Worker upload at a time, in merge order. Never cancelled in progress:
     # an interrupted `wrangler deploy` can leave a half-uploaded asset set.
@@ -63,6 +128,18 @@ jobs:
       # Never upload a site whose pages load no script (Inbox, 2026-10-19).
       - name: Every exported page loads the app
         run: bun run check:web-export-html
+      # The frame's files at `/frame/` of the same assets (the Worker serves its
+      # pages from `frame/index.html`); the Expo export writes nothing there.
+      - name: Refuse an export that already has a frame folder
+        run: test ! -e packages/frontend/dist/frame
+      - uses: actions/download-artifact@v7
+        with:
+          name: allo-frame
+          path: packages/frontend/dist/frame
+      - name: The frame is in the upload
+        run: |
+          test -f packages/frontend/dist/frame/index.html
+          ls packages/frontend/dist/frame | grep -E '^allo_engine_bg-.*\.wasm$'
       # A WORKER, not a Pages project. A Pages project always serves
       # `<project>.pages.dev` with no way to turn it off, which put a second copy
       # of Allo on the internet at `allo-frontend.pages.dev` — an origin the

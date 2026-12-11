@@ -3,7 +3,7 @@
 # ADR 0003 section 2.3 (wasm <= 1.2 MB gzip, Android .so <= 3 MB per ABI).
 #
 #   engine   cargo test + clippy, the wasm build and its bench (bun), the Bloom package's
-#            `bloom check` and `bloom test` (the compiler built from OxyHQ/Bloom's `bloom`), and AlloSDK's
+#            `bloom check` and `bloom test` (the compiler built from OxyHQ/Bloom's `main`, its only line since 2026-12-11), and AlloSDK's
 #            (`packages/sdk/bloom`: AlloChat over the engine's wasm)
 #   android  liballo_engine.so for arm64-v8a, armeabi-v7a, x86_64 with the runner's NDK
 #   ios      the xcframework (device + simulator) on macOS: iOS is compiled only here
@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: OxyHQ/Bloom
-          ref: bloom
+          ref: main
           path: Bloom
           persist-credentials: false
       - name: Expose Allo's bun pin to setup-bun
@@ -97,12 +97,13 @@ jobs:
         run: |
           bloom check
           bloom test
-      - name: Allo's frame builds for the web (packages/sdk/frame)
+      - name: Allo's frame builds for the web (packages/sdk/frame), under allo.you/frame as deploy-frontends.yml builds it
         working-directory: Allo/packages/sdk/frame
         run: |
           bloom check
-          bloom build web
+          bloom build web --base /frame/
           ls .bloom/dist/web | grep -E '^allo_engine_bg-.*\.wasm$'
+          grep -q '<base href="/frame/">' .bloom/dist/web/index.html
       - name: The probe app packs the engine for the web and Android
         working-directory: Allo/packages/engine/probe
         run: |
@@ -159,7 +160,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: OxyHQ/Bloom
-          ref: bloom
+          ref: main
           path: Bloom
           persist-credentials: false
       - name: Build the Bloom compiler

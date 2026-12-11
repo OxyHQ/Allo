@@ -377,3 +377,43 @@ test('only well-formed channel paths reach the API', async () => {
     expect(asked).toEqual([]);
   }
 });
+
+// Allo's frame (`worker/frame.js`, ADR 0003, 5.3): its pages are the frame
+// build's `frame/index.html`, framable only by Mention's origins.
+
+const FRAME_PAGE =
+  '<!doctype html><html lang="en"><head><base href="/frame/"><title>Allo</title></head><body><div id="root"></div></body></html>';
+const FRAME_FILES = { '/frame/': FRAME_PAGE, '/frame/entry.js': 'export {}' };
+
+test("the frame's pages are its page, framable only by Mention's origins, never indexed", async () => {
+  for (const path of ['/frame', '/frame/', '/frame/chat', '/frame/chat/', '/frame/chat/c_01abc']) {
+    const { response, body } = await serve(path, FRAME_FILES);
+    expect(response.status).toBe(200);
+    expect(body).toBe(FRAME_PAGE);
+    expect(response.headers.get('Content-Security-Policy')).toBe(
+      'frame-ancestors https://mention.org https://beta.mention.org http://localhost:4350',
+    );
+    expect(response.headers.get('X-Robots-Tag')).toBe('noindex');
+    expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(response.headers.get('ETag')).toBeNull();
+  }
+  const head = await serve('/frame/chat', FRAME_FILES, 'HEAD');
+  expect(head.response.status).toBe(200);
+  expect(head.body).toBe('');
+});
+
+test("the frame's files are assets, and what is neither is a 404", async () => {
+  const file = await serve('/frame/entry.js', FRAME_FILES);
+  expect(file.response.status).toBe(200);
+  expect(file.body).toBe('export {}');
+  expect(file.response.headers.get('Content-Security-Policy')).toBeNull();
+  for (const path of ['/frame/missing.js', '/frame/chat/a/b', '/frame/index.html', '/framed']) {
+    const { response } = await serve(path, FRAME_FILES);
+    expect(response.status).toBe(404);
+  }
+});
+
+test('the frame build missing is a 404, not the app shell', async () => {
+  const { response } = await serve('/frame');
+  expect(response.status).toBe(404);
+});

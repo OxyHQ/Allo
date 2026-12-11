@@ -1,7 +1,9 @@
 import AlloFramePage
 
 /// `allo.you/frame/chat` and `allo.you/frame/chat/<id>` (`ALLO_FRAME_CHAT_URL`): the chats frame, AlloSDK's chat screens inside the
-/// page that frames it (Mention's `/chat`). The frame moves its own address in place and tells the page, whose address follows.
+/// page that frames it (Mention's `/chat`). The app is served under `/frame/` (`bloom build web --base /frame/`), so this route is
+/// `/chat`; the frame moves its own address in place (full addresses: the router takes the base off) and tells the page, whose
+/// address follows.
 struct ChatFrameScreen: View {
   let conversationId: String?
 

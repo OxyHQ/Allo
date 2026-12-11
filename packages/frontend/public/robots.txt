@@ -6,6 +6,7 @@ Disallow: /@
 Disallow: /c/
 Disallow: /calls
 Disallow: /dm/
+Disallow: /frame
 Disallow: /homiio-team
 Disallow: /new
 Disallow: /settings

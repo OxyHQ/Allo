@@ -681,3 +681,19 @@ Mention can only send in place once it is a device that encrypts, so the milesto
   (the API has no push registration for `/v1` devices); the registration reads it when it lands.
 - **Not yet**: a list and a conversation side by side on wide windows. Bloom's shell has a context column on the web
   (where Mention's web shows the card today) but no two-pane split for one screen on Android; it belongs in Bloom first.
+
+### 2026-12-11: the switch, prepared for production
+
+- **`allo-kt` in the backend image**: a `kt` build stage on `rust:1.100.1-alpine3.23` (pinned by index digest, re-pinned
+  under the image review rules) compiles only that crate of the engine's workspace (its manifest, lockfile, `kt/` and
+  `xtask/` are the only engine files in the context) and the runtime gets the static binary at `/usr/local/bin/allo-kt`.
+  CI's image smoke runs it as the runtime user and boots the server with test keys until the child process is up.
+- **The log's keys**: `deploy-aws.yml` creates `/oxy/allo/ALLO_KT_VRF_KEY` and `/oxy/allo/ALLO_KT_SIGNING_KEY` once,
+  inside the runner (32 bytes from `/dev/urandom`, `put-parameter` without `--overwrite`, never printed), and wires them
+  into every task definition. Nobody handles them; they are never rotated.
+- **The clean cut**: migration `0016_switch_clean_cut` (`pre`) deletes every old row; the deploy's pre-rollout one-shot
+  gates it (`db:clean-cut`: the dry run, then a refusal until the owner dispatches `clean_cut: approve`).
+  `docs/agent-rules/deployment.md` has the steps.
+- **The frame**: `packages/sdk/frame` is built with `--base /frame/` (routes `/` and `/chat[/<id>]` under it) and
+  served by allo.you's Worker (`worker/frame.js`) with `frame-ancestors https://mention.org https://beta.mention.org
+  http://localhost:4350`, the same list as `ALLO_FRAME_PARENTS`. `ALLO_FRAME_LIVE` flips once the frame is served.

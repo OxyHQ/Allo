@@ -5,11 +5,15 @@
  * - `/` is the one public page: the shell with the home head and text (`home.js`).
  * - `/ch/<handle>` and `/ch/<handle>/<postId>` are a standard channel's public
  *   pages, rendered here from the API (`channel.js`, ADR 0004).
+ * - `/frame` and `/frame/chat[/<id>]` are Allo's frame for Mention's web page,
+ *   framable only by Mention's origins (`frame.js`, ADR 0003, 5.3); its files
+ *   under `/frame/` are plain assets.
  * - A screen of the app is the shell, 200, `noindex`: all of them need sign-in.
  * - A real file (`robots.txt`, a bundle, an icon) is the assets binding's answer.
  * - Everything else is a 404 page that is not the app.
  */
 import { matchChannelPath, renderChannel } from './channel.js';
+import { isFramePage, serveFrame } from './frame.js';
 import { renderHome } from './home.js';
 
 /**
@@ -79,6 +83,8 @@ export async function serveSite(request, env) {
 
   const channel = matchChannelPath(pathname);
   if (channel) return renderChannel(request, env, channel);
+
+  if (isFramePage(pathname)) return serveFrame(request, env);
 
   if (pathname === '/') {
     const shell = await readShell(request, env);
