@@ -42,6 +42,7 @@ import { getRuntimeHealthState } from './runtime/health';
 import { createBlobBodyParser, createBlobUploadHandler } from './routes/v1/blobs';
 import { createTeamAccessRoutes } from './routes/v1/managedTeams';
 import { createV1Router } from './routes/v1';
+import { createPublicChannelRoutes, type ChannelRouteDeps } from './routes/channels';
 import type { DeviceServiceDeps } from './services/platform/deviceService';
 import { AlloHttpError, STATUS_BY_CODE } from './utils/httpErrors';
 import { logger } from './utils/logger';
@@ -89,6 +90,8 @@ export interface CreateAppDependencies {
   blobMaxBytes: number;
   /** `POST /v1/devices`'s assertion check and first-party list; Oxy's JWKS and `ALLO_DEVICE_APPLICATION_IDS` when absent. */
   devices?: DeviceServiceDeps;
+  /** Channels' account authority (ADR 0004); Oxy's `accountAccessFor` when absent. */
+  channels?: ChannelRouteDeps;
 }
 
 function healthRoutes(checkPostgres: () => Promise<boolean>): Router {
@@ -217,12 +220,19 @@ export function createApp(deps: CreateAppDependencies): Express {
   api.use('/directory', deps.api.directory);
   app.use('/api', deps.auth, api);
 
+  // Standard channels to anyone, no session (ADR 0004): allo.you's `/ch/…` pages read these.
+  app.use('/public/channels', createPublicChannelRoutes());
+
   app.get('/v1/openapi.json', (_req, res) => res.json(generateTeamOpenApi()));
   app.use('/v1/team-access', deps.serviceAuth, createTeamAccessRoutes());
   app.use(
     '/v1',
     ...(deps.v1Auth ?? [deps.auth]),
-    createV1Router({ instanceAuth: deps.instanceAuth, devices: deps.devices }),
+    createV1Router({
+      instanceAuth: deps.instanceAuth,
+      devices: deps.devices,
+      channels: deps.channels,
+    }),
   );
 
   app.get('/', (_req, res) => {

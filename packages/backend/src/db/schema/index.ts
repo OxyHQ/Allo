@@ -10,6 +10,7 @@
 
 export * from './blobs';
 export * from './calls';
+export * from './channels';
 export * from './conversations';
 export * from './deliveries';
 export * from './deviceDirectory';

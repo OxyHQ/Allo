@@ -154,7 +154,9 @@ every verified device of its admins (role `admin`) and of each approved follower
 Standard channels are public by design: the server holds their posts, reactions and followers in the clear and the
 web shows them. For private channels the server learns what it learns for a group (members, sizes, timing) plus that
 the conversation is a channel and who its admins are; it cannot read posts or reactions. A follower's device could
-send a non-reaction message of one block; every other device drops it.
+send a non-reaction message of one block; every other device drops it. MLS credentials name each leaf's account, so
+a private channel's followers see one another (WhatsApp hides its channels' followers; a private channel here is a
+group, and says so in its screen). Listed in `threat-model.md` §5.
 
 ## 8. The migration of Mention's channel (prepared, not run)
 

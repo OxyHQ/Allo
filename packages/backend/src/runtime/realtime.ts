@@ -11,6 +11,7 @@
  */
 
 import type {
+  ChannelPostEvent,
   DeviceAddedEvent,
   KtEpochEvent,
   CallIncomingEvent,
@@ -33,6 +34,8 @@ export interface Realtime {
   deviceAdded(accountId: string, event: DeviceAddedEvent): void;
   /** `kt.epoch` to every socket of each account an epoch changed: its devices check their own list (ADR 0003, 3.2). */
   ktEpoch(accountIds: readonly string[], event: KtEpochEvent): void;
+  /** `channel.post` to every socket of each follower account that has not muted the channel (ADR 0004). */
+  channelPosted(accountIds: readonly string[], event: ChannelPostEvent): void;
   keyPackagesLow(instanceId: string, event: KeyPackagesLowEvent): void;
   /** `history.offer` to the recipient instance's room: another instance of its account offered it history. */
   historyOffer(instanceId: string, event: HistoryOfferEvent): void;
@@ -56,6 +59,7 @@ export const NOOP_REALTIME: Realtime = {
   instanceRevoked: () => undefined,
   deviceAdded: () => undefined,
   ktEpoch: () => undefined,
+  channelPosted: () => undefined,
   keyPackagesLow: () => undefined,
   historyOffer: () => undefined,
   statusPosted: () => undefined,

@@ -37,6 +37,9 @@ export * from './calls';
 // Status updates: one ciphertext, a key sealed per device, 24 hours.
 export * from './statuses';
 
+// Channels: an Oxy account publishes, people follow and react (ADR 0004)
+export * from './channels';
+
 // Presence: who has a device connected, and the rules about who may ask.
 export * from './presence';
 export * from './sync';

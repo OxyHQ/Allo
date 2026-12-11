@@ -27,12 +27,15 @@ import { createBackupRoutes } from './backups';
 import { createPresenceRoutes } from './presence';
 import { createStatusRoutes } from './statuses';
 import { createCallRoutes } from './calls';
+import { createChannelRoutes, type ChannelRouteDeps } from '../channels';
 
 export interface V1RouterDeps {
   /** `requireInstance()` from `middleware/instanceAuth.ts`, or a test double. */
   instanceAuth: RequestHandler;
   /** The device registration's verifier and first-party list (tests inject them). */
   devices?: DeviceServiceDeps;
+  /** Channels' account authority (ADR 0004); Oxy when absent. */
+  channels?: ChannelRouteDeps;
 }
 
 export function createV1Router(deps: V1RouterDeps): Router {
@@ -51,5 +54,6 @@ export function createV1Router(deps: V1RouterDeps): Router {
   router.use(createPresenceRoutes(deps));
   router.use(createStatusRoutes(deps));
   router.use(createCallRoutes(deps));
+  router.use(createChannelRoutes(deps.channels));
   return router;
 }

@@ -93,7 +93,7 @@ export interface FakeInstance extends ClientInstance {
 
 export interface FakeConversation {
   id: string;
-  kind: 'dm' | 'group';
+  kind: 'dm' | 'group' | 'channel';
   appId: string;
   dmKey: string | null;
   mlsGroupId: string;

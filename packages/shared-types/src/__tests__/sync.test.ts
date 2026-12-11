@@ -108,6 +108,7 @@ describe('socket events', () => {
       [
         'call.incoming',
         'call.updated',
+        'channel.post',
         'device.added',
         'history.offer',
         'instance.approved',
@@ -166,6 +167,7 @@ describe('socket events', () => {
       'instance.revoked': (p) => void p.instanceId,
       'device.added': (p) => void p.applicationId,
       'kt.epoch': (p) => void p.epoch,
+      'channel.post': (p) => void p.postId,
       'keypackages.low': (p) => void p.available.toFixed(),
       typing: (p) => void p.ciphertext,
       presence: (p) => void p.online,

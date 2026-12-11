@@ -230,8 +230,14 @@ export async function createConversation(
         tx,
       );
       for (const accountId of request.memberAccountIds) {
+        // A channel's creation names its other admins (ADR 0004, 5); followers come later, approved.
         await upsertJoinedMember(
-          { conversationId: row.id, accountId, role: 'member', addedByAccountId: caller.accountId },
+          {
+            conversationId: row.id,
+            accountId,
+            role: request.kind === 'channel' ? 'admin' : 'member',
+            addedByAccountId: caller.accountId,
+          },
           tx,
         );
       }

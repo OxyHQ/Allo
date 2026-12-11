@@ -14,6 +14,7 @@ import {
 } from './presence';
 import { callIncomingEventSchema, callUpdatedEventSchema } from './calls';
 import { statusPostedEventSchema } from './statuses';
+import { channelPostEventSchema } from './channels';
 import {
   accountIdSchema,
   base64Schema,
@@ -159,6 +160,7 @@ export const SERVER_TO_CLIENT_EVENTS = {
   'instance.revoked': instanceRevokedEventSchema,
   'device.added': deviceAddedEventSchema,
   'kt.epoch': ktEpochEventSchema,
+  'channel.post': channelPostEventSchema,
   'keypackages.low': keyPackagesLowEventSchema,
   typing: typingEventSchema,
   presence: presenceEventSchema,

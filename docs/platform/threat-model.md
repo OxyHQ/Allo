@@ -209,6 +209,18 @@ content, identity binding to Oxy accounts, sync, or media.
   fields and chunk sizes, and the key check, which reveals nothing without
   the key. Whether the phrase was ever typed anywhere, and a wrong phrase
   being refused, are decided on the device and never reach the server.
+- Channels (ADR 0004): a **standard** channel is public and NOT end to end:
+  the server holds its name, description, posts (text and Oxy Cloud media
+  URLs), which operator wrote each post, reactions with who made them, and
+  who follows and has muted it; the web serves all but the writer, the
+  reactors and the followers. A **private** channel is a `channel`
+  conversation: on top of a group's metadata the server knows it is a
+  channel, its handle and name, who its admins are (the conversation's
+  `admin` rows), the follow requests and their approvals, and that a
+  follower's application messages are at most one block (a reaction). Its
+  posts and reactions are E2EE. Every member sees every other member's
+  account in the MLS tree (`accountId:deviceId` credentials), so a private
+  channel's followers are visible to one another.
 
 This metadata is the price of a server-relayed design and is not hidden from
 the operator. Group names are not in this list: they are E2EE messages.
