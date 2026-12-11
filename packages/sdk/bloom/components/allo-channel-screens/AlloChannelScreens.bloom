@@ -305,13 +305,14 @@ public struct AlloChannelPostView: View {
   var onSignIn: () -> Void = {}
 
   public var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
     Card {
       VStack(alignment: .leading, spacing: .sm) {
         if !post.text.isEmpty {
           Text(post.text).font(.body).selectable()
         }
         for link in alloChannelLinks(post.text) {
-          Button(link).style(.plain).linkTone(.primary).lines(1).link(link).id(link)
+          Text(link).font(.body).lineLimit(1).link(link).id(link)
         }
         for medium in post.media {
           if medium.kind == "image" {
@@ -357,9 +358,14 @@ public struct AlloChannelPostView: View {
         }
         AlloChannelReactions(channels: channels, channel: channel, post: post, onSignIn: onSignIn)
       }
+      .padding(.md)
+      .frame(width: .full)
     }
     .style(.subtle)
     .elevation(.none)
+    .frame(width: .full)
+    }
+    .padding(.horizontal, .md)
     .frame(width: .full)
     .testID("allo-channel-post-\(post.id)")
   }
@@ -618,7 +624,6 @@ public struct AlloChannelScreen: View {
     })
     .itemKey { post, _ in post.id }
     .spacing(.sm)
-    .contentMargins(.horizontal, .md)
     .headerContent(found == none ? headSkeleton() : header(found!))
     .headerFitsContent()
     .emptyState(found == none ? notFound() : empty(found!))
