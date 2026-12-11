@@ -142,13 +142,18 @@ every verified device of its admins (role `admin`) and of each approved follower
 
 - **Logic** (`state/allo-channels`): `AlloChannels`, over the host's Oxy session (`AlloPeople.fetch`-style host
   functions for Allo's API), the followed list, Discover, one channel's feed, follow, mute, react, and the admin's
-  publish, edit and delete; private channels read their posts from the host's `AlloChat` (the engine).
-- **Screens** (`components/allo-channels`): `AlloChannelsScreen` (followed + Discover), `AlloChannelScreen` (header,
+  publish, edit and delete; private channels read their posts through host functions (`AlloPrivateChannelFeed`,
+  the host's `AlloChat`), so the module never imports the engine and Mention web builds without it.
+- **Screens** (`components/allo-channel-screens`, a folder name of its own: two folders of one name are one module): `AlloChannelsScreen` (followed + Discover), `AlloChannelScreen` (header,
   follower count, Follow / Following, mute, the feed, reactions; the composer for admins), `AlloChannelComposer`.
   Bloom's bases only (Button, Surface, TopToolbar, ListItem, Avatar, Skeleton, EmptyState); pure flow layout; the theme
   is the host's; no shadows; strings in the SDK's locales.
 - **Hosts** own navigation and theme: Mention's `/channels` and `/channels/<handle>` are thin route wrappers, and so is
   the future Allo app. No app-specific branch inside the SDK; the screens load lazily.
+- **Built** (2026-12-11): the three screens and the logic, 14 `bloom test` cases over a fake host; Mention's
+  `/channels` and `/channels/<handle>` wrap them (its own channel-account management stays behind a toolbar button
+  until the Publication profile type lands). Not yet: a create form, the media picker wired in a host, and the Back
+  arrow the SDK screen shows on Mention's top-level `/channels`.
 
 ## 7. Threat model additions
 
