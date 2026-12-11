@@ -540,3 +540,24 @@ packages (about 2 KB each), which dominate its size.
   (`ALLO_KT_VRF_KEY`, `ALLO_KT_SIGNING_KEY`, 32-byte secrets in SSM, no cost) and `allo-kt` in the backend image (a Rust
   build stage, which needs a reviewed, pinned builder image under the image review rules). The image's install now
   carries `packages/engine/package.json`, which the frozen lockfile needs since the engine became a workspace.
+- CI: green on `bloom` (Engine and Bloom backend, 2026-12-11), the backend suite with the real `allo-kt` and Postgres.
+
+### 2026-12-11: phase 2, milestone 3: Mention sends directly and gets the inbox, in steps
+
+Mention can only send in place once it is a device that encrypts, so the milestone is these steps, each its own commit:
+
+1. **App assertions in Oxy's Bloom client** (OxyHQ/oxy, additive): `POST /apps/assertions` on the web (the origin is
+   the proof) and, on Android, a Play Integrity proof through a new Bloom stdlib module (`AppIntegrity`); iOS (App
+   Attest) later. Without it no Bloom app can call `POST /v1/devices`.
+2. **The engine's messaging core** (`allo-engine`, sans-I/O): request signing (the instance-signed headers of
+   `docs/platform/api-v1.md`), key package upload and claim, a 1:1 conversation with every verified device of both
+   people, send and receive through the sync API, the outbox and the electors; recipients' device lists checked with
+   `ktVerifyLookup` before encrypting to them.
+3. **AlloSDK `AlloChat`** (Bloom): register the device (`POST /v1/devices` with the assertion), keep the engine's state
+   in a `SecretVault`-wrapped store, the instance-signed socket, the device alert ("… empezó a usar tus chats") and
+   Quitar, and `send(post, to: people)`.
+4. **Mention's share sheet**: AlloSendSheet's Send goes through `AlloChat.send` at once; the link hand-off stays only
+   for a reader with no device yet.
+5. **Mention's inbox**: recent chats from the engine's conversation list, the thread and the composer, from chat
+   components moved out of GemiesSDK into BloomUI (`docs/bloom-migration.md`), then the `notify` rule.
+6. **Mention web** through the `allo.you` iframe (5.3).
