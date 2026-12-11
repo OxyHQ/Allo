@@ -14,6 +14,7 @@ on:
     paths: &paths
       - 'packages/engine/**'
       - 'packages/sdk/bloom/**'
+      - 'packages/sdk/frame/**'
       - 'bun.lock'
       - '.github/workflows/engine.yml'
   push:
@@ -96,6 +97,12 @@ jobs:
         run: |
           bloom check
           bloom test
+      - name: Allo's frame builds for the web (packages/sdk/frame)
+        working-directory: Allo/packages/sdk/frame
+        run: |
+          bloom check
+          bloom build web
+          ls .bloom/dist/web | grep -E '^allo_engine_bg-.*\.wasm$'
       - name: The probe app packs the engine for the web and Android
         working-directory: Allo/packages/engine/probe
         run: |

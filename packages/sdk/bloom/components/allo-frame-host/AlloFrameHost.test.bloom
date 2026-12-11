@@ -1,0 +1,44 @@
+import AlloFrame
+import AlloFrameHost
+import AlloFramePage
+import AlloShare
+
+@MainActor
+func frameSends() async -> [String] {
+  let frame = AlloFrameChat(accountId: "u1", authorization: { "Bearer t" })
+  frame.readyWait = 0.0
+  var out: [String] = ["\(await frame.send("hola", to: "u2") == AlloSendOutcome.unavailable)"]
+  frame.receive(alloFrameJSON(AlloFrameMessage.ready))
+  frame.answerWait = 2000.0
+  // The frame answers the first send while it waits.
+  Task {
+    try? await sleep(for: .milliseconds(100.0))
+    frame.receive(alloFrameJSON(AlloFrameMessage.sent(id: "s1", outcome: AlloSendOutcome.noDevice)))
+  }
+  out.append("\(await frame.send("hola", to: "u2") == AlloSendOutcome.noDevice)")
+  frame.answerWait = 100.0
+  out.append("\(await frame.send("otra", to: "u2") == AlloSendOutcome.failed("timeout"))")
+  return out
+}
+
+test("the app's side waits for the frame, hands each send over and takes its answer; no frame or no answer falls back") {
+  #expect(await frameSends() == ["true", "true", "true"])
+}
+
+@MainActor
+func frameDevice() async -> [String] {
+  var replies: [String] = []
+  let device = AlloFrameDevice(apiURL: "https://allo.test", oxyURL: "https://oxy.test", reply: { message, origin in
+    replies.append(origin + " " + JSON.stringify(message))
+    return true
+  })
+  // An unlisted page is not heard; a send before the reader is named is unavailable.
+  await device.handle(alloFrameJSON(AlloFrameMessage.send(id: "s1", text: "hola", to: "u2")), from: "https://evil.example")
+  await device.handle(alloFrameJSON(AlloFrameMessage.send(id: "s2", text: "hola", to: "u2")), from: "https://mention.org")
+  await device.handle(alloFrameJSON(AlloFrameMessage.initialize(accountId: "u1", token: "t")), from: "https://mention.org")
+  return [replies.joined(separator: "|"), "\(device.accountId) \(device.bearer)"]
+}
+
+test("the frame hears only Mention's pages and answers a send only once it knows the reader") {
+  #expect(await frameDevice() == ["https://mention.org {\"type\":\"allo:sent\",\"id\":\"s2\",\"outcome\":\"unavailable\"}", "u1 Bearer t"])
+}

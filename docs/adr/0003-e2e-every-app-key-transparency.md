@@ -628,3 +628,31 @@ Mention can only send in place once it is a device that encrypts, so the milesto
   (Mention's Oxy session and `OxyAccount.appAssertion()`), handed to the share sheet; on the web it gives none yet, so the
   web keeps the link until the frame (step 6). Production's API (deployed from `main`) has no `POST /v1/devices` until the
   switch, so a Mention build talking to it falls back to the link there: nothing changes for readers until then.
+
+### 2026-12-11: milestone 3, step 5: the inbox pieces, placement waiting on the owner
+
+- **AlloSDK** (`components/allo-inbox`): `AlloRecentChats` (the chats as Bloom `ListItem` rows: the other person's
+  `Avatar` and name read from Oxy once each, the last line, when, a `Badge` of what is unread; the skeleton while the
+  device starts; `EmptyState` with none), `AlloConversationThread` (Bloom `MessageBubble`s run by sender, the reader's on
+  their side, and Bloom's `Composer` as the messaging bar) and `AlloDeviceNotices` (a device that started using the
+  person's chats, with OK and Quitar), over the host's `AlloChat`. Bloom's bases only; nothing copied from GemiesSDK
+  (Bloom's `ConversationRow` recipe has no Kotlin or DOM emitter yet, so the rows are `ListItem`s).
+- **Where Mention shows them is the owner's call**: Mention's `main` has no messages entry (its destinations are Home,
+  Explore, Clips, Watch, Notifications, Live rooms, Channels, Saved, Feeds, Lists, Profile, Settings; Notifications'
+  toolbar has Private mentions). Proposal: a "Messages" button in Notifications' toolbar, beside Private mentions,
+  opening a sheet with the recent chats and a conversation (no new route or sidebar entry); or a `/messages` destination.
+  Nothing is wired until then.
+
+### 2026-12-11: milestone 3, step 6: Mention web through Allo's frame
+
+- **Bloom** (`ParentWindow`, standard library): the page side of a `WebContent` line (the parent's messages from exact
+  listed origins only, posts to one origin, never `*`; nothing framed on Android and iOS).
+- **AlloSDK**: `AlloFrame` (the line: `allo:ready`, `allo:init` with the reader and their Oxy session, `allo:send` with one
+  text and one person, `allo:sent` with only the outcome), `AlloFrameHost` (the app's invisible `WebContent` of
+  `allo.you/frame` and `AlloFrameChat.direct`: no frame ready in 4 s, or no answer, falls back to the link) and
+  `AlloFramePage` (the frame: an `AlloChat` on Allo's origin, its keys sealed there, listening only to Mention's origins,
+  its app assertion the browser's own Origin, Allo's). **`packages/sdk/frame`**, a web-only Bloom app serving the page at
+  `/frame`.
+- **Mention** (web): the share sheet mounts `MentionAlloFrame` while open and sends through the frame. Both stay off
+  until Allo serves the frame (`ALLO_FRAME_LIVE`, at the switch: Allo deploys from `main`, and the frame's hosting with a
+  `frame-ancestors` CSP for Mention's origins is part of that deploy); until then the web keeps the link.

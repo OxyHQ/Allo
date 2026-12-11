@@ -1,0 +1,116 @@
+// Allo's frame (ADR 0003, 5.3): the page `allo.you/frame` serves, which an app's web page (Mention) frames to send without ever
+// holding a chat key. It is a device of the reader's chats on Allo's origin (`AlloChat`: its engine, its keys sealed in this
+// origin's `SecretVault`), driven over `AlloFrame`'s line: it listens only to the parents `ALLO_FRAME_PARENTS` lists, takes the
+// reader and their Oxy session from `allo:init`, sends each `allo:send` and answers only the outcome. Its app assertion is the
+// browser's own: this origin is Allo's (`POST /apps/assertions`, `platform: web`), so the parent cannot claim to be Allo.
+// It draws nothing.
+
+import AlloChat
+import AlloFrame
+import AlloLinks
+import AlloShare
+
+/// The application id the frame's origin proves (Allo's).
+public let ALLO_FRAME_APPLICATION = ALLO_APP_ALLO
+
+/// Oxy's API, where the frame asks for its assertion.
+public let ALLO_FRAME_OXY_API = "https://api.oxy.so"
+
+/// The frame's state: the reader it was told, their session, and their device.
+@MainActor
+public final class AlloFrameDevice {
+  var accountId: String = ""
+  var bearer: String = ""
+  var chat: AlloChat? = none
+  let apiURL: String
+  let oxyURL: String
+  let parents: [String]
+  let reply: (JSONValue, String) -> Bool
+
+  public init(apiURL: String = ALLO_API_URL, oxyURL: String = ALLO_FRAME_OXY_API, parents: [String] = ALLO_FRAME_PARENTS, reply: (JSONValue, String) -> Bool = { message, origin in ParentWindow.post(message, to: origin) }) {
+    self.apiURL = apiURL
+    self.oxyURL = oxyURL
+    self.parents = parents
+    self.reply = reply
+  }
+
+  /// The reader's device, made for the account `allo:init` named (one per account).
+  func device(_ account: String) -> AlloChat {
+    if let held = self.chat {
+      if self.accountId == account {
+        return held
+      }
+    }
+    self.accountId = account
+    let made = AlloChat(host: AlloChatHost(
+      accountId: account,
+      apiURL: self.apiURL,
+      platform: "web",
+      deviceName: alloDeviceName(app: "Allo"),
+      authorization: { await self.header() },
+      appAssertion: { await self.assertion() },
+    ))
+    self.chat = made
+    return made
+  }
+
+  /// The reader's session as the parent last handed it.
+  func header() async -> String? {
+    self.bearer.isEmpty ? none : self.bearer
+  }
+
+  /// Oxy's assertion that this origin is Allo's: the browser's `Origin` is the proof.
+  func assertion() async -> String? {
+    if self.bearer.isEmpty {
+      return none
+    }
+    let client = HTTPClient(baseURL: URL(string: self.oxyURL)!).adding(header: "authorization", value: self.bearer)
+    let body = jsonObject(["applicationId": String.encode(ALLO_FRAME_APPLICATION), "platform": String.encode("web")])
+    do {
+      let response = try await client.send(.post, "/apps/assertions", json: body)
+      return JSON.parse(response.text)["assertion"]?.string
+    } catch {
+      return none
+    }
+  }
+
+  /// One message from a listed parent.
+  public func handle(_ data: JSONValue, from origin: String) async {
+    if !self.parents.contains(origin) {
+      return
+    }
+    switch alloFrameRead(data) {
+    case .initialize(let account, let token):
+      self.bearer = token.hasPrefix("Bearer ") ? token : "Bearer " + token
+      let _ = self.device(account)
+    case .send(let id, let text, let to):
+      guard let chat = self.chat else {
+        let _ = self.reply(alloFrameJSON(AlloFrameMessage.sent(id: id, outcome: AlloSendOutcome.unavailable)), origin)
+        return
+      }
+      let outcome = await chat.send(text, to: to)
+      let _ = self.reply(alloFrameJSON(AlloFrameMessage.sent(id: id, outcome: outcome)), origin)
+    default:
+      return
+    }
+  }
+}
+
+/// The frame's page: listens to its parent and says it is ready; draws nothing.
+public struct AlloFramePage: View {
+  @State private var device = AlloFrameDevice()
+
+  public var body: some View {
+    EmptyView()
+    .task {
+      let stop = ParentWindow.listen(allowedOrigins: ALLO_FRAME_PARENTS) { message in
+        Task { await device.handle(message.data, from: message.origin) }
+      }
+      for parent in ALLO_FRAME_PARENTS {
+        let _ = ParentWindow.post(alloFrameJSON(AlloFrameMessage.ready), to: parent)
+      }
+      defer { stop() }
+      await Task.cancellation
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://unpkg.com/@oxy.so/bloom-language-compiler/schema/bloom.schema.json",
+  "name": "AlloFrame",
+  // Allo's frame (ADR 0003, 5.3): the one page `allo.you/frame` serves, which Mention's web page frames so it can send a post
+  // to people at once without ever holding a chat key. The page is AlloSDK's `AlloFramePage` (a device of the reader's chats on
+  // Allo's origin, driven over `AlloFrame`'s origin-checked line). Web only; served beside Allo's web app at the switch, with a
+  // Content Security Policy that lets only Mention's origins frame it (`frame-ancestors`). Not deployed yet.
+  "app": {
+    "id": "you.allo.frame",
+    "version": "1.0.0",
+    "displayName": "Allo",
+    "platforms": { "web": true },
+  },
+  "dependencies": {
+    "Bloom": "3.0.0",
+    "AlloSDK": { "path": "../bloom" },
+  },
+}

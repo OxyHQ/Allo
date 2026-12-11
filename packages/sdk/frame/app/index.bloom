@@ -1,0 +1,8 @@
+import AlloFramePage
+
+/// `allo.you/frame`: Allo's frame, listening to the page that frames it (Mention's).
+struct HomeScreen: View {
+  var body: some View {
+    AlloFramePage()
+  }
+}
