@@ -78,7 +78,7 @@ jobs:
         run: |
           bloom check
           bloom build web --base /frame/
-          ls .bloom/dist/web | grep -E '^allo_engine_bg-.*\.wasm$'
+          grep -l -F '__wbg_alloengine_free' .bloom/dist/web/chunk-*.js
           grep -q '<base href="/frame/">' .bloom/dist/web/index.html
       - uses: actions/upload-artifact@v7
         with:
@@ -139,7 +139,7 @@ jobs:
       - name: The frame is in the upload
         run: |
           test -f packages/frontend/dist/frame/index.html
-          ls packages/frontend/dist/frame | grep -E '^allo_engine_bg-.*\.wasm$'
+          grep -l -F '__wbg_alloengine_free' packages/frontend/dist/frame/chunk-*.js
       # A WORKER, not a Pages project. A Pages project always serves
       # `<project>.pages.dev` with no way to turn it off, which put a second copy
       # of Allo on the internet at `allo-frontend.pages.dev` — an origin the
