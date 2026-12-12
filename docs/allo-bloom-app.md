@@ -63,7 +63,7 @@ y los límites: por allo.you no se llega a ninguna ruta de la API.
 ## Despliegue
 
 - **Web**: `deploy-web.yml` construye `packages/frontend` con `bloom build web --renderer dom --release` contra Bloom `main`, oxy
-  `bloom` y el motor en wasm de este mismo commit, y sube el Worker `allo-frontend` (allo.you). No despliega nada hasta que el
+  `main` y el motor en wasm de este mismo commit, y sube el Worker `allo-frontend` (allo.you). No despliega nada hasta que el
   dueño confirme y se ponga `vars.BLOOM_WEB_DEPLOY=true`.
 - **Android**: `android-release.yml` con el builder `bloom-native` de oxy, `you.allo.app`, firmado con `OXY_UPLOAD_*` en la
   máquina de compilación de Oxy; solo por `workflow_dispatch`. La versión sigue a la 2.2.0 de la app Expo (2.3.0, 2003000).
