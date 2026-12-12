@@ -75,7 +75,7 @@ Still to do for phase 1:
 
 | From | Reused as | Notes |
 | --- | --- | --- |
-| `Gemies/packages/native` | The app's shape (Bloom ADR 0012): `bloom.json`, `app/` routes, `components/`, `lib/`, `state/`, `locales/`, `assets/`; the Oxy session (`OxyAccount` over OxyCore/OxyHost, `OxyAccountSheet` sign-in); the shell (`AiChatShell` + `NavigationStack` tabs + drawer on BloomUI's `Sidebar`); CI (`android-kotlin-bloom.yml`, `deploy-web-beta.yml`, `native-purity.yml`), `check-bloom-against-origin.sh`, the pre-push hook and `sync-shared-checkout.sh`. | Copied as a pattern (each app owns its app), not as code. |
+| `Gemies/packages/native` | The app's shape (Bloom ADR 0012): `bloom.json`, `app/` routes, `components/`, `lib/`, `state/`, `locales/`, `assets/`; the Oxy session (`OxyAccount` over OxyCore/OxyHost, `OxyAccountSheet` sign-in); the shell (`AiChatShell` + `NavigationStack` tabs + drawer on BloomUI's `Sidebar`); CI (`android-kotlin-bloom.yml`, `deploy-web-beta.yml`, `native-purity.yml`), `check-bloom-against-origin.sh` and the pre-push hook. | Copied as a pattern (each app owns its app), not as code. |
 | `Gemies/packages/sdk/bloom`, generic parts | Conversation list rows (`gemie-sidebar`: `SidebarRow`, avatar slot, unread, typing, selection), the thread (`gemie-thread`: `ThreadBubble`, `ThreadRows`, `ThreadStatus` typing dots), `chat-timeline` (windowing, date breaks, selection, find), `chat-transcript`, `message-bubble-group`, `chat-attachments` (contact, location, poll), `composer-suggestions`, `group-welcome`, `gemie-call-body`, `exchange-presentation`, ChatKit's `Attachment`/`ChatDraft`/`ChatSelection`/`ChatMedia`/`PlainText`/`ConversationExport`, `Search`. | **Extracted, never copied** (below). |
 | `Gemies/packages/sdk/bloom`, Gemies parts | Not used: `gemie-chat` (`ChatHost` → `TurnAccess` → api.gemies.ai), ChatKit's store/turns/power/streaming, Ask Alia, gemie marks, questions, welcome deck. | |
 | `Bloom/ui` | `ChatComposer` (`PortableComposer`, `ComposerBar`, `RecordingMeter`), `ChatIndicators` (`TypingWave`), `MediaParts`, `EmojiPicker`, `ActionMenu`, `SettingsDialog`, `AvatarSelectionMark`. Bloom's built-in `MessageBubble`, `TypingBubble`, `Composer`, `ImageMessage`, `Avatar` draw on Kotlin and the DOM. | `MessageList`, `ConversationRow`, `PersonRow`, `ChatInfoPanel`, `VoiceMessage`, `VoiceRecorder`, `ReactionPicker` are spec entries with no Kotlin/DOM emitter yet: Bloom gaps to close in Bloom. |
@@ -153,9 +153,8 @@ the person signs in with Oxy, Key Transparency instead of approvals; Mention a f
 - BloomUI `AvatarSelectionMark`.
 - Mention `main`: the share sheet on Allo's grid; `check-bloom-against-origin.sh` and the Bloom workflows check out
   OxyHQ/Allo's `main` beside the app.
-- `scripts/sync-shared-checkout.sh` and `scripts/check-stale-worktree.mjs` (the same files as Bloom, Mention, Gemies
-  and oxy). The shared Allo checkout (`OxyHQ/Allo` beside the others) is on `main`, which Mention reads the SDK
-  from by path.
+- The shared Allo checkout (`OxyHQ/Allo` beside the others) is a read-only mirror of `main`, which Mention reads the SDK
+  from by path; Bloom's `scripts/update-mirrors.sh` (a LaunchAgent) fast-forwards it every minute.
 
 Other branches on OxyHQ/Allo (left as they are; Allo keeps only `main`): `autobump/oxy-packages`,
 `chore/bloom-chat-header-back-navigation`, `chore/oxy-platforms-copyright`, `codex/bloom-empty-state-coverage`,
