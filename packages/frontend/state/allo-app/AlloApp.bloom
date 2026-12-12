@@ -16,6 +16,7 @@ import OxyCore
 import OxyHost
 import PrivacyKit
 import Session
+import UploadLevel
 
 /// A post's media picker options: images and videos, several, public once picked (a standard channel is read by anyone).
 let ALLO_CHANNEL_MEDIA_PICK = OxyFilePickOptions(multiSelect: true, maxSelection: 10, disabledMimeTypes: ["audio/", "application/"], defaultVisibility: "public")
@@ -25,6 +26,39 @@ func alloChannelMedium(_ file: OxyFile) -> AlloChannelMedia {
   let kind = file.contentType.hasPrefix("image/") ? "image" : (file.contentType.hasPrefix("video/") ? "video" : "file")
   let url = kind == "image" ? (oxyImageURL(file.id, variant: "w1280") ?? "") : "https://cloud.oxy.so/\(percentEncoded(file.id))"
   return AlloChannelMedia(kind: kind, url: url, mime: file.contentType)
+}
+
+/// A chat attachment's picker options: any file, several at once (each is sealed on the device before it is uploaded).
+let ALLO_ATTACHMENT_PICK = OxyFilePickOptions(multiSelect: true, maxSelection: 10)
+
+/// The chats' photos, videos and files over the person's Oxy files (ADR 0005): Oxy's file selector handing over what was chosen
+/// (never uploading it), each photo or video encoded at the person's Allo upload quality, the sealed copy uploaded as a private,
+/// encrypted Oxy file, and read back by id. The keys never reach Oxy: AlloSDK seals and opens.
+@MainActor
+func alloAttachmentsHost(_ session: Session) -> AlloAttachmentsHost {
+  AlloAttachmentsHost(
+    picker: { done, cancel in
+      FileManagementScreen(
+        account: session.account,
+        use: .pick,
+        options: ALLO_ATTACHMENT_PICK,
+        close: { cancel() },
+        handOff: { documents in done(documents) },
+      )
+    },
+    encode: { document in
+      await alloUploadQuality.load(session.account)
+      await AlloPlus.shared.load()
+      return await encodedForUpload(document, quality: alloUploadLevel())
+    },
+    upload: { document, progress in
+      try await uploadEncryptedOxyFile(session.account, document, onProgress: progress).id
+    },
+    url: { id in await oxyFileURL(session.account, id) },
+    delete: { id in
+      let _ = try? await session.account.send(.delete, "/assets/\(percentEncoded(id))")
+    },
+  )
 }
 
 /// The accounts the reader operates, as Oxy's `GET /accounts` lists them (the reader excluded): who a channel can belong to.
@@ -56,14 +90,16 @@ public final class AlloApp {
     if let held = self.chats[account] {
       return held
     }
-    let made = AlloChat(host: AlloChatHost(
+    var host = AlloChatHost(
       accountId: account,
       platform: ALLO_DEVICE_PLATFORM,
       deviceName: alloDeviceName(app: "Allo"),
       authorization: { await session.authorization() },
       appAssertion: { await session.appAssertion() },
       clientId: alloOxyClientId,
-    ))
+    )
+    host.attachments = alloAttachmentsHost(session)
+    let made = AlloChat(host: host)
     self.chats[account] = made
     return made
   }

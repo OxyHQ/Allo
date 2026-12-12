@@ -1,8 +1,8 @@
 // The person's upload quality in Allo: OxyServices' choice (`UploadQualitySetting`), kept on the account as the `allo` app's,
 // shown in Settings → Chats, and Allo Plus, which Original needs: whether the person has it (`AlloPlus`, Allo's server's
 // `GET /api/plus`, which reads Oxy's ledger as Mention's `GET /plus/features` does) and what it gives (`alloPlusBenefits`, the
-// paywall's rows). Without Plus, Original stays locked and an upload sends at most HD. A chat's photos and videos will be encoded at
-// `alloUploadLevel()` before they are sealed: the server only ever sees sealed bytes, so this is the check that holds Original back.
+// paywall's rows). Without Plus, Original stays locked and an upload sends at most HD. A chat's photos and videos are encoded at
+// `alloUploadLevel()` before they are sealed (ADR 0005, `AlloApp`'s attachments host): the server only ever sees sealed bytes, so this is the check that holds Original back.
 
 import OxyAccountCenter
 import OxyCore
