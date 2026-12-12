@@ -58,6 +58,12 @@ AES-256-GCM, uploaded as an opaque blob under an unguessable id, and the key,
 nonce and digest travel only inside the encrypted `media` message; a
 thumbnail is a second blob under its own key, named by the same message. The
 server checks size and digest and nothing else. Section 4 of the crypto page.
+The Bloom apps (Allo, Mention's chat) send photos, videos and files the same
+way in spirit with the bytes on Oxy files: encoded at the app's upload quality,
+sealed a 1 MiB chunk at a time under a fresh AES-256-GCM key in the engine
+(`fileKey`/`fileSeal`/`fileOpen`), the ciphertext uploaded as a private,
+encrypted Oxy file of the sender's, and the key, a JPEG thumbnail and a
+BlurHash only inside the `attachment` message. [ADR 0005](./adr/0005-encrypted-attachments).
 
 **History for a new device.** A new instance is a new MLS leaf and decrypts
 live traffic from its Welcome onward; old messages reach it as an encrypted

@@ -119,6 +119,20 @@
     "thread": {
       "waiting": "等待对方加入",
       "waitingHint": "对方打开 Mention 或 Allo 时发送"
+    },
+    "attachment": {
+      "photo": "照片",
+      "video": "视频",
+      "file": "文件",
+      "play": "播放视频",
+      "playFor": "播放视频 · {duration}",
+      "saveFile": "保存 {name}",
+      "sending": "正在发送…",
+      "gone": "此附件已不可用",
+      "notOpened": "无法打开此附件",
+      "add": "附加照片、视频或文件",
+      "tooLarge": "该文件超过 100 MB。",
+      "notSent": "无法发送附件，请重试。"
     }
   }
 }

@@ -119,6 +119,20 @@
     "thread": {
       "waiting": "Waiting for them to join",
       "waitingHint": "Sends when they open Mention or Allo"
+    },
+    "attachment": {
+      "photo": "Photo",
+      "video": "Video",
+      "file": "File",
+      "play": "Play video",
+      "playFor": "Play video · {duration}",
+      "saveFile": "Save {name}",
+      "sending": "Sending…",
+      "gone": "This attachment is no longer available",
+      "notOpened": "Couldn't open this attachment",
+      "add": "Attach a photo, video or file",
+      "tooLarge": "That file is over 100 MB.",
+      "notSent": "Couldn't send the attachment. Try again."
     }
   }
 }

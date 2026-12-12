@@ -119,6 +119,20 @@
     "thread": {
       "waiting": "Katılması bekleniyor",
       "waitingHint": "Mention veya Allo'yu açtığında gönderilecek"
+    },
+    "attachment": {
+      "photo": "Fotoğraf",
+      "video": "Video",
+      "file": "Dosya",
+      "play": "Videoyu oynat",
+      "playFor": "Videoyu oynat · {duration}",
+      "saveFile": "{name} dosyasını kaydet",
+      "sending": "Gönderiliyor…",
+      "gone": "Bu ek artık kullanılamıyor",
+      "notOpened": "Bu ek açılamadı",
+      "add": "Fotoğraf, video veya dosya ekle",
+      "tooLarge": "Bu dosya 100 MB'tan büyük.",
+      "notSent": "Ek gönderilemedi. Tekrar deneyin."
     }
   }
 }

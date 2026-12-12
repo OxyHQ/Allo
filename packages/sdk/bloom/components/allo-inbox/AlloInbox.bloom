@@ -14,6 +14,7 @@
 import AlloChat
 import AlloLinks
 import AlloShare
+import FileUpload
 
 /// A skeleton row's picture.
 let ALLO_INBOX_AVATAR: Double = 44.0
@@ -58,10 +59,42 @@ public func alloLastLine(_ messages: [AlloMessage], me: String) -> String {
   guard let last = messages.last else {
     return ""
   }
+  let line = alloMessageLine(last)
   if last.sender == me {
-    return String(localized: "allo.inbox.you", defaultValue: "You") + ": " + last.text
+    return String(localized: "allo.inbox.you", defaultValue: "You") + ": " + line
   }
-  return last.text
+  return line
+}
+
+/// A message as one line: its text, or what its attachment is (and its caption).
+public func alloMessageLine(_ message: AlloMessage) -> String {
+  guard let attachment = message.attachment else {
+    return message.text
+  }
+  let what = alloAttachmentWord(attachment.kind)
+  return message.text.isEmpty ? what : what + " · " + message.text
+}
+
+/// "Photo", "Video" or "File".
+func alloAttachmentWord(_ kind: String) -> String {
+  if kind == "image" { return String(localized: "allo.attachment.photo", defaultValue: "Photo") }
+  if kind == "video" { return String(localized: "allo.attachment.video", defaultValue: "Video") }
+  return String(localized: "allo.attachment.file", defaultValue: "File")
+}
+
+/// A video's length as the bubble says it (`0:42`, `12:03`).
+public func alloDuration(_ seconds: Double) -> String {
+  let whole = Int(seconds.rounded())
+  let rest = whole % 60
+  return "\(whole / 60):" + (rest < 10 ? "0" : "") + "\(rest)"
+}
+
+/// An attachment's width over height, 1 when unknown.
+func alloAttachmentRatio(_ attachment: AlloAttachment) -> Double {
+  if attachment.width <= 0 || attachment.height <= 0 {
+    return 1.0
+  }
+  return Double(attachment.width) / Double(attachment.height)
 }
 
 /// Where a message sits in its sender's run (`MessageBubble.groupPosition`): runs break when the sender changes.
@@ -353,6 +386,7 @@ public struct AlloInboxScreen: View {
 
 /// A conversation's messages as bubbles, the reader's on their side, the newest in view.
 struct AlloThread: View {
+  let chat: AlloChat
   let messages: [AlloMessage]
   let me: String
   /// The message at the top of the view: the list reports it and takes it, so it opens at the newest.
@@ -364,8 +398,12 @@ struct AlloThread: View {
       {
         row in
         VStack(alignment: row.item.sender == me ? .trailing : .leading, spacing: .xxs) {
-          MessageBubble(alloBubbleTone(row.item.sender == me), row.item.text)
-          .groupPosition(alloBubblePosition(messages, row.index))
+          if let attachment = row.item.attachment {
+            AlloAttachmentBubble(chat: chat, message: row.item, attachment: attachment, mine: row.item.sender == me, position: alloBubblePosition(messages, row.index))
+          } else {
+            MessageBubble(alloBubbleTone(row.item.sender == me), row.item.text)
+            .groupPosition(alloBubblePosition(messages, row.index))
+          }
           // Waiting for the person's first device (deferred delivery): it goes on its own once they join.
           if row.item.pending {
             HStack(spacing: .xxs) {
@@ -387,6 +425,104 @@ struct AlloThread: View {
   }
 }
 
+/// An attachment in the thread (ADR 0005): a photo in its bubble (the thumbnail, else the BlurHash, until it is opened on its
+/// own; pressed, the viewer), a video's still with Play (pressed, it is opened and plays in place), a file as its name and size
+/// (pressed, it is opened and saved), the caption in a bubble of its own; under it how far it is on its way out or in, or why it
+/// could not be opened, with Try again.
+struct AlloAttachmentBubble: View {
+  let chat: AlloChat
+  let message: AlloMessage
+  let attachment: AlloAttachment
+  let mine: Bool
+  let position: MessagePosition
+
+  @State private var viewing: Bool = false
+  @State private var playing: Bool = false
+
+  func open() {
+    Task {
+      if attachment.kind == "file" {
+        let _ = await chat.saveAttachment(message)
+      } else if let _ = await chat.openAttachment(message) {
+        if attachment.kind == "video" { playing = true }
+        if attachment.kind == "image" { viewing = true }
+      }
+    }
+  }
+
+  var body: some View {
+    let state = chat.attachmentState(message.id)
+    let outgoing = chat.sendingProgress(message.id)
+    let local = state?.phase == "opened" ? state?.url : none
+    let preview = alloAttachmentPreview(attachment)
+    let ratio = alloAttachmentRatio(attachment)
+    VStack(alignment: mine ? .trailing : .leading, spacing: .xxs) {
+      if attachment.kind == "image" {
+        if let shown = local ?? preview {
+          MessageBubble(alloBubbleTone(mine), ImageMessage(shown, ratio))
+          .groupPosition(position)
+          .mediaFit(.bleed)
+          .label(alloAttachmentWord(attachment.kind))
+          .onPress { if local != none { viewing = true } else { open() } }
+          .fullScreenCover($viewing, Gallery([GalleryMedia(uri: local ?? shown, previewUri: preview, alt: message.text.isEmpty ? none : message.text, aspectRatio: ratio)]))
+        } else {
+          Skeleton("box").aspectRatio(ratio).frame(width: .full)
+        }
+      } else if attachment.kind == "video" {
+        if playing, let address = local, let url = URL.parse(address) {
+          Video(url: url).aspectRatio(ratio).frame(width: .full)
+        } else {
+          if let still = preview {
+            MessageBubble(alloBubbleTone(mine), ImageMessage(still, ratio))
+            .groupPosition(position)
+            .mediaFit(.bleed)
+            .onPress { open() }
+          }
+          Button(Icon(.play), Text(attachment.duration > 0.0 ? String(localized: "allo.attachment.playFor", args: ["duration": alloDuration(attachment.duration)], defaultValue: "Play video · {duration}") : String(localized: "allo.attachment.play", defaultValue: "Play video")))
+          .style(.subtle)
+          .size(.sm)
+          .loading(state?.phase == "opening")
+          .onPress { open() }
+        }
+      } else {
+        Button(Icon(.attachment), Text(attachment.name + " · " + formatFileSize(attachment.plain)))
+        .style(.subtle)
+        .size(.sm)
+        .loading(state?.phase == "opening")
+        .label(String(localized: "allo.attachment.saveFile", args: ["name": attachment.name], defaultValue: "Save {name}"))
+        .onPress { open() }
+      }
+      if !message.text.isEmpty {
+        MessageBubble(alloBubbleTone(mine), message.text).groupPosition(position)
+      }
+      if let progress = outgoing {
+        HStack(alignment: .center, spacing: .xs) {
+          Text(String(localized: "allo.attachment.sending", defaultValue: "Sending…")).font(.caption2).foreground(.muted)
+          ProgressBar(progress, 1.0).grow()
+        }
+        .frame(width: .full)
+      } else if state?.phase == "opening" && attachment.kind != "file" {
+        ProgressBar(state?.progress ?? 0.0, 1.0).frame(width: .full)
+      } else if state?.phase == "failed" || state?.phase == "gone" {
+        HStack(alignment: .center, spacing: .xs) {
+          Text(state?.phase == "gone" ? String(localized: "allo.attachment.gone", defaultValue: "This attachment is no longer available") : String(localized: "allo.attachment.notOpened", defaultValue: "Couldn't open this attachment"))
+          .font(.caption2)
+          .foreground(.destructive)
+          if state?.phase == "failed" {
+            Button(String.common(.retry)).style(.plain).size(.sm).onPress { open() }
+          }
+        }
+      }
+    }
+    // A photo opens by itself once its bubble is on screen (its own, sent from here, is already opened when it was sent).
+    .task(id: message.id) {
+      if attachment.kind == "image" && outgoing == none && state == none && !message.id.hasPrefix("sending:") {
+        let _ = await chat.openAttachment(message)
+      }
+    }
+  }
+}
+
 /// The messaging bar: Bloom's Composer, a line saying so when a send failed.
 struct AlloMessageBar: View {
   let chat: AlloChat
@@ -395,6 +531,26 @@ struct AlloMessageBar: View {
   @State private var draft: String = ""
   @State private var sending: Bool = false
   @State private var failed: Bool = false
+  @State private var picking: Bool = false
+  /// Why the last attachment did not go, empty when it went.
+  @State private var attachFailed: String = ""
+
+  /// The documents the host's picker handed over, sent one by one, each in its own message; the picker's copies released after.
+  func attach(_ documents: [PickedDocument]) {
+    picking = false
+    attachFailed = ""
+    Task {
+      for document in documents {
+        let outcome = await chat.sendAttachment(document, in: conversationId)
+        document.release()
+        if outcome == AlloSendOutcome.failed("too_large") {
+          attachFailed = String(localized: "allo.attachment.tooLarge", defaultValue: "That file is over 100 MB.")
+        } else if outcome != AlloSendOutcome.sent {
+          attachFailed = String(localized: "allo.attachment.notSent", defaultValue: "Couldn't send the attachment. Try again.")
+        }
+      }
+    }
+  }
 
   func send() {
     let text = draft.trimmed()
@@ -417,20 +573,50 @@ struct AlloMessageBar: View {
       if failed {
         Text(String(localized: "allo.send.notSent", defaultValue: "Couldn't send. Try again.")).font(.caption1).foreground(.destructive)
       }
-      Composer(
-        $draft,
-        {
-          layout: "chat",
-          placeholder: String(localized: "allo.send.message", defaultValue: "Write a message…"),
-          maxLines: 4,
-          busy: sending,
-          onSubmit: { _ in send() },
-        },
-      )
+      if !attachFailed.isEmpty {
+        Text(attachFailed).font(.caption1).foreground(.destructive)
+      }
+      if chat.canAttach && !alloIsPending(conversationId) {
+        Composer(
+          $draft,
+          {
+            layout: "chat",
+            placeholder: String(localized: "allo.send.message", defaultValue: "Write a message…"),
+            maxLines: 4,
+            busy: sending,
+            accessoryLabel: String(localized: "allo.attachment.add", defaultValue: "Attach a photo, video or file"),
+            onAccessory: { picking = true },
+            onSubmit: { _ in send() },
+          },
+        )
+      } else {
+        Composer(
+          $draft,
+          {
+            layout: "chat",
+            placeholder: String(localized: "allo.send.message", defaultValue: "Write a message…"),
+            maxLines: 4,
+            busy: sending,
+            onSubmit: { _ in send() },
+          },
+        )
+      }
     }
     .padding(.horizontal, .md)
     .padding(.bottom, .sm)
     .frame(width: .full)
+    .sheet(
+      picking && chat.canAttach,
+      {
+        BottomSheet {
+          if let picker = chat.attachmentPicker {
+            picker({ documents in attach(documents) }, { picking = false })
+          }
+        }
+        .label(String(localized: "allo.attachment.add", defaultValue: "Attach a photo, video or file"))
+      },
+      { onDismiss: { picking = false } },
+    )
   }
 }
 
@@ -524,7 +710,7 @@ struct AlloConversationLive: View {
   var body: some View {
     VStack(alignment: .leading, spacing: .none) {
       AlloDeviceNotices(chat: chat)
-      AlloThread(messages: chat.thread(conversationId), me: chat.accountId).grow()
+      AlloThread(chat: chat, messages: chat.thread(conversationId), me: chat.accountId).grow()
     }
     .frame(width: .full)
     .grow()
@@ -532,6 +718,8 @@ struct AlloConversationLive: View {
     .bottomToolbar(AlloMessageBar(chat: chat, conversationId: conversationId), { placement: "overlay", scrollEdge: "none", keyboard: "follow" })
     .replacesBottomBar(true)
     .task {
+      // The opened attachments live while the conversation is in front, and go with it.
+      defer { chat.releaseAttachments() }
       if !(await chat.start()) { return }
       let stop = chat.listen()
       defer { stop() }

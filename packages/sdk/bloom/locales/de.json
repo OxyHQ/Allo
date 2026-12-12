@@ -119,6 +119,20 @@
     "thread": {
       "waiting": "Wartet auf die Person",
       "waitingHint": "Wird gesendet, sobald Mention oder Allo geöffnet wird"
+    },
+    "attachment": {
+      "photo": "Foto",
+      "video": "Video",
+      "file": "Datei",
+      "play": "Video abspielen",
+      "playFor": "Video abspielen · {duration}",
+      "saveFile": "{name} speichern",
+      "sending": "Wird gesendet…",
+      "gone": "Dieser Anhang ist nicht mehr verfügbar",
+      "notOpened": "Dieser Anhang konnte nicht geöffnet werden",
+      "add": "Foto, Video oder Datei anhängen",
+      "tooLarge": "Diese Datei ist größer als 100 MB.",
+      "notSent": "Der Anhang konnte nicht gesendet werden. Versuche es erneut."
     }
   }
 }

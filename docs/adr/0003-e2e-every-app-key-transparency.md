@@ -778,3 +778,10 @@ Mention can only send in place once it is a device that encrypts, so the milesto
 - **What it gives up**: an Android client can claim to be a first-party app it is not; with the person's session it gets
   only what a session thief gets, the alerted device (9).
 
+
+### 2026-12-12: photos, videos and files (ADR 0005)
+
+- **Owner decision**: attachments use Oxy files as every Oxy app does (the same picker and upload), with end-to-end
+  encryption on top. 8.5's choice between an Allo bucket and Oxy files is settled for the Bloom path: Oxy files, the
+  ciphertext a private, encrypted file of the sender's. The wire format, the chunked cipher, the limits and what each
+  server learns are [ADR 0005](./0005-encrypted-attachments.md).

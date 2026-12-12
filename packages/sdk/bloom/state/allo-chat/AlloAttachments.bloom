@@ -1,0 +1,496 @@
+// A chat's photos, videos and files, end to end (ADR 0005): what an `attachment` message carries and how `AlloChat` sends
+// and opens one.
+//
+// Sending: the host's picker hands a document over without uploading it; the host encodes it at its upload quality; the
+// SDK makes a small JPEG thumbnail and a BlurHash of it, seals it a chunk at a time under a fresh key (the engine's
+// `fileKey`/`fileSeal`, AES-256-GCM, STREAM nonces) into a file the app owns (`FileWriter`), the host uploads that
+// ciphertext to its Oxy files (private, encrypted), and the message names the file with its key. Only ciphertext leaves
+// the device; the key, the real name, the type, the size, the thumbnail and the BlurHash travel only inside the MLS message.
+//
+// Opening: the ciphertext is fetched into a file the app owns (`FileBytes.fetch` of the host's URL for the file), opened
+// chunk by chunk (`fileOpen`) into another, and that one is what an `Image`, a `Video` or a save reads. The conversation
+// holds the opened copies (`ALLO_ATTACHMENTS_KEPT` at most, the oldest released first) and `releaseAttachments()` lets
+// them all go when it closes.
+
+import AlloShare
+import MlsEngine
+
+/// The plaintext of one sealed chunk (1 MiB): one engine call each, never a whole file in one string.
+public let ALLO_ATTACHMENT_CHUNK = 1048576
+/// The most an attachment may be once encoded (100 MiB).
+public let ALLO_ATTACHMENT_MAX_BYTES = 104857600
+/// What each sealed chunk adds (the AES-GCM tag).
+public let ALLO_ATTACHMENT_TAG = 16
+/// A thumbnail's longer side, in pixels, and the most of it the message carries (base64 characters).
+public let ALLO_ATTACHMENT_THUMB_SIDE = 240
+public let ALLO_ATTACHMENT_THUMB_MAX = 49152
+/// A caption's longest.
+public let ALLO_ATTACHMENT_CAPTION_MAX = 4096
+/// Opened attachments a device keeps at once; the oldest is released first.
+public let ALLO_ATTACHMENTS_KEPT = 24
+
+/// One attachment as its message names it (ADR 0005, 3). `size` is the ciphertext's length, `plain` the plaintext's.
+public struct AlloAttachment: Codable, Equatable {
+  /// The Oxy file of the ciphertext.
+  public let id: String
+  /// Its 32-byte key, base64.
+  public let key: String
+  public let chunk: Int
+  public let size: Int
+  public let plain: Int
+  /// `image`, `video` or `file`.
+  public let kind: String
+  public let mime: String
+  public let name: String
+  public var width: Int = 0
+  public var height: Int = 0
+  /// Seconds; 0 when unknown or not a video.
+  public var duration: Double = 0.0
+  /// A JPEG, base64; empty when there is none.
+  public var thumb: String = ""
+  public var blurhash: String = ""
+}
+
+/// What the host hands the SDK for attachments: its Oxy files, its picker and its upload quality, with the person's session.
+public struct AlloAttachmentsHost {
+  /// The host's file picker (Oxy's `FileManagementScreen` in its hand-off mode) as a view the SDK places in its sheet: it calls
+  /// the first function with the documents the person chose, on the device and never uploaded, or the second when they leave.
+  public let picker: (([PickedDocument]) -> Void, () -> Void) -> View
+  /// A picked document encoded at the host's upload quality (a photo or a video; anything else as it is).
+  public let encode: (PickedDocument) async -> PickedDocument
+  /// The sealed file (a local file of ciphertext) uploaded to the person's Oxy files as private and encrypted: its id. The
+  /// function hears how far the upload is, 0 to 1.
+  public let upload: (PickedDocument, (Double) -> Void) async throws -> String
+  /// A URL that serves the Oxy file `id`'s bytes to the reader, none when it cannot be had (gone, refused).
+  public let url: (String) async -> String?
+  /// Deletes the reader's own Oxy file `id` (an upload whose message could not be sent).
+  public let delete: (String) async -> Void
+
+  public init(
+    picker: (([PickedDocument]) -> Void, () -> Void) -> View,
+    encode: (PickedDocument) async -> PickedDocument,
+    upload: (PickedDocument, (Double) -> Void) async throws -> String,
+    url: (String) async -> String?,
+    delete: (String) async -> Void,
+  ) {
+    self.picker = picker
+    self.encode = encode
+    self.upload = upload
+    self.url = url
+    self.delete = delete
+  }
+}
+
+/// Where an attachment's opening is: `opening` (fetching and opening it, `progress` 0 to 1), `opened` (`url` is the local copy),
+/// `failed` (it could not be fetched or did not open: try again) or `gone` (its file is no longer there).
+public struct AlloAttachmentState: Equatable {
+  public let phase: String
+  public var progress: Double = 0.0
+  public var url: String = ""
+}
+
+/// `image`, `video` or `file`, from a MIME type.
+public func alloAttachmentKind(_ mime: String) -> String {
+  let lower = mime.lowercased()
+  if lower.hasPrefix("image/") { return "image" }
+  if lower.hasPrefix("video/") { return "video" }
+  return "file"
+}
+
+/// How many chunks a plaintext of `plain` bytes is sealed in (an empty file is one empty chunk).
+public func alloChunkCount(plain: Int, chunk: Int) -> Int {
+  if plain <= 0 || chunk <= 0 {
+    return 1
+  }
+  return (plain + chunk - 1) / chunk
+}
+
+/// The ciphertext's length for a plaintext of `plain` bytes.
+public func alloSealedSize(plain: Int, chunk: Int) -> Int {
+  plain + ALLO_ATTACHMENT_TAG * alloChunkCount(plain: plain, chunk: chunk)
+}
+
+/// The application message of an attachment (`t: "attachment"`, ADR 0005, 3), as the JSON the engine seals.
+public func alloAttachmentBody(_ attachment: AlloAttachment, caption: String = "") -> String {
+  var file: [String: JSONValue] = [
+    "id": String.encode(attachment.id),
+    "key": String.encode(attachment.key),
+    "chunk": Int.encode(attachment.chunk),
+    "size": Int.encode(attachment.size),
+    "plain": Int.encode(attachment.plain),
+    "kind": String.encode(attachment.kind),
+    "mime": String.encode(attachment.mime),
+    "name": String.encode(attachment.name),
+    "width": Int.encode(attachment.width),
+    "height": Int.encode(attachment.height),
+    "duration": Double.encode(attachment.duration),
+  ]
+  if !attachment.thumb.isEmpty {
+    file["thumb"] = String.encode(attachment.thumb)
+  }
+  if !attachment.blurhash.isEmpty {
+    file["blurhash"] = String.encode(attachment.blurhash)
+  }
+  var message: [String: JSONValue] = ["v": Int.encode(1), "t": String.encode("attachment"), "file": jsonObject(file)]
+  if !caption.isEmpty {
+    message["body"] = String.encode(caption)
+  }
+  return JSON.stringify(jsonObject(message))
+}
+
+/// The attachment an application message names, none when it is no attachment or its numbers do not agree (a forged or
+/// broken message is shown as nothing to open, never trusted).
+public func alloAttachmentOf(_ message: JSONValue) -> AlloAttachment? {
+  if message["t"]?.string != "attachment" {
+    return none
+  }
+  guard let file = message["file"] else {
+    return none
+  }
+  let id = file["id"]?.string ?? ""
+  let key = file["key"]?.string ?? ""
+  let chunk = file["chunk"]?.int ?? 0
+  let size = file["size"]?.int ?? -1
+  let plain = file["plain"]?.int ?? -1
+  let kind = file["kind"]?.string ?? ""
+  let mime = file["mime"]?.string ?? ""
+  let name = file["name"]?.string ?? ""
+  if id.isEmpty || id.count > 128 || key.count != 44 {
+    return none
+  }
+  if chunk < 1024 || chunk > 8388608 || plain < 0 || plain > ALLO_ATTACHMENT_MAX_BYTES {
+    return none
+  }
+  if size != alloSealedSize(plain: plain, chunk: chunk) {
+    return none
+  }
+  if kind != "image" && kind != "video" && kind != "file" {
+    return none
+  }
+  if mime.count > 255 || name.count > 255 {
+    return none
+  }
+  let thumb = file["thumb"]?.string ?? ""
+  let blurhash = file["blurhash"]?.string ?? ""
+  return AlloAttachment(
+    id: id,
+    key: key,
+    chunk: chunk,
+    size: size,
+    plain: plain,
+    kind: kind,
+    mime: mime,
+    name: name,
+    width: max(0, file["width"]?.int ?? 0),
+    height: max(0, file["height"]?.int ?? 0),
+    duration: max(0.0, file["duration"]?.number ?? 0.0),
+    thumb: thumb.count <= ALLO_ATTACHMENT_THUMB_MAX ? thumb : "",
+    blurhash: blurhash.count <= 64 ? blurhash : "",
+  )
+}
+
+/// A message's caption: its `body`, at most `ALLO_ATTACHMENT_CAPTION_MAX` characters.
+public func alloAttachmentCaption(_ message: JSONValue) -> String {
+  let body = message["body"]?.string ?? ""
+  return body.count <= ALLO_ATTACHMENT_CAPTION_MAX ? body : body.prefix(ALLO_ATTACHMENT_CAPTION_MAX)
+}
+
+/// The base64 of a `data:` URL (`data:image/jpeg;base64,…`), empty when it is none.
+public func alloDataURLBase64(_ dataURL: String) -> String {
+  let parts = dataURL.components(separatedBy: "base64,")
+  if parts.count < 2 || !dataURL.hasPrefix("data:") {
+    return ""
+  }
+  return parts[1]
+}
+
+/// What a bubble shows for an attachment before (or instead of) its opened copy: the thumbnail, else the BlurHash's picture,
+/// else none.
+public func alloAttachmentPreview(_ attachment: AlloAttachment) -> String? {
+  if !attachment.thumb.isEmpty {
+    return "data:image/jpeg;base64," + attachment.thumb
+  }
+  if !attachment.blurhash.isEmpty {
+    return BlurHash.image(attachment.blurhash)
+  }
+  return none
+}
+
+/// An opened attachment's local copy, held until released.
+struct AlloOpenedFile {
+  let id: String
+  let document: PickedDocument
+}
+
+/// A neutral name for a sealed file: what Oxy files and its type filter see instead of the real one.
+func alloSealedName() -> String {
+  "allo-" + SecureRandom.hex(byteCount: 12) + ".bin"
+}
+
+extension AlloChat {
+  /// Whether the host lets this device send attachments.
+  public var canAttach: Bool {
+    self.host.attachments != none
+  }
+
+  /// The host's picker, as `AlloAttachmentsHost.picker` (none: text only).
+  public var attachmentPicker: ((([PickedDocument]) -> Void, () -> Void) -> View)? {
+    self.host.attachments?.picker
+  }
+
+  /// Sends `document` (picked on the device, not uploaded) in a conversation this device is in, as an end-to-end encrypted
+  /// attachment: encoded at the host's quality, previewed, sealed, uploaded, then named in its message. A pending bubble shows
+  /// it meanwhile (`sending[id]`, 0 to 1). `.failed("too_large")` over `ALLO_ATTACHMENT_MAX_BYTES`, `.failed("waiting")` in a
+  /// conversation still waiting for its person's first device. The picked document is the host's to release.
+  public func sendAttachment(_ document: PickedDocument, in conversationId: String, caption: String = "") async -> AlloSendOutcome {
+    guard let attachments = self.host.attachments else {
+      return AlloSendOutcome.failed("unavailable")
+    }
+    if alloIsPending(conversationId) {
+      return AlloSendOutcome.failed("waiting")
+    }
+    guard let held = self.record.conversations.first(where: { $0.id == conversationId }) else {
+      return AlloSendOutcome.failed("not_found")
+    }
+    if !(await self.start()) {
+      return AlloSendOutcome.unavailable
+    }
+    let echo = "sending:" + SecureRandom.hex(byteCount: 12)
+    var encoded = document
+    var sealed: PickedDocument? = none
+    var uploaded = ""
+    do {
+      encoded = await attachments.encode(document)
+      let plain = try await self.attachmentSize(encoded)
+      if plain > ALLO_ATTACHMENT_MAX_BYTES {
+        self.dropEncoded(encoded, document)
+        return AlloSendOutcome.failed("too_large")
+      }
+      var attachment = await self.describe(encoded, plain: plain)
+      self.sending[echo] = 0.0
+      self.remember(AlloMessage(id: echo, conversationId: conversationId, sender: self.host.accountId, text: caption, at: Date.now.millisecondsSince1970, attachment: attachment), unread: false)
+      let made = try await self.seal(encoded, plain: plain, progress: { done in self.sending[echo] = done * 0.2 })
+      sealed = made.0
+      attachment = AlloAttachment(id: "", key: made.1, chunk: ALLO_ATTACHMENT_CHUNK, size: alloSealedSize(plain: plain, chunk: ALLO_ATTACHMENT_CHUNK), plain: plain, kind: attachment.kind, mime: attachment.mime, name: attachment.name, width: attachment.width, height: attachment.height, duration: attachment.duration, thumb: attachment.thumb, blurhash: attachment.blurhash)
+      uploaded = try await attachments.upload(made.0, { done in self.sending[echo] = 0.2 + done * 0.75 })
+      made.0.release()
+      sealed = none
+      self.dropEncoded(encoded, document)
+      encoded = document
+      let named = AlloAttachment(id: uploaded, key: attachment.key, chunk: attachment.chunk, size: attachment.size, plain: plain, kind: attachment.kind, mime: attachment.mime, name: attachment.name, width: attachment.width, height: attachment.height, duration: attachment.duration, thumb: attachment.thumb, blurhash: attachment.blurhash)
+      try await self.trustEpoch()
+      let _ = try await self.lookUp(held.peer)
+      let _ = try await self.lookUp(self.host.accountId)
+      let conversation = try await self.conversationReady(with: held.peer)
+      let id = try await self.postSealed(alloAttachmentBody(named, caption: caption), in: conversation)
+      // Sent: the file is the message's now, whatever happens after.
+      uploaded = ""
+      self.forget(echo)
+      self.remember(AlloMessage(id: id, conversationId: conversation.id, sender: self.host.accountId, text: caption, at: Date.now.millisecondsSince1970, attachment: named), unread: false)
+      try await self.save()
+      return AlloSendOutcome.sent
+    } catch let failure as MlsEngineError {
+      await self.abandon(echo, sealed: sealed, uploaded: uploaded, encoded: encoded, document: document)
+      return AlloSendOutcome.failed(failure.code)
+    } catch let failure as AlloStepError {
+      await self.abandon(echo, sealed: sealed, uploaded: uploaded, encoded: encoded, document: document)
+      return AlloSendOutcome.failed(failure.code)
+    } catch {
+      await self.abandon(echo, sealed: sealed, uploaded: uploaded, encoded: encoded, document: document)
+      return AlloSendOutcome.failed("failed")
+    }
+  }
+
+  /// An encoded copy the host made, released once sealed (the picked document is the host's).
+  func dropEncoded(_ encoded: PickedDocument, _ document: PickedDocument) {
+    if encoded.url != document.url {
+      encoded.release()
+    }
+  }
+
+  /// A send that failed leaves nothing behind: no pending bubble, no sealed file, no uploaded file.
+  func abandon(_ echo: String, sealed: PickedDocument?, uploaded: String, encoded: PickedDocument, document: PickedDocument) async {
+    self.forget(echo)
+    sealed?.release()
+    self.dropEncoded(encoded, document)
+    if let attachments = self.host.attachments, !uploaded.isEmpty {
+      await attachments.delete(uploaded)
+    }
+  }
+
+  /// Drops a local message (a pending attachment's bubble).
+  func forget(_ id: String) {
+    self.sending.removeValue(forKey: id)
+    self.record.messages = self.record.messages.filter { $0.id != id }
+    self.publish()
+  }
+
+  /// The encoded document's size in bytes.
+  func attachmentSize(_ document: PickedDocument) async throws -> Int {
+    if let size = document.size {
+      return size
+    }
+    return try await FileBytes.size(of: document.url)
+  }
+
+  /// What the message says of a document besides its key: kind, type, name, dimensions, duration, thumbnail, BlurHash.
+  func describe(_ document: PickedDocument, plain: Int) async -> AlloAttachment {
+    let mime = document.mimeType ?? "application/octet-stream"
+    let kind = alloAttachmentKind(mime)
+    var width = 0
+    var height = 0
+    var duration = 0.0
+    var still: URL? = none
+    if kind == "image" {
+      if let size = try? await ImageManipulator.size(of: document.url) {
+        width = size.width
+        height = size.height
+      }
+      still = document.url
+    }
+    if kind == "video" {
+      if let metadata = await VideoProbe.metadata(of: document.url) {
+        width = metadata.width
+        height = metadata.height
+        duration = metadata.duration
+      }
+      still = (await MediaRender.probe(document.url, video: true))?.thumbnail
+    }
+    var thumb = ""
+    var blurhash = ""
+    if let source = still {
+      let dataURL = await FileData.dataURL(of: source, mimeType: kind == "image" ? mime : none, maxSide: ALLO_ATTACHMENT_THUMB_SIDE, quality: 0.55) ?? ""
+      let base64 = alloDataURLBase64(dataURL)
+      if !base64.isEmpty && base64.count <= ALLO_ATTACHMENT_THUMB_MAX && dataURL.hasPrefix("data:image/jpeg") {
+        thumb = base64
+        if let url = URL.parse(dataURL) {
+          blurhash = (try? await BlurHash.encode(url)) ?? ""
+        }
+      }
+    }
+    let name = document.name.count <= 255 ? document.name : document.name.suffix(255)
+    return AlloAttachment(id: "", key: "", chunk: ALLO_ATTACHMENT_CHUNK, size: 0, plain: plain, kind: kind, mime: mime.count <= 255 ? mime : "application/octet-stream", name: name, width: width, height: height, duration: duration, thumb: thumb, blurhash: blurhash)
+  }
+
+  /// The document sealed a chunk at a time under a fresh key into a file the app owns: that file and the key.
+  func seal(_ document: PickedDocument, plain: Int, progress: (Double) -> Void) async throws -> (PickedDocument, String) {
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    let key = try await engine.fileKey()
+    let writer = try await FileWriter.create(name: alloSealedName(), mimeType: "application/octet-stream")
+    let count = alloChunkCount(plain: plain, chunk: ALLO_ATTACHMENT_CHUNK)
+    do {
+      for index in 0..<count {
+        let slice = try await FileBytes.read(document.url, offset: index * ALLO_ATTACHMENT_CHUNK, length: ALLO_ATTACHMENT_CHUNK)
+        let sealedChunk = try await engine.fileSeal(key: key, index: index, last: index == count - 1, plaintext: slice)
+        try await writer.append(sealedChunk)
+        progress(Double(index + 1) / Double(count))
+      }
+      return (try await writer.finish(), key)
+    } catch {
+      await writer.discard()
+      throw error
+    }
+  }
+
+  /// Where the message `id`'s attachment is in its way out (0 to 1), none when it is not on its way.
+  public func sendingProgress(_ id: String) -> Double? {
+    self.sending[id]
+  }
+
+  /// Where the message `id`'s attachment is in its opening, none before it was asked for.
+  public func attachmentState(_ id: String) -> AlloAttachmentState? {
+    self.openings[id]
+  }
+
+  /// Opens the attachment of `message` into a file the app owns (fetched, opened chunk by chunk, the ciphertext copy released at
+  /// once), kept with the conversation's other opened ones: its local URL, none when it could not (`attachmentState` says why).
+  public func openAttachment(_ message: AlloMessage) async -> String? {
+    guard let attachment = message.attachment, let attachments = self.host.attachments else {
+      return none
+    }
+    if let held = self.openings[message.id] {
+      if held.phase == "opened" {
+        return held.url
+      }
+      if held.phase == "opening" {
+        return none
+      }
+    }
+    guard let engine = self.engine else {
+      return none
+    }
+    self.openings[message.id] = AlloAttachmentState(phase: "opening")
+    guard let address = await attachments.url(attachment.id), let source = URL.parse(address) else {
+      self.openings[message.id] = AlloAttachmentState(phase: "gone")
+      return none
+    }
+    var cipher: PickedDocument? = none
+    var writer: FileWriter? = none
+    do {
+      let fetched = try await FileBytes.fetch(source, name: alloSealedName(), mimeType: "application/octet-stream", onProgress: { received in
+        self.openings[message.id] = AlloAttachmentState(phase: "opening", progress: 0.7 * Double(received) / Double(max(1, attachment.size)))
+      })
+      cipher = fetched
+      if try await FileBytes.size(of: fetched.url) != attachment.size {
+        throw AlloStepError(code: "size")
+      }
+      let made = try await FileWriter.create(name: attachment.name, mimeType: attachment.mime)
+      writer = made
+      let count = alloChunkCount(plain: attachment.plain, chunk: attachment.chunk)
+      let step = attachment.chunk + ALLO_ATTACHMENT_TAG
+      for index in 0..<count {
+        let slice = try await FileBytes.read(fetched.url, offset: index * step, length: step)
+        let opened = try await engine.fileOpen(key: attachment.key, index: index, last: index == count - 1, ciphertext: slice)
+        try await made.append(opened)
+        self.openings[message.id] = AlloAttachmentState(phase: "opening", progress: 0.7 + 0.3 * Double(index + 1) / Double(count))
+      }
+      fetched.release()
+      cipher = none
+      let done = try await made.finish()
+      self.keepOpened(message.id, done)
+      return done.url.absoluteString
+    } catch {
+      cipher?.release()
+      if let unfinished = writer {
+        await unfinished.discard()
+      }
+      self.openings[message.id] = AlloAttachmentState(phase: "failed")
+      return none
+    }
+  }
+
+  /// Keeps an opened copy, releasing the oldest past `ALLO_ATTACHMENTS_KEPT`.
+  func keepOpened(_ id: String, _ document: PickedDocument) {
+    self.openedFiles = self.openedFiles.filter { $0.id != id } + [AlloOpenedFile(id: id, document: document)]
+    self.openings[id] = AlloAttachmentState(phase: "opened", progress: 1.0, url: document.url.absoluteString)
+    while self.openedFiles.count > ALLO_ATTACHMENTS_KEPT {
+      let oldest = self.openedFiles[0]
+      oldest.document.release()
+      self.openings.removeValue(forKey: oldest.id)
+      self.openedFiles = self.openedFiles.filter { $0.id != oldest.id }
+    }
+  }
+
+  /// Saves the opened attachment of `message` as a file the person keeps (opened first when it is not): false when it could not
+  /// be opened or the person backed out.
+  public func saveAttachment(_ message: AlloMessage) async -> Bool {
+    guard let attachment = message.attachment else {
+      return false
+    }
+    guard let local = await self.openAttachment(message), let url = URL.parse(local) else {
+      return false
+    }
+    return (try? await FileBytes.save(url, name: attachment.name, mimeType: attachment.mime)) ?? false
+  }
+
+  /// Lets every opened copy go (the conversation closed).
+  public func releaseAttachments() {
+    for held in self.openedFiles {
+      held.document.release()
+      self.openings.removeValue(forKey: held.id)
+    }
+    self.openedFiles = []
+  }
+}

@@ -629,6 +629,36 @@ public struct MlsEngine: Equatable {
     let _ = try await self.json("restoreSealed", ["storageKey": String.encode(storageKey), "sealed": String.encode(sealed)])
   }
 
+  /// A fresh 32-byte key (base64) for one attachment (ADR 0005). It travels only inside the MLS message that names the
+  /// file.
+  public func fileKey() async throws -> String {
+    (try await self.json("fileKey")).string ?? ""
+  }
+
+  /// Chunk `index` of an attachment (base64, at most 8 MiB) sealed under its `key`: AES-256-GCM, the index and whether
+  /// it is the `last` chunk in the nonce. The sealed chunk is 16 bytes longer.
+  public func fileSeal(key: String, index: Int, last: Bool, plaintext: String) async throws -> String {
+    let fields: [String: JSONValue] = [
+      "key": String.encode(key),
+      "index": Int.encode(index),
+      "last": Bool.encode(last),
+      "plaintext": String.encode(plaintext),
+    ]
+    return (try await self.json("fileSeal", fields)).string ?? ""
+  }
+
+  /// A sealed chunk opened back to its plaintext (base64): `decrypt` when the key is not the file's, a byte changed, the
+  /// chunk is out of place, or `last` is not how it was sealed.
+  public func fileOpen(key: String, index: Int, last: Bool, ciphertext: String) async throws -> String {
+    let fields: [String: JSONValue] = [
+      "key": String.encode(key),
+      "index": Int.encode(index),
+      "last": Bool.encode(last),
+      "ciphertext": String.encode(ciphertext),
+    ]
+    return (try await self.json("fileOpen", fields)).string ?? ""
+  }
+
   /// Frees the engine.
   public func close() async throws {
     let _ = try await transportFree(self.handle)

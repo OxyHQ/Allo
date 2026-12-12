@@ -46,6 +46,9 @@
 //! | `channelAdmins` | `groupId`, `admins`, optional `key` | the commit event to post (an admin's) |
 //! | `channelInfo` | `groupId` | `{channelId, admins, admin, dropped}` or `null` |
 //! | `restoreSealed` | `storageKey`, `sealed` | `null`: this session's engine is now the sealed one (`decrypt` when it does not open) |
+//! | `fileKey` | | a fresh 32-byte file key (base64), for one attachment (ADR 0005) |
+//! | `fileSeal` | `key`, `index`, `last`, `plaintext` (one chunk, at most 8 MiB) | the sealed chunk (base64): `plaintext + 16` bytes |
+//! | `fileOpen` | `key`, `index`, `last`, `ciphertext` (one sealed chunk) | the chunk's plaintext (base64), or `decrypt` |
 //!
 //! `unverified` errors carry `accounts`: the accounts whose devices to look up in Key Transparency before trying again.
 //!
@@ -56,6 +59,7 @@ use serde_json::{json, Map, Value};
 
 use crate::directory::Directory;
 use crate::engine::{Admission, Engine, EngineError, IdentityInfo, Leaf, Processed};
+use crate::file;
 use crate::messaging;
 
 /// An engine behind the JSON boundary.
@@ -130,6 +134,12 @@ fn number(req: &Map<String, Value>, name: &str) -> Result<u64, EngineError> {
     field(req, name)?
         .as_u64()
         .ok_or_else(|| bad(&format!("`{name}` is not a whole number")))
+}
+
+fn flag(req: &Map<String, Value>, name: &str) -> Result<bool, EngineError> {
+    field(req, name)?
+        .as_bool()
+        .ok_or_else(|| bad(&format!("`{name}` is not a boolean")))
 }
 
 fn b64(bytes: &[u8]) -> Value {
@@ -474,6 +484,19 @@ impl Session {
                 let extra = admission(req)?;
                 messaging::open(e, group_id.as_deref(), field(req, "event")?, extra.as_ref())
             }
+            "fileKey" => Ok(b64(&file::new_key()?)),
+            "fileSeal" => Ok(b64(&file::seal_chunk(
+                &bytes(req, "key")?,
+                number(req, "index")?,
+                flag(req, "last")?,
+                &bytes(req, "plaintext")?,
+            )?)),
+            "fileOpen" => Ok(b64(&file::open_chunk(
+                &bytes(req, "key")?,
+                number(req, "index")?,
+                flag(req, "last")?,
+                &bytes(req, "ciphertext")?,
+            )?)),
             other => Err(bad(&format!("unknown op `{other}`"))),
         }
     }

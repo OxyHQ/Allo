@@ -119,6 +119,20 @@
     "thread": {
       "waiting": "Esperant que s'hi uneixi",
       "waitingHint": "S'enviarà quan obri Mention o Allo"
+    },
+    "attachment": {
+      "photo": "Foto",
+      "video": "Vídeo",
+      "file": "Fitxer",
+      "play": "Reprodueix el vídeo",
+      "playFor": "Reprodueix el vídeo · {duration}",
+      "saveFile": "Desa {name}",
+      "sending": "S'està enviant…",
+      "gone": "Aquest adjunt ja no està disponible",
+      "notOpened": "No s'ha pogut obrir aquest adjunt",
+      "add": "Adjunta una foto, un vídeo o un fitxer",
+      "tooLarge": "Aquest fitxer passa de 100 MB.",
+      "notSent": "No s'ha pogut enviar l'adjunt. Torna-ho a provar."
     }
   }
 }
