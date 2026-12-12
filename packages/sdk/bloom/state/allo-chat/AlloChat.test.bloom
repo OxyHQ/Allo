@@ -44,6 +44,8 @@ final class FakeConversation {
   var groupInfo: String = ""
   /// Active leaves: instance id → account id.
   var leaves: [String: String] = [:]
+  /// Members for whom it is a message request (`inbox: "request"`).
+  var requests: [String] = []
 
   init(id: String, groupId: String, members: [String]) {
     self.id = id
@@ -57,7 +59,7 @@ final class FakeConversation {
       "kind": String.encode(self.kind),
       "mlsGroupId": String.encode(self.groupId),
       "epoch": Int.encode(self.epoch),
-      "members": values(self.members.map { jsonObject(["accountId": String.encode($0)]) }),
+      "members": values(self.members.map { jsonObject(["accountId": String.encode($0), "inbox": String.encode(self.requests.contains($0) ? "request" : "accepted")]) }),
     ])
   }
 }
@@ -80,6 +82,12 @@ final class FakeAllo {
   var hidden: [String] = []
   /// Open waits (`sender->recipient`), as `POST /v1/pending-chats` keeps them, with no content.
   var pending: [String] = []
+  /// Accounts whose chat settings land a new chat in their Requests, and accounts that take no chat (`not_accepted`).
+  var requestsFor: [String] = []
+  var refuses: [String] = []
+  /// "Who can message you", by account (`/api/profile/settings`), and the Requests count `/api/chat-privacy/requests` says.
+  var whoCanMessage: [String: String] = [:]
+  var waitingCount = 0
 
   init() {
     for id in ["a-mention", "a-allo", "b-allo", "a-new"] {
@@ -129,6 +137,27 @@ final class FakeAllo {
         return fail(404, "not_found")
       }
       return reply(200, found)
+    }
+    if path.hasPrefix("/api/") {
+      let account = (request.headers["authorization"] ?? "").replacingOccurrences(of: "Bearer token-", with: "")
+      if path == "/api/chat-privacy/requests" {
+        return reply(200, jsonObject(["data": jsonObject(["count": Int.encode(self.waitingCount)])]))
+      }
+      if path.hasPrefix("/api/chat-privacy/accepts/") {
+        let person = path.replacingOccurrences(of: "/api/chat-privacy/accepts/", with: "")
+        if self.refuses.contains(person) {
+          return reply(200, jsonObject(["data": jsonObject(["accepts": Bool.encode(false), "reason": String.encode("nobody")])]))
+        }
+        return reply(200, jsonObject(["data": jsonObject(["accepts": Bool.encode(true), "inbox": String.encode(self.requestsFor.contains(person) ? "request" : "accepted")])]))
+      }
+      if path == "/api/profile/settings" && request.method == "PUT" {
+        let value = request.body?["privacy"]?["whoCanMessage"]?.string ?? ""
+        if ["everyone", "following", "nobody"].contains(value) {
+          self.whoCanMessage[account] = value
+        }
+      }
+      let setting = self.whoCanMessage[account] ?? "everyone"
+      return reply(200, jsonObject(["data": jsonObject(["privacy": jsonObject(["whoCanMessage": String.encode(setting)])])]))
     }
     if path == "/v1/devices" {
       let clientId = request.body?["clientId"]?.string ?? ""
@@ -184,10 +213,14 @@ final class FakeAllo {
       if request.body?.object?.keys.count != 1 || recipient.isEmpty {
         return fail(400, "validation_failed")
       }
+      if self.refuses.contains(recipient) {
+        return fail(403, "not_accepted")
+      }
       if !self.pending.contains("\(account)->\(recipient)") {
         self.pending.append("\(account)->\(recipient)")
       }
-      return reply(201, jsonObject(["recipient": String.encode(recipient), "createdAt": String.encode("2026-12-11T10:00:00.000Z")]))
+      let inbox = self.requestsFor.contains(recipient) ? "request" : "accepted"
+      return reply(201, jsonObject(["recipient": String.encode(recipient), "createdAt": String.encode("2026-12-11T10:00:00.000Z"), "inbox": String.encode(inbox)]))
     }
     if path == "/v1/pending-chats/ready" {
       let ready = self.pending.filter { $0.hasPrefix(account + "->") }.map { String($0.dropFirst(account.count + 2)) }.filter { !self.hidden.contains($0) }
@@ -219,7 +252,11 @@ final class FakeAllo {
       if let held = self.conversations.first(where: { $0.members.contains(peer) && $0.members.contains(account) }) {
         return reply(200, jsonObject(["conversation": held.summary(), "created": Bool.encode(false)]))
       }
+      if self.refuses.contains(peer) {
+        return fail(403, "not_accepted")
+      }
       let conversation = FakeConversation(id: "conv\(self.conversations.count + 1)", groupId: request.body?["mlsGroupId"]?.string ?? "", members: [account, peer])
+      conversation.requests = self.requestsFor.contains(peer) ? [peer] : []
       conversation.leaves[me] = account
       if let first = request.body?["initialCommit"] {
         conversation.epoch = 1
@@ -239,6 +276,16 @@ final class FakeAllo {
       let base = "/v1/conversations/\(conversation.id)"
       if path == base {
         return reply(200, jsonObject(["conversation": conversation.summary()]))
+      }
+      if path == base + "/accept" {
+        conversation.requests = conversation.requests.filter { $0 != account }
+        return reply(200, jsonObject(["conversation": conversation.summary()]))
+      }
+      if path == base + "/leave" {
+        conversation.members = conversation.members.filter { $0 != account }
+        conversation.requests = conversation.requests.filter { $0 != account }
+        conversation.leaves = conversation.leaves.filter { $0.value != account }
+        return AlloReply(status: 204, text: "")
       }
       if path == base + "/group-info" {
         if request.method == "PUT" {
@@ -732,4 +779,131 @@ func brokenAttachmentSkipped() async -> [String] {
 
 test("an attachment that does not add up is skipped in silence, and nothing after it is held up") {
   #expect(await brokenAttachmentSkipped() == ["sent", "hola", "still here"])
+}
+
+
+@MainActor
+func messageRequests() async -> [String] {
+  let server = FakeAllo()
+  server.requestsFor = ["bob"]
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.requests.alice")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.requests.bob")
+  var out: [String] = []
+  out.append("\(await bob.start()) \(await mention.start())")
+  // Nobody to name yet: an account's id starts a new conversation.
+  out.append("\(mention.conversation(named: "bob") == none)")
+  // Alice is someone Bob does not follow: her chat lands in his Requests, not his chats.
+  out.append(outcomeName(await mention.send("hola", to: "bob")))
+  await bob.sync()
+  out.append("inbox \(bob.inbox.count) requests \(bob.requests.count) " + bob.thread(bob.requests.first?.id ?? "").map { $0.text }.joined("|"))
+  // Either id names it: the conversation's own, and (Allo's `/c/:id`) the other person's account.
+  let made = mention.conversations.first?.id ?? "-"
+  out.append("\(mention.conversation(named: "bob")?.id == made) \(mention.conversation(named: made)?.peer ?? "-")")
+  // Accept moves it to his chats, on the server and here.
+  let id = bob.requests.first?.id ?? ""
+  out.append("\(await bob.accept(id)) inbox \(bob.inbox.count) requests \(bob.requests.count) server \(server.conversations.first?.requests.count ?? -1)")
+  return out
+}
+
+test("a chat from someone the reader does not follow lands in the Requests, and Accept moves it to the chats") {
+  #expect(await messageRequests() == ["true true", "true", "sent", "inbox 0 requests 1 hola", "true bob", "true inbox 1 requests 0 server 0"])
+}
+
+@MainActor
+func requestSettledElsewhere() async -> [String] {
+  let server = FakeAllo()
+  server.requestsFor = ["bob"]
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.elsewhere.alice")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.elsewhere.bob")
+  var out: [String] = []
+  let _ = await bob.start()
+  let _ = await mention.start()
+  let _ = await mention.send("hola", to: "bob")
+  await bob.sync()
+  // Accepted on another of Bob's devices: this one learns it when it reads the conversations again.
+  if let held = server.conversations.first {
+    held.requests = []
+  }
+  await bob.refreshRequests()
+  out.append("requests \(bob.requests.count) inbox \(bob.inbox.count)")
+  // Delete: Bob leaves it, and it goes from his device with its messages.
+  if let held = server.conversations.first {
+    held.requests = ["bob"]
+  }
+  await bob.refreshRequests()
+  let id = bob.requests.first?.id ?? ""
+  out.append("\(await bob.deleteRequest(id)) \(bob.conversations.count) \(bob.thread(id).count) \(server.conversations.first?.members.joined(",") ?? "-")")
+  return out
+}
+
+test("a request accepted on another device moves here too, and Delete leaves it and takes it off the device") {
+  #expect(await requestSettledElsewhere() == ["requests 0 inbox 1", "true 0 0 alice"])
+}
+
+@MainActor
+func refusedAndQuiet() async -> [String] {
+  let server = FakeAllo()
+  server.hidden = ["bob", "carol"]
+  server.refuses = ["carol"]
+  server.requestsFor = ["bob"]
+  var told: [String] = []
+  let host = AlloChatHost(
+    accountId: "alice",
+    apiURL: "https://allo.test",
+    platform: "web",
+    deviceName: "Mention en web",
+    authorization: { "Bearer token-alice" },
+    appAssertion: { "assertion-a-mention" },
+    tellRecipient: { person in told.append(person) },
+  )
+  let mention = AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.refused.alice"), fixedKey: seed("a-mention"))
+  var out: [String] = []
+  // Carol takes no chat from Alice: refused, nothing kept, nobody told.
+  out.append(outcomeName(await mention.send("hola", to: "carol")))
+  out.append("\(mention.conversations.count) \(server.pending.joined(","))")
+  // Bob has no device and does not follow Alice: it waits for him as a request, and he is not told (no notification).
+  out.append(outcomeName(await mention.send("hola", to: "bob")))
+  out.append("\(server.pending.joined(",")) told \(told.count)")
+  return out
+}
+
+test("a chat the person's settings refuse is not kept or told, and a waiting request is not told") {
+  #expect(await refusedAndQuiet() == ["failed not_accepted", "0 ", "queued", "alice->bob told 0"])
+}
+
+@MainActor
+func chatSettingsReads() async -> [String] {
+  let server = FakeAllo()
+  server.refuses = ["carol"]
+  server.requestsFor = ["bob"]
+  server.waitingCount = 3
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.settings.alice")
+  var out: [String] = []
+  // None of these needs the device: the Oxy session alone.
+  out.append("\(mention.phase == AlloChatPhase.idle) \(await mention.requestsWaiting() ?? -1)")
+  out.append("\(await mention.acceptance(of: "bob") == AlloAcceptance.accepts(request: true)) \(await mention.acceptance(of: "carol") == AlloAcceptance.closed)")
+  out.append((await mention.whoCanMessage())?.rawValue ?? "-")
+  out.append((await mention.setWhoCanMessage(AlloWhoCanMessage.following))?.rawValue ?? "-")
+  out.append((await mention.whoCanMessage())?.rawValue ?? "-")
+  return out
+}
+
+test("the chat settings, a person's acceptance and the Requests count are read with the session alone") {
+  #expect(await chatSettingsReads() == ["true 3", "true true", "everyone", "following", "following"])
+}
+
+test("a summary says the other person and whether it is a request to the reader") {
+  let summary = JSON.parse("{\"members\":[{\"accountId\":\"me\",\"inbox\":\"request\"},{\"accountId\":\"ana\",\"inbox\":\"accepted\"}]}")
+  #expect(alloDirectMember(summary, me: "me") == AlloDirectMember(peer: "ana", request: true))
+  // A server older than message requests says nothing: not a request.
+  let older = JSON.parse("{\"members\":[{\"accountId\":\"me\"},{\"accountId\":\"ana\"}]}")
+  #expect(alloDirectMember(older, me: "me") == AlloDirectMember(peer: "ana", request: false))
+}
+
+test("an acceptance answer reads as where the chat lands, a block, or closed") {
+  #expect(alloAcceptance(JSON.parse("{\"accepts\":true,\"inbox\":\"accepted\"}")) == AlloAcceptance.accepts(request: false))
+  #expect(alloAcceptance(JSON.parse("{\"accepts\":false,\"reason\":\"blocked\"}")) == AlloAcceptance.blocked)
+  #expect(alloAcceptance(JSON.parse("{\"accepts\":false,\"reason\":\"following\"}")) == AlloAcceptance.closed)
+  #expect(alloAcceptance(JSON.parse("{}")) == none)
+  #expect(alloRefused("not_accepted") && alloRefused("forbidden") && !alloRefused("unreachable"))
 }

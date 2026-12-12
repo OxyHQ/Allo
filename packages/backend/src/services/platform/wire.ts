@@ -188,6 +188,7 @@ export function toConversationSummary(
       role: member.role,
       state: member.state,
       joinedAt: iso(member.joinedAt),
+      inbox: member.inbox,
     })),
     leaves: leaves.map((leaf) => ({
       instanceId: leaf.instanceId,

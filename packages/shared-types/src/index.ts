@@ -44,6 +44,7 @@ export * from './channels';
 export * from './presence';
 export * from './sync';
 export * from './pendingChats';
+export * from './chatPrivacy';
 
 // Encrypted blobs
 export * from './blobs';

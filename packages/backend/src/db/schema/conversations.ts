@@ -10,7 +10,13 @@
 import { sql } from 'drizzle-orm';
 import { bigint, check, index, pgTable, text, uniqueIndex } from 'drizzle-orm/pg-core';
 import { bytea, createdAt, timestamptz, updatedAt } from '@oxy.so/db';
-import { CONVERSATION_KINDS, LEAF_STATES, MEMBER_ROLES, MEMBER_STATES } from '@allo/shared-types';
+import {
+  CONVERSATION_KINDS,
+  LEAF_STATES,
+  MEMBER_INBOXES,
+  MEMBER_ROLES,
+  MEMBER_STATES,
+} from '@allo/shared-types';
 import { checkOneOf } from './columns';
 import { clientInstances } from './instances';
 
@@ -18,6 +24,7 @@ export type ConversationKind = (typeof CONVERSATION_KINDS)[number];
 export type MemberRole = (typeof MEMBER_ROLES)[number];
 export type MemberState = (typeof MEMBER_STATES)[number];
 export type LeafState = (typeof LEAF_STATES)[number];
+export type MemberInbox = (typeof MEMBER_INBOXES)[number];
 
 /**
  * `dm_key` is `dmKeyFor(appId, a, b)` from `@allo/shared-types` and unique, so
@@ -65,6 +72,9 @@ export const conversations = pgTable(
  * leaf away, and `left` when it left itself (`POST …/leave` or a self-remove
  * commit). Both keep the row: membership history is what says who could ever
  * have read what.
+ *
+ * `inbox` is where a direct conversation sits for this member (message requests): `request` until they accept a chat
+ * from someone they do not follow, else `accepted`. Only that, never anything written.
  */
 export const conversationMembers = pgTable(
   'conversation_members',
@@ -76,6 +86,7 @@ export const conversationMembers = pgTable(
     accountId: text().notNull(),
     role: text({ enum: MEMBER_ROLES }).notNull().default('member'),
     state: text({ enum: MEMBER_STATES }).notNull().default('joined'),
+    inbox: text({ enum: MEMBER_INBOXES }).notNull().default('accepted'),
     joinedAt: timestamptz().notNull().defaultNow(),
     leftAt: timestamptz(),
     addedByAccountId: text(),
@@ -90,6 +101,7 @@ export const conversationMembers = pgTable(
     index('conversation_members_account_id_state_idx').on(t.accountId, t.state),
     checkOneOf('conversation_members_role_check', t.role, MEMBER_ROLES),
     checkOneOf('conversation_members_state_check', t.state, MEMBER_STATES),
+    checkOneOf('conversation_members_inbox_check', t.inbox, MEMBER_INBOXES),
   ],
 );
 

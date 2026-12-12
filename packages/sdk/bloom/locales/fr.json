@@ -9,7 +9,8 @@
       "message": "Écrire un message…",
       "send": "Envoyer",
       "sendSeparately": "Envoyer séparément",
-      "notSent": "Envoi impossible. Réessayez."
+      "notSent": "Envoi impossible. Réessayez.",
+      "notAccepted": "Cette personne n'accepte pas vos chats."
     },
     "inbox": {
       "you": "Vous",
@@ -133,6 +134,33 @@
       "add": "Joindre une photo, une vidéo ou un fichier",
       "tooLarge": "Ce fichier dépasse 100 Mo.",
       "notSent": "Impossible d'envoyer la pièce jointe. Réessayez."
+    },
+    "requests": {
+      "title": "Demandes",
+      "entryHint": "Chats de personnes que vous ne suivez pas",
+      "entryLabel": "Demandes, {count} en attente",
+      "hint": "Chats de personnes que vous ne suivez pas. Elles ne sauront pas que vous les avez vus tant que vous n'aurez pas accepté.",
+      "empty": "Aucune demande",
+      "wants": "{name} veut discuter avec vous",
+      "barHint": "Cette personne ne saura pas que vous l'avez vu tant que vous n'aurez pas accepté.",
+      "accept": "Accepter",
+      "block": "Bloquer",
+      "failed": "Impossible pour le moment. Réessayez.",
+      "deleteTitle": "Supprimer cette demande ?",
+      "deleteMessage": "Le chat disparaît et plus rien ne vous en parviendra.",
+      "blockTitle": "Bloquer {name} ?",
+      "blockMessage": "Cette personne ne pourra plus discuter avec vous et cette demande disparaît."
+    },
+    "chatSettings": {
+      "whoCanMessage": "Qui peut vous écrire",
+      "everyone": "Tout le monde",
+      "following": "Personnes que vous suivez",
+      "nobody": "Personne",
+      "everyoneHint": "Tout le monde peut commencer un chat avec vous. Les chats de personnes que vous ne suivez pas vont dans Demandes, sans notification.",
+      "followingHint": "Seules les personnes que vous suivez peuvent commencer un chat avec vous.",
+      "nobodyHint": "Personne ne peut commencer un nouveau chat avec vous. Vos chats restent.",
+      "loadFailed": "Impossible de charger vos réglages de chat",
+      "saveFailed": "Impossible de modifier vos réglages de chat. Réessayez."
     }
   }
 }

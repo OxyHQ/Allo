@@ -121,3 +121,20 @@ export function announcePendingReadySoon(accounts: readonly string[]): void {
     }),
   );
 }
+
+/** The senders waiting for `recipient`'s first device (open requests): what their message requests count reads. */
+export async function waitingSenders(
+  recipient: string,
+  db: AlloDatabase = getDb(),
+): Promise<string[]> {
+  const rows = await db
+    .select({ sender: pendingChatRequests.senderAccountId })
+    .from(pendingChatRequests)
+    .where(
+      and(
+        eq(pendingChatRequests.recipientAccountId, recipient),
+        isNull(pendingChatRequests.deliveredAt),
+      ),
+    );
+  return [...new Set(rows.map((row) => row.sender))];
+}

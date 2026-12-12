@@ -5,6 +5,7 @@ import { ALLO_SERVICE_AUDIENCE } from '../../config/oxyApplication';
  * validation; Allo never substitutes a policy evaluator in production. */
 import {
   accountActorChainFromSession,
+  contactAccessInputSchema,
   messagingSessionsInputSchema,
   deliveryAccessBatchInputSchema,
   messageAccessBatchInputSchema,
@@ -78,11 +79,18 @@ export const safetyFixture = {
   contacts: new Set<string>(),
   /** Accounts `POST /users/by-ids` knows; every other id is answered as absent. */
   users: new Set<string>(),
+  /** Follow edges, `follower>followee`, read when `followAll` is off. */
+  follows: new Set<string>(),
+  /** Everyone follows everyone (the suites written before message requests); off to test requests. */
+  followAll: true,
   unavailable: false,
   enabled: true,
   calls: [] as { path: string; body: unknown }[],
   pair(a: string, b: string) {
     return [a, b].sort().join('|');
+  },
+  followed(follower: string, followee: string) {
+    return this.followAll || this.follows.has(`${follower}>${followee}`);
   },
   reset() {
     this.supervised.clear();
@@ -90,6 +98,8 @@ export const safetyFixture = {
     this.blocked.clear();
     this.contacts.clear();
     this.users.clear();
+    this.follows.clear();
+    this.followAll = true;
     this.unavailable = false;
     this.enabled = true;
     this.calls = [];
@@ -150,6 +160,51 @@ const server = Bun.serve({
           .filter((id) => safetyFixture.users.has(id))
           .map((id) => ({ id, username: `user-${id.slice(-4)}`, name: { displayName: id } })),
       );
+    if (path === '/safety/service/contact-access') {
+      const input = contactAccessInputSchema.parse(body.input);
+      const actor = actors.get(body.requester?.accessToken);
+      if (!actor || safetyFixture.revoked.has(actor))
+        return json({ message: 'Invalid requester' }, 401);
+      return json({
+        items: input.targetAccountIds.map((targetAccountId) => {
+          const blocked = safetyFixture.blocked.has(safetyFixture.pair(actor, targetAccountId));
+          return {
+            targetAccountId,
+            decision: {
+              allowed: !blocked,
+              reason: blocked ? 'blocked' : 'allowed',
+              policyVersion: '2',
+            },
+          };
+        }),
+      });
+    }
+    if (path === '/users/follow-status/bulk') {
+      const viewer = actors.get(req.headers.get('authorization')?.slice(7) ?? '');
+      if (!viewer) return json({ message: 'Unauthorized' }, 401);
+      return json({
+        statuses: Object.fromEntries(
+          (body.userIds as string[]).map((id) => [id, safetyFixture.followed(viewer, id)]),
+        ),
+      });
+    }
+    if (req.method === 'GET' && /^\/users\/[^/]+$/.test(path)) {
+      const id = decodeURIComponent(path.slice('/users/'.length));
+      const viewer = actors.get(req.headers.get('authorization')?.slice(7) ?? '');
+      return json({
+        id,
+        username: `user-${id.slice(-4)}`,
+        name: { displayName: id },
+        ...(viewer && viewer !== id
+          ? {
+              relationship: {
+                isFollowing: safetyFixture.followed(viewer, id),
+                followsYou: safetyFixture.followed(id, viewer),
+              },
+            }
+          : {}),
+      });
+    }
     if (path.startsWith('/session/validate-header/'))
       return session(req.headers.get('authorization')?.slice(7) ?? '', false);
     if (path === '/safety/service/session') {

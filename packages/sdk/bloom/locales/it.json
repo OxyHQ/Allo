@@ -9,7 +9,8 @@
       "message": "Scrivi un messaggio…",
       "send": "Invia",
       "sendSeparately": "Invia separatamente",
-      "notSent": "Invio non riuscito. Riprova."
+      "notSent": "Invio non riuscito. Riprova.",
+      "notAccepted": "Questa persona non accetta chat da te."
     },
     "inbox": {
       "you": "Tu",
@@ -133,6 +134,33 @@
       "add": "Allega una foto, un video o un file",
       "tooLarge": "Il file supera i 100 MB.",
       "notSent": "Impossibile inviare l'allegato. Riprova."
+    },
+    "requests": {
+      "title": "Richieste",
+      "entryHint": "Chat da persone che non segui",
+      "entryLabel": "Richieste, {count} in attesa",
+      "hint": "Chat da persone che non segui. Non sapranno che le hai viste finché non accetti.",
+      "empty": "Nessuna richiesta",
+      "wants": "{name} vuole chattare con te",
+      "barHint": "Non saprà che l'hai visto finché non accetti.",
+      "accept": "Accetta",
+      "block": "Blocca",
+      "failed": "Non è stato possibile. Riprova.",
+      "deleteTitle": "Eliminare questa richiesta?",
+      "deleteMessage": "La chat sparisce e non ti arriverà nient'altro da lì.",
+      "blockTitle": "Bloccare {name}?",
+      "blockMessage": "Non potrà chattare con te e questa richiesta sparisce."
+    },
+    "chatSettings": {
+      "whoCanMessage": "Chi può scriverti",
+      "everyone": "Tutti",
+      "following": "Persone che segui",
+      "nobody": "Nessuno",
+      "everyoneHint": "Chiunque può iniziare una chat con te. Le chat di persone che non segui vanno in Richieste, senza notifica.",
+      "followingHint": "Solo le persone che segui possono iniziare una chat con te.",
+      "nobodyHint": "Nessuno può iniziare una nuova chat con te. Le tue chat restano.",
+      "loadFailed": "Impossibile caricare le impostazioni della chat",
+      "saveFailed": "Impossibile modificare le impostazioni della chat. Riprova."
     }
   }
 }

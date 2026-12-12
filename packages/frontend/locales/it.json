@@ -44,7 +44,9 @@
       "title": "Privacy",
       "unblock": "Sblocca",
       "unblockError": "Impossibile sbloccare. Riprova.",
-      "updateError": "Impossibile aggiornare le impostazioni sulla privacy"
+      "updateError": "Impossibile aggiornare le impostazioni sulla privacy",
+      "whoCanMessage": "Chi può scriverti",
+      "whoCanMessageDesc": "Tutti, le persone che segui o nessuno. Le chat di persone che non segui vanno in Richieste."
     },
     "title": "Impostazioni",
     "chats": {

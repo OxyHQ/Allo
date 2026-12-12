@@ -16,6 +16,7 @@ import {
   conversations,
   type ConversationKind,
   type LeafState,
+  type MemberInbox,
   type MemberRole,
   type MemberState,
 } from '../schema/conversations';
@@ -133,6 +134,8 @@ export interface UpsertMemberInput {
   accountId: string;
   role: MemberRole;
   addedByAccountId: string | null;
+  /** Where a new member's conversation sits for them (message requests); `accepted` when not said. A re-join keeps its own. */
+  inbox?: MemberInbox;
 }
 
 /** Insert as `joined`, or re-join an account whose row exists in any state. */
@@ -150,6 +153,7 @@ export async function upsertJoinedMember(
       accountId: input.accountId,
       role: input.role,
       state: 'joined',
+      inbox: input.inbox ?? 'accepted',
       joinedAt: now,
       addedByAccountId: input.addedByAccountId,
     })
@@ -185,6 +189,66 @@ export async function setMemberState(
         eq(conversationMembers.state, 'joined'),
       ),
     );
+}
+
+/** Moves `accountId`'s joined membership to `inbox` (a request accepted). True when it is a joined member. */
+export async function setMemberInbox(
+  conversationId: string,
+  accountId: string,
+  inbox: MemberInbox,
+  db: AlloDatabaseOrTransaction = getDb(),
+): Promise<boolean> {
+  const updated = await db
+    .update(conversationMembers)
+    .set({ inbox, updatedAt: new Date() })
+    .where(
+      and(
+        eq(conversationMembers.conversationId, conversationId),
+        eq(conversationMembers.accountId, accountId),
+        eq(conversationMembers.state, 'joined'),
+      ),
+    )
+    .returning({ id: conversationMembers.id });
+  return updated.length > 0;
+}
+
+/** The joined members among `conversationIds` whose conversation is still a request to them: their devices get no push. */
+export async function listRequestMembers(
+  conversationIds: readonly string[],
+  db: AlloDatabaseOrTransaction = getDb(),
+): Promise<{ conversationId: string; accountId: string }[]> {
+  if (conversationIds.length === 0) return [];
+  return db
+    .select({
+      conversationId: conversationMembers.conversationId,
+      accountId: conversationMembers.accountId,
+    })
+    .from(conversationMembers)
+    .where(
+      and(
+        inArray(conversationMembers.conversationId, [...conversationIds]),
+        eq(conversationMembers.state, 'joined'),
+        eq(conversationMembers.inbox, 'request'),
+      ),
+    );
+}
+
+/** How many conversations wait in `accountId`'s Requests. */
+export async function countRequests(
+  accountId: string,
+  db: AlloDatabaseOrTransaction = getDb(),
+): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(conversationMembers)
+    .where(
+      and(
+        eq(conversationMembers.accountId, accountId),
+        eq(conversationMembers.state, 'joined'),
+        eq(conversationMembers.inbox, 'request'),
+      ),
+    );
+  return row?.count ?? 0;
 }
 
 export async function listMembers(

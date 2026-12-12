@@ -44,7 +44,9 @@
       "title": "Privacy",
       "unblock": "Unblock",
       "unblockError": "Couldn't unblock. Try again.",
-      "updateError": "Couldn't update your privacy settings"
+      "updateError": "Couldn't update your privacy settings",
+      "whoCanMessage": "Who can message you",
+      "whoCanMessageDesc": "Everyone, the people you follow, or nobody. Chats from people you don't follow go to Requests."
     },
     "title": "Settings",
     "chats": {

@@ -9,7 +9,8 @@
       "message": "Escreva uma mensagem…",
       "send": "Enviar",
       "sendSeparately": "Enviar separadamente",
-      "notSent": "Não foi possível enviar. Tente novamente."
+      "notSent": "Não foi possível enviar. Tente novamente.",
+      "notAccepted": "Essa pessoa não aceita chats seus."
     },
     "inbox": {
       "you": "Você",
@@ -133,6 +134,33 @@
       "add": "Anexar uma foto, um vídeo ou um arquivo",
       "tooLarge": "Esse arquivo passa de 100 MB.",
       "notSent": "Não foi possível enviar o anexo. Tente novamente."
+    },
+    "requests": {
+      "title": "Pedidos",
+      "entryHint": "Chats de pessoas que você não segue",
+      "entryLabel": "Pedidos, {count} aguardando",
+      "hint": "Chats de pessoas que você não segue. Elas não saberão que você viu até você aceitar.",
+      "empty": "Nenhum pedido",
+      "wants": "{name} quer conversar com você",
+      "barHint": "A pessoa não saberá que você viu até você aceitar.",
+      "accept": "Aceitar",
+      "block": "Bloquear",
+      "failed": "Não foi possível. Tente de novo.",
+      "deleteTitle": "Excluir este pedido?",
+      "deleteMessage": "O chat some e nada mais dele chega até você.",
+      "blockTitle": "Bloquear {name}?",
+      "blockMessage": "A pessoa não poderá conversar com você e este pedido some."
+    },
+    "chatSettings": {
+      "whoCanMessage": "Quem pode escrever para você",
+      "everyone": "Todos",
+      "following": "Pessoas que você segue",
+      "nobody": "Ninguém",
+      "everyoneHint": "Qualquer pessoa pode começar um chat com você. Chats de pessoas que você não segue vão para Pedidos, sem notificação.",
+      "followingHint": "Só pessoas que você segue podem começar um chat com você.",
+      "nobodyHint": "Ninguém pode começar um novo chat com você. Seus chats continuam.",
+      "loadFailed": "Não foi possível carregar suas configurações de chat",
+      "saveFailed": "Não foi possível alterar suas configurações de chat. Tente de novo."
     }
   }
 }

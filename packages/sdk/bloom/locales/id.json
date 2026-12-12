@@ -9,7 +9,8 @@
       "message": "Tulis pesan…",
       "send": "Kirim",
       "sendSeparately": "Kirim terpisah",
-      "notSent": "Tidak dapat mengirim. Coba lagi."
+      "notSent": "Tidak dapat mengirim. Coba lagi.",
+      "notAccepted": "Orang ini tidak menerima obrolan darimu."
     },
     "inbox": {
       "you": "Anda",
@@ -133,6 +134,33 @@
       "add": "Lampirkan foto, video, atau file",
       "tooLarge": "File itu lebih dari 100 MB.",
       "notSent": "Tidak dapat mengirim lampiran. Coba lagi."
+    },
+    "requests": {
+      "title": "Permintaan",
+      "entryHint": "Obrolan dari orang yang tidak kamu ikuti",
+      "entryLabel": "Permintaan, {count} menunggu",
+      "hint": "Obrolan dari orang yang tidak kamu ikuti. Mereka tidak akan tahu kamu sudah melihatnya sampai kamu menerima.",
+      "empty": "Tidak ada permintaan",
+      "wants": "{name} ingin mengobrol denganmu",
+      "barHint": "Mereka tidak akan tahu kamu sudah melihat ini sampai kamu menerima.",
+      "accept": "Terima",
+      "block": "Blokir",
+      "failed": "Tidak bisa dilakukan. Coba lagi.",
+      "deleteTitle": "Hapus permintaan ini?",
+      "deleteMessage": "Obrolan dihapus, dan tidak ada lagi yang sampai kepadamu darinya.",
+      "blockTitle": "Blokir {name}?",
+      "blockMessage": "Mereka tidak bisa mengobrol denganmu, dan permintaan ini dihapus."
+    },
+    "chatSettings": {
+      "whoCanMessage": "Siapa yang bisa mengirimimu pesan",
+      "everyone": "Semua orang",
+      "following": "Orang yang kamu ikuti",
+      "nobody": "Tidak ada",
+      "everyoneHint": "Siapa pun bisa memulai obrolan denganmu. Obrolan dari orang yang tidak kamu ikuti masuk ke Permintaan, tanpa notifikasi.",
+      "followingHint": "Hanya orang yang kamu ikuti yang bisa memulai obrolan denganmu.",
+      "nobodyHint": "Tidak ada yang bisa memulai obrolan baru denganmu. Obrolanmu tetap ada.",
+      "loadFailed": "Pengaturan obrolanmu tidak bisa dimuat",
+      "saveFailed": "Pengaturan obrolanmu tidak bisa diubah. Coba lagi."
     }
   }
 }

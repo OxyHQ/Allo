@@ -26,6 +26,7 @@ import {
   type DeliveryRow,
 } from '../db/platform/deliveryRepository';
 import { findEventsByIds } from '../db/platform/eventRepository';
+import { listRequestMembers } from '../db/platform/conversationRepository';
 import {
   clearRejectedPushToken,
   findPushTargets,
@@ -111,6 +112,13 @@ export async function runDeliveryTick(deps: DeliveryWorkerDeps = {}): Promise<De
     (await findEventsByIds([...new Set(claimed.map((d) => d.eventId))], db)).map((e) => [e.id, e]),
   );
 
+  // A conversation still in its recipient's Requests (message requests) never pushes to them: it waits, counted, for
+  // when they open their chats.
+  const quiet = new Set(
+    (await listRequestMembers([...new Set(claimed.map((d) => d.conversationId))], db)).map(
+      (member) => `${member.conversationId}:${member.accountId}`,
+    ),
+  );
   const participants = await transcriptParticipants(
     [...new Set(claimed.map((row) => row.conversationId))],
     db,
@@ -160,10 +168,12 @@ export async function runDeliveryTick(deps: DeliveryWorkerDeps = {}): Promise<De
         result.skipped += 1;
         continue;
       }
+      const target = targets.get(delivery.instanceId);
       const outcome = await handleOne(
         delivery,
-        targets.get(delivery.instanceId),
+        target,
         events.get(delivery.eventId)?.kind,
+        quiet.has(`${delivery.conversationId}:${target?.accountId ?? ''}`),
         {
           db,
           realtime,
@@ -215,6 +225,8 @@ async function handleOne(
   delivery: DeliveryRow,
   target: PushTarget | undefined,
   kind: string | undefined,
+  /** The conversation is a message request to this instance's account: a socket nudge, never a push. */
+  quiet: boolean,
   ctx: Required<Pick<DeliveryWorkerDeps, 'db' | 'realtime' | 'push' | 'leaseOwner' | 'now'>>,
 ): Promise<keyof DeliveryTickResult> {
   if (!target || target.status === 'revoked') {
@@ -226,7 +238,7 @@ async function handleOne(
     await settleDelivery(delivery.id, ctx.leaseOwner, 'notified', ctx.db);
     return 'nudged';
   }
-  if (kind === 'app_message' && target.pushProvider && target.pushToken) {
+  if (kind === 'app_message' && !quiet && target.pushProvider && target.pushToken) {
     const device: PushDevice = {
       platform: PLATFORM_BY_PROVIDER[target.pushProvider],
       token: target.pushToken,

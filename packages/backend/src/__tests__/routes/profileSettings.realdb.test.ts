@@ -84,6 +84,7 @@ describe('GET /api/profile/settings/me', () => {
       allowallos: true,
       showOnlineStatus: true,
       statusViewReceipts: true,
+      whoCanMessage: 'everyone',
       relayCalls: false,
       hideLikeCounts: false,
       hideShareCounts: false,
@@ -238,6 +239,21 @@ describe('PUT /api/profile/settings', () => {
       encryptionEnabled: true,
       peerToPeerEnabled: false,
     });
+  });
+
+  it('keeps "who can message you" to its three values', async () => {
+    const user = id('who-can-message-user');
+    const app = appWithAuth();
+    const set = (value: unknown) =>
+      request(app)
+        .put('/api/profile/settings')
+        .set('x-test-user', user)
+        .send({ privacy: { whoCanMessage: value } });
+
+    expect((await set('following')).body.data.privacy.whoCanMessage).toBe('following');
+    // A value outside the set is dropped, like any unrecognised field: the setting stays.
+    expect((await set('strangers')).body.data.privacy.whoCanMessage).toBe('following');
+    expect((await set('nobody')).body.data.privacy.whoCanMessage).toBe('nobody');
   });
 
   /**

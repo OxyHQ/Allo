@@ -18,7 +18,7 @@
  *   6. `express.json({ verify })` capturing `req.rawBody` for the signature
  *   7. no-store headers
  *   8. per-user rate limit
- *   9. `/api/*` behind Oxy auth (profile, reports, directory)
+ *   9. `/api/*` behind Oxy auth (profile, reports, directory, chat-privacy)
  *      `/v1/team-access/*` behind an Oxy service token, plus the team capability
  *      `/v1/*` behind Oxy auth, instance signature per route
  *  10. JSON 404
@@ -119,6 +119,8 @@ export interface CreateAppDependencies {
     profile: Router;
     reports: Router;
     directory: Router;
+    /** `GET /api/chat-privacy/*`: who takes a chat from the caller, their requests (`routes/chatPrivacy.ts`). */
+    chatPrivacy?: Router;
     /** `GET /api/plus`: whether the person has Allo Plus (`routes/plus.ts`). */
     plus?: Router;
   };
@@ -259,6 +261,7 @@ export function createApp(deps: CreateAppDependencies): Express {
   api.use('/profile', deps.api.profile);
   api.use('/reports', deps.api.reports);
   api.use('/directory', deps.api.directory);
+  if (deps.api.chatPrivacy) api.use('/chat-privacy', deps.api.chatPrivacy);
   if (deps.api.plus) api.use('/plus', deps.api.plus);
   app.use('/api', deps.auth, api);
 

@@ -151,8 +151,9 @@ describe('errorResponseSchema', () => {
       false,
     );
   });
-  it('the closed set has nineteen codes and epoch_conflict details carry the epoch', () => {
-    expect(ALLO_ERROR_CODES).toHaveLength(19);
+  it('the closed set has twenty codes and epoch_conflict details carry the epoch', () => {
+    expect(ALLO_ERROR_CODES).toHaveLength(20);
+    expect(alloErrorCodeSchema.safeParse('not_accepted').success).toBe(true);
     expect(alloErrorCodeSchema.safeParse('epoch_conflict').success).toBe(true);
     expect(alloErrorCodeSchema.safeParse('group_info_missing').success).toBe(true);
     expect(alloErrorCodeSchema.safeParse('transfer_key_missing').success).toBe(true);

@@ -1,5 +1,6 @@
 import AlloApp
 import AlloInbox
+import PrivacyKit
 import Shell
 
 /// One conversation (`/c/<id>`): AlloSDK's messages and messaging bar over this installation's device, pushed over the chats (the
@@ -16,12 +17,27 @@ struct ConversationScreen: View {
   }
 }
 
+/// A request's Block: the person blocked on Allo (Settings → Privacy → Blocked lists them).
+@MainActor
+func alloBlock(_ person: String) async -> Bool {
+  guard let store = AlloApp.shared.privacy() else {
+    return false
+  }
+  return await store.block(person)
+}
+
 private struct ConversationThread: View {
   let id: String
 
   var body: some View {
     if let chat = AlloApp.shared.chat() {
-      AlloConversationScreen(chat: chat, people: AlloApp.shared.people(), conversationId: id)
+      AlloConversationScreen(
+        chat: chat,
+        people: AlloApp.shared.people(),
+        conversationId: id,
+        block: { person in await alloBlock(person) },
+        onClosed: { dismiss() },
+      )
     }
   }
 }

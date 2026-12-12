@@ -9,7 +9,8 @@
       "message": "Nachricht schreiben…",
       "send": "Senden",
       "sendSeparately": "Einzeln senden",
-      "notSent": "Senden fehlgeschlagen. Versuche es erneut."
+      "notSent": "Senden fehlgeschlagen. Versuche es erneut.",
+      "notAccepted": "Diese Person nimmt keine Chats von dir an."
     },
     "inbox": {
       "you": "Du",
@@ -133,6 +134,33 @@
       "add": "Foto, Video oder Datei anhängen",
       "tooLarge": "Diese Datei ist größer als 100 MB.",
       "notSent": "Der Anhang konnte nicht gesendet werden. Versuche es erneut."
+    },
+    "requests": {
+      "title": "Anfragen",
+      "entryHint": "Chats von Personen, denen du nicht folgst",
+      "entryLabel": "Anfragen, {count} warten",
+      "hint": "Chats von Personen, denen du nicht folgst. Sie erfahren erst, dass du sie gesehen hast, wenn du annimmst.",
+      "empty": "Keine Anfragen",
+      "wants": "{name} möchte mit dir chatten",
+      "barHint": "Erst wenn du annimmst, sieht die Person, dass du das gelesen hast.",
+      "accept": "Annehmen",
+      "block": "Blockieren",
+      "failed": "Das hat nicht geklappt. Versuch es noch einmal.",
+      "deleteTitle": "Diese Anfrage löschen?",
+      "deleteMessage": "Der Chat verschwindet, und nichts mehr daraus erreicht dich.",
+      "blockTitle": "{name} blockieren?",
+      "blockMessage": "Die Person kann nicht mehr mit dir chatten, und diese Anfrage verschwindet."
+    },
+    "chatSettings": {
+      "whoCanMessage": "Wer dir schreiben kann",
+      "everyone": "Alle",
+      "following": "Personen, denen du folgst",
+      "nobody": "Niemand",
+      "everyoneHint": "Alle können einen Chat mit dir beginnen. Chats von Personen, denen du nicht folgst, landen ohne Benachrichtigung in Anfragen.",
+      "followingHint": "Nur Personen, denen du folgst, können einen Chat mit dir beginnen.",
+      "nobodyHint": "Niemand kann einen neuen Chat mit dir beginnen. Deine Chats bleiben.",
+      "loadFailed": "Deine Chat-Einstellungen konnten nicht geladen werden",
+      "saveFailed": "Deine Chat-Einstellungen konnten nicht geändert werden. Versuch es noch einmal."
     }
   }
 }

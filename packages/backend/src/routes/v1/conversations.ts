@@ -11,6 +11,7 @@ import {
 import { getRequiredInstance } from '../../middleware/instanceAuth';
 import { getRealtime } from '../../runtime/realtime';
 import {
+  acceptConversation,
   createConversation,
   getConversation,
   leaveConversation,
@@ -89,6 +90,15 @@ export function createConversationRoutes(deps: { instanceAuth: RequestHandler })
       if (result.nudges.length > 0)
         getRealtime().nudge(result.nudges, { conversationId: result.conversation.id });
       res.json({ conversation: result.conversation });
+    }),
+  );
+
+  /** A message request accepted: the conversation moves to the caller's chats (deleting one is `leave`). */
+  router.post(
+    '/conversations/:id/accept',
+    asyncRoute(async (req, res) => {
+      const id = parseParam(conversationIdSchema, req.params.id, 'id');
+      res.json({ conversation: await acceptConversation(callerOf(req), id) });
     }),
   );
 
