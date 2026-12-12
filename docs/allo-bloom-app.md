@@ -66,4 +66,6 @@ y los límites: por allo.you no se llega a ninguna ruta de la API.
   `main` y el motor en wasm de este mismo commit, y sube el Worker `allo-frontend` (allo.you). No despliega nada hasta que el
   dueño confirme y se ponga `vars.BLOOM_WEB_DEPLOY=true`.
 - **Android**: `android-release.yml` con el builder `bloom-native` de oxy, `you.allo.app`, firmado con `OXY_UPLOAD_*` en la
-  máquina de compilación de Oxy; solo por `workflow_dispatch`. La versión sigue a la 2.2.0 de la app Expo (2.3.0, 2003000).
+  máquina de compilación de Oxy, en la pista `beta` de Play. Sale sola tras un push que toca la app o con el cron diario si Bloom
+  u oxy se movieron; la versión la calcula el workflow (la última etiqueta `android-native-v*` más un parche). La primera
+  (2.3.0, 2003000, por encima de la 2.2.0 de la app Expo) se lanza a mano.
