@@ -15,8 +15,24 @@ type Glue = {
 };
 
 let ready: Promise<Glue> | undefined;
+let told = false;
 const engines = new Map<number, Engine>();
 let next = 1;
+
+// The two modules are a build output, so a checkout that never ran `scripts/build-wasm.sh` has none: every engine fails to
+// open, and a caller that turns that into "unavailable" (AlloSDK's chat) leaves its tests failing with no word of why. The
+// failure names the missing build, and says so once on the console, where a test run shows it.
+function missingBuild(error: unknown): Error {
+  const failure = new Error(
+    `AlloEngine's web build did not load (bindings/AlloEngineWeb/web/, written by packages/engine/scripts/build-wasm.sh; run it once in a new checkout and again after the engine changes): ${error}`,
+    { cause: error },
+  );
+  if (!told) {
+    told = true;
+    console.error(failure.message);
+  }
+  return failure;
+}
 
 function bytesOf(base64: string): Uint8Array {
   const binary = atob(base64);
@@ -35,7 +51,7 @@ function load(): Promise<Glue> {
     },
     (error) => {
       ready = undefined;
-      throw error;
+      throw missingBuild(error);
     },
   );
   return ready;
