@@ -520,6 +520,8 @@ struct AlloMessageRow: View {
             selectionControl: { Text("") },
             onPressQuote: {},
             onPressBubble: { press() },
+            // Words alone (no attachment): one to three emoji are drawn large with no bubble (BloomUI's `JumboEmoji`).
+            words: message.attachment == none ? message.text : "",
           )
         },
         onCopy: { Task { await Pasteboard.general.setString(alloMessageLine(message)) } },
