@@ -110,7 +110,6 @@ public struct AlloChannelRow: View {
           Button(alloFollowLabel(channel))
           .style(channel.viewer.requested ? .subtle : .solid)
           .size(.sm)
-          .stopPropagation()
           .testID("allo-channel-follow-\(channel.handle)")
           .onPress {
             if !channels.signedIn {
