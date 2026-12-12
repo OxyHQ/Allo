@@ -10,6 +10,7 @@ import {
   openPendingChat,
   readyRecipients,
 } from '../../services/platform/pendingChatService';
+import { requireChatAcceptance } from '../../services/platform/chatAcceptance';
 import { AlloHttpError } from '../../utils/httpErrors';
 import { asyncRoute } from './asyncRoute';
 import { callerOf } from './conversations';
@@ -27,7 +28,9 @@ export function createPendingChatRoutes(deps: { instanceAuth: RequestHandler }):
       if (recipient === me.accountId) {
         throw new AlloHttpError('validation_failed', 'A person does not wait for their own device');
       }
-      res.status(201).json(await openPendingChat(me.accountId, recipient));
+      // The recipient's chat settings rule a pending chat as they rule a new conversation: refused, or where it lands.
+      const inbox = await requireChatAcceptance(me, recipient);
+      res.status(201).json({ ...(await openPendingChat(me.accountId, recipient)), inbox });
     }),
   );
 

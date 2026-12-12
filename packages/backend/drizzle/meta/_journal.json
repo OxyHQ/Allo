@@ -127,6 +127,20 @@
       "when": 1796996286808,
       "tag": "0017_pending_chat_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797062160187,
+      "tag": "0018_who_can_message",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797062160603,
+      "tag": "0019_member_inbox",
+      "breakpoints": true
     }
   ]
 }

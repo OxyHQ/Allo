@@ -9,7 +9,8 @@
       "message": "Escriu un missatge…",
       "send": "Envia",
       "sendSeparately": "Envia per separat",
-      "notSent": "No s'ha pogut enviar. Torna-ho a provar."
+      "notSent": "No s'ha pogut enviar. Torna-ho a provar.",
+      "notAccepted": "No accepta xats teus."
     },
     "inbox": {
       "you": "Tu",
@@ -133,6 +134,33 @@
       "add": "Adjunta una foto, un vídeo o un fitxer",
       "tooLarge": "Aquest fitxer passa de 100 MB.",
       "notSent": "No s'ha pogut enviar l'adjunt. Torna-ho a provar."
+    },
+    "requests": {
+      "title": "Sol·licituds",
+      "entryHint": "Xats de persones que no segueixes",
+      "entryLabel": "Sol·licituds, {count} en espera",
+      "hint": "Xats de persones que no segueixes. No sabran que els has vist fins que acceptis.",
+      "empty": "No hi ha sol·licituds",
+      "wants": "{name} vol xatejar amb tu",
+      "barHint": "No sabrà que ho has vist fins que acceptis.",
+      "accept": "Accepta",
+      "block": "Bloqueja",
+      "failed": "No s'ha pogut fer. Torna-ho a provar.",
+      "deleteTitle": "Vols eliminar aquesta sol·licitud?",
+      "deleteMessage": "El xat desapareix i no te n'arribarà res més.",
+      "blockTitle": "Vols bloquejar {name}?",
+      "blockMessage": "No podrà xatejar amb tu i aquesta sol·licitud desapareix."
+    },
+    "chatSettings": {
+      "whoCanMessage": "Qui et pot escriure",
+      "everyone": "Tothom",
+      "following": "Persones que segueixes",
+      "nobody": "Ningú",
+      "everyoneHint": "Qualsevol pot començar un xat amb tu. Els xats de persones que no segueixes van a Sol·licituds, sense notificació.",
+      "followingHint": "Només les persones que segueixes poden començar un xat amb tu.",
+      "nobodyHint": "Ningú pot començar un xat nou amb tu. Els teus xats es mantenen.",
+      "loadFailed": "No s'han pogut carregar els teus ajustos de xat",
+      "saveFailed": "No s'han pogut canviar els teus ajustos de xat. Torna-ho a provar."
     }
   }
 }

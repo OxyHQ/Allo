@@ -152,6 +152,56 @@ public struct AlloConversation: Codable, Equatable, Identifiable {
   public var unread: Int = 0
   /// The channel a private channel's conversation is (ADR 0004), empty for a chat.
   public var channelId: String = ""
+  /// A message request to this account (someone it does not follow wrote): in the Requests until accepted, with no push.
+  public var request: Bool = false
+}
+
+/// The other person of a direct conversation, and whether it is a message request to the reader.
+public struct AlloDirectMember: Equatable {
+  public let peer: String
+  public let request: Bool
+}
+
+/// `summary`'s other person (the reader's own id for a conversation with nobody else) and whether the reader's own member
+/// is in their Requests (`inbox: "request"`; a server older than message requests says nothing: not a request).
+public func alloDirectMember(_ summary: JSONValue, me: String) -> AlloDirectMember {
+  let members = summary["members"]?.array ?? []
+  let peer = members.compactMap { $0["accountId"]?.string }.first { $0 != me } ?? me
+  let mine = members.first { $0["accountId"]?.string == me }
+  return AlloDirectMember(peer: peer, request: mine?["inbox"]?.string == "request")
+}
+
+/// Who may start a chat with a person (Allo's chat settings): anyone, the people they follow, nobody.
+public enum AlloWhoCanMessage: String, Equatable {
+  case everyone
+  case following
+  case nobody
+}
+
+/// Whether the reader may start a chat with someone, and why not.
+public enum AlloAcceptance: Equatable {
+  /// They take it: in their chats, or (`request`) in their Requests.
+  case accepts(request: Bool)
+  /// A block, either way.
+  case blocked
+  /// They take chats from nobody, or only from people they follow.
+  case closed
+}
+
+/// `GET /api/chat-privacy/accepts/:id`'s answer.
+public func alloAcceptance(_ body: JSONValue) -> AlloAcceptance? {
+  guard let accepts = body["accepts"]?.bool else {
+    return none
+  }
+  if accepts {
+    return AlloAcceptance.accepts(request: body["inbox"]?.string == "request")
+  }
+  return body["reason"]?.string == "blocked" ? AlloAcceptance.blocked : AlloAcceptance.closed
+}
+
+/// Whether Allo's error code refuses a chat for good (the person's settings or a block), not a failure to try again.
+public func alloRefused(_ code: String) -> Bool {
+  code == "not_accepted" || code == "forbidden"
 }
 
 /// A reaction in a private channel, decrypted on this device: one per person per message (a new one replaces it).
@@ -295,8 +345,12 @@ public func alloAppName(_ app: String) -> String {
 @MainActor
 public final class AlloChat {
   public private(set) var phase: AlloChatPhase = AlloChatPhase.idle
-  /// The conversations this device is in, the latest first (chats only; private channels are `channels`).
+  /// The conversations this device is in, the latest first (chats only, requests too; private channels are `channels`).
   public private(set) var conversations: [AlloConversation] = []
+  /// The chats in the inbox: the conversations that are not message requests.
+  public private(set) var inbox: [AlloConversation] = []
+  /// The message requests (someone the account does not follow wrote), the latest first: the Requests.
+  public private(set) var requests: [AlloConversation] = []
   /// The private channels this device is in (ADR 0004), the latest first.
   public private(set) var channels: [AlloConversation] = []
   /// Every message this device holds, oldest first (`thread(_:)` for one conversation).
@@ -351,6 +405,21 @@ public final class AlloChat {
     self.conversations.first { $0.peer == person }
   }
 
+  /// The conversation `id` names on this device: its own (a waiting one delivered meanwhile is the person's conversation
+  /// now), else, as Allo's `/c/:id` takes an account's id too, the conversation with that person. None: no conversation
+  /// here (for an account's id, a new one starts with the first message).
+  public func conversation(named id: String) -> AlloConversation? {
+    let shown = self.resolve(id)
+    if let own = self.conversations.first(where: { $0.id == shown }) {
+      return own
+    }
+    guard let theirs = self.conversation(with: id) else {
+      return none
+    }
+    let resolved = self.resolve(theirs.id)
+    return self.conversations.first { $0.id == resolved } ?? theirs
+  }
+
   // MARK: Start
 
   /// Makes this installation a device of the account, once: the saved state opened, or the device registered. True when
@@ -381,6 +450,7 @@ public final class AlloChat {
       self.phase = AlloChatPhase.ready
       await self.checkOwnDevices()
       await self.sync()
+      await self.refreshRequests()
       await self.deliverPending()
       return true
     } catch let failure as AlloStepError {
@@ -514,12 +584,12 @@ public final class AlloChat {
     }
   }
 
-  /// An Oxy-session request (the Key Transparency reads, a device's removal).
-  func plain(_ method: String, _ path: String) async throws -> JSONValue {
+  /// An Oxy-session request (the Key Transparency reads, a device's removal, the chat settings): no device needed.
+  func plain(_ method: String, _ path: String, body: JSONValue? = none) async throws -> JSONValue {
     guard let bearer = await self.host.authorization() else {
       throw AlloStepError(code: "signed_out")
     }
-    return try self.answer(await self.transport.send(AlloRequest(method: method, path: path, query: [:], headers: ["authorization": bearer], body: none)))
+    return try self.answer(await self.transport.send(AlloRequest(method: method, path: path, query: [:], headers: ["authorization": bearer], body: body)))
   }
 
   /// This device was removed (from another device, or the Oxy session): its keys and chats go, and the next start
@@ -548,6 +618,8 @@ public final class AlloChat {
   func publish() {
     let sorted = self.record.conversations.sorted { $0.lastAt > $1.lastAt }
     self.conversations = sorted.filter { $0.channelId.isEmpty }
+    self.inbox = self.conversations.filter { !$0.request }
+    self.requests = self.conversations.filter { $0.request }
     self.channels = sorted.filter { !$0.channelId.isEmpty }
     self.messages = self.record.messages
     self.alerts = self.record.alerts
@@ -707,6 +779,19 @@ public final class AlloChat {
   /// its state, never sent anywhere), the wait recorded on Allo with no content (`POST /v1/pending-chats`, so this device
   /// hears when their first device is in the log), and the person told through the host. `.queued`.
   func queue(_ text: String, to person: String) async -> AlloSendOutcome {
+    // Allo first: the person's chat settings may refuse the chat (`not_accepted`), and say whether it lands in their
+    // Requests (then nobody is told: a request is never notified). Offline, it waits all the same and is asked again.
+    var request = false
+    do {
+      let opened = try await self.signed("POST", "/v1/pending-chats", body: jsonObject(["recipient": String.encode(person)]))
+      request = opened["inbox"]?.string == "request"
+    } catch let failure as AlloStepError {
+      if alloRefused(failure.code) {
+        return AlloSendOutcome.failed(failure.code)
+      }
+    } catch {
+      // Asked again when it is delivered.
+    }
     let waiting = ALLO_PENDING_PREFIX + person
     if !self.record.conversations.contains(where: { $0.id == waiting }) {
       self.record.conversations.append(AlloConversation(id: waiting, groupId: "", peer: person))
@@ -718,8 +803,7 @@ public final class AlloChat {
     } catch {
       return AlloSendOutcome.failed("store")
     }
-    let _ = try? await self.signed("POST", "/v1/pending-chats", body: jsonObject(["recipient": String.encode(person)]))
-    if let tell = self.host.tellRecipient {
+    if !request, let tell = self.host.tellRecipient {
       await tell(person)
     }
     return AlloSendOutcome.queued
@@ -1261,8 +1345,8 @@ public final class AlloChat {
           if let channel = try await engine.channelInfo(group) {
             self.keep(AlloConversation(id: conversationId, groupId: group, peer: "", channelId: channel.channelId))
           } else {
-            let peer = try await self.peerOf(conversationId)
-            self.keep(AlloConversation(id: conversationId, groupId: group, peer: peer))
+            let direct = try await self.directOf(conversationId)
+            self.keep(AlloConversation(id: conversationId, groupId: group, peer: direct.peer, request: direct.request))
           }
           for account in opened.unverified ?? [] {
             let _ = try? await self.lookUp(account)
@@ -1321,11 +1405,125 @@ public final class AlloChat {
     }
   }
 
-  /// The other person of a conversation, from the server's summary.
-  func peerOf(_ conversationId: String) async throws -> String {
+  /// The other person of a conversation, and whether it is a request to this account, from the server's summary.
+  func directOf(_ conversationId: String) async throws -> AlloDirectMember {
     let answer = try await self.signed("GET", "/v1/conversations/\(percentEncoded(conversationId))")
-    let members = (answer["conversation"]?["members"]?.array ?? []).compactMap { $0["accountId"]?.string }
-    return members.first { $0 != self.host.accountId } ?? self.host.accountId
+    return alloDirectMember(answer["conversation"] ?? JSONValue.null, me: self.host.accountId)
+  }
+
+  // MARK: Message requests
+
+  /// Reads which conversations are requests to this account (`GET /v1/conversations`, each summary's own member): at start,
+  /// on every reconnect, and when a requests screen opens, so one accepted on another device moves here too.
+  public func refreshRequests() async {
+    if self.phase != AlloChatPhase.ready {
+      return
+    }
+    guard let listed = try? await self.signed("GET", "/v1/conversations") else {
+      return
+    }
+    var requests: [String: Bool] = [:]
+    for summary in listed["conversations"]?.array ?? [] {
+      if let id = summary["id"]?.string {
+        requests[id] = alloDirectMember(summary, me: self.host.accountId).request
+      }
+    }
+    var changed = false
+    self.record.conversations = self.record.conversations.map { conversation in
+      guard let request = requests[conversation.id] else {
+        return conversation
+      }
+      if request == conversation.request {
+        return conversation
+      }
+      changed = true
+      var moved = conversation
+      moved.request = request
+      return moved
+    }
+    if changed {
+      self.publish()
+      try? await self.save()
+    }
+  }
+
+  /// Accept: the request moves to the chats (`POST /v1/conversations/:id/accept`). False when it could not.
+  public func accept(_ conversationId: String) async -> Bool {
+    do {
+      let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversationId))/accept")
+      self.record.conversations = self.record.conversations.map { conversation in
+        if conversation.id != conversationId {
+          return conversation
+        }
+        var moved = conversation
+        moved.request = false
+        return moved
+      }
+      self.publish()
+      try await self.save()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /// Delete a request: this account leaves the conversation (`POST /v1/conversations/:id/leave`) and it goes from this
+  /// device, its messages with it. Nothing more reaches the account from it. False when it could not.
+  public func deleteRequest(_ conversationId: String) async -> Bool {
+    guard let conversation = self.record.conversations.first(where: { $0.id == conversationId }) else {
+      return false
+    }
+    do {
+      let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversationId))/leave")
+      if let engine = self.engine {
+        try? await engine.deleteGroup(conversation.groupId)
+      }
+      self.record.conversations = self.record.conversations.filter { $0.id != conversationId }
+      self.record.messages = self.record.messages.filter { $0.conversationId != conversationId }
+      self.publish()
+      try await self.save()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /// How many message requests wait for this account (`GET /api/chat-privacy/requests`, the Oxy session; no device needed):
+  /// the requests in its chats and the chats waiting for its first device from people it does not follow. None when it
+  /// could not be read. The quiet signal of a request: a host shows it as a count where its chats are entered.
+  public func requestsWaiting() async -> Int? {
+    guard let body = try? await self.plain("GET", "/api/chat-privacy/requests") else {
+      return none
+    }
+    return (body["data"] ?? body)["count"]?.int
+  }
+
+  /// Whether this account may start a chat with `person` (`GET /api/chat-privacy/accepts/:id`, the Oxy session; no device
+  /// needed): their chat settings and blocks either way, the same rule a new chat is made under. None when it could not
+  /// be read.
+  public func acceptance(of person: String) async -> AlloAcceptance? {
+    guard let body = try? await self.plain("GET", "/api/chat-privacy/accepts/\(percentEncoded(person))") else {
+      return none
+    }
+    return alloAcceptance(body["data"] ?? body)
+  }
+
+  /// This account's "who can message you" (`privacy.whoCanMessage` of `GET /api/profile/settings/me`). None when it could
+  /// not be read.
+  public func whoCanMessage() async -> AlloWhoCanMessage? {
+    guard let body = try? await self.plain("GET", "/api/profile/settings/me") else {
+      return none
+    }
+    return AlloWhoCanMessage(rawValue: (body["data"] ?? body)["privacy"]?["whoCanMessage"]?.string ?? "everyone")
+  }
+
+  /// Sets "who can message you" (`PUT /api/profile/settings`): the setting as Allo kept it, none when it could not.
+  public func setWhoCanMessage(_ value: AlloWhoCanMessage) async -> AlloWhoCanMessage? {
+    let body = jsonObject(["privacy": jsonObject(["whoCanMessage": String.encode(value.rawValue)])])
+    guard let answer = try? await self.plain("PUT", "/api/profile/settings", body: body) else {
+      return none
+    }
+    return AlloWhoCanMessage(rawValue: (answer["data"] ?? answer)["privacy"]?["whoCanMessage"]?.string ?? "")
   }
 
   // MARK: Realtime
@@ -1368,6 +1566,7 @@ public final class AlloChat {
       socket.onConnection(namespace: "/v1", connected: { _ in
         Task.run { _ in
           await self.sync()
+          await self.refreshRequests()
           await self.deliverPending()
         }
       }),

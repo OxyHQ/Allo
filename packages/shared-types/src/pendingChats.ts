@@ -10,6 +10,7 @@
  */
 import { z } from 'zod';
 import { accountIdSchema } from './common';
+import { memberInboxSchema } from './conversations';
 
 export const openPendingChatRequestSchema = z.object({ recipient: accountIdSchema }).strict();
 export type OpenPendingChatRequest = z.infer<typeof openPendingChatRequestSchema>;
@@ -17,6 +18,11 @@ export type OpenPendingChatRequest = z.infer<typeof openPendingChatRequestSchema
 export const openPendingChatResponseSchema = z.object({
   recipient: accountIdSchema,
   createdAt: z.string(),
+  /**
+   * Where the chat lands for the recipient once delivered: `request` when they do not follow the sender (their
+   * Requests, with no notification). Absent from an older server: `accepted`.
+   */
+  inbox: memberInboxSchema.optional(),
 });
 export type OpenPendingChatResponse = z.infer<typeof openPendingChatResponseSchema>;
 

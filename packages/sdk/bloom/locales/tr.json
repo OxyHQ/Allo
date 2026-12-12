@@ -9,7 +9,8 @@
       "message": "Bir mesaj yaz…",
       "send": "Gönder",
       "sendSeparately": "Ayrı ayrı gönder",
-      "notSent": "Gönderilemedi. Tekrar dene."
+      "notSent": "Gönderilemedi. Tekrar dene.",
+      "notAccepted": "Bu kişi senden sohbet kabul etmiyor."
     },
     "inbox": {
       "you": "Sen",
@@ -133,6 +134,33 @@
       "add": "Fotoğraf, video veya dosya ekle",
       "tooLarge": "Bu dosya 100 MB'tan büyük.",
       "notSent": "Ek gönderilemedi. Tekrar deneyin."
+    },
+    "requests": {
+      "title": "İstekler",
+      "entryHint": "Takip etmediğin kişilerden sohbetler",
+      "entryLabel": "İstekler, {count} bekliyor",
+      "hint": "Takip etmediğin kişilerden sohbetler. Kabul edene kadar gördüğünü bilmezler.",
+      "empty": "İstek yok",
+      "wants": "{name} seninle sohbet etmek istiyor",
+      "barHint": "Kabul edene kadar bunu gördüğünü bilmez.",
+      "accept": "Kabul et",
+      "block": "Engelle",
+      "failed": "Yapılamadı. Tekrar dene.",
+      "deleteTitle": "Bu istek silinsin mi?",
+      "deleteMessage": "Sohbet kaldırılır ve ondan sana başka bir şey ulaşmaz.",
+      "blockTitle": "{name} engellensin mi?",
+      "blockMessage": "Seninle sohbet edemez ve bu istek kaldırılır."
+    },
+    "chatSettings": {
+      "whoCanMessage": "Sana kimler yazabilir",
+      "everyone": "Herkes",
+      "following": "Takip ettiğin kişiler",
+      "nobody": "Hiç kimse",
+      "everyoneHint": "Herkes seninle sohbet başlatabilir. Takip etmediğin kişilerden gelen sohbetler bildirim olmadan İsteklere gider.",
+      "followingHint": "Yalnızca takip ettiğin kişiler seninle sohbet başlatabilir.",
+      "nobodyHint": "Kimse seninle yeni bir sohbet başlatamaz. Mevcut sohbetlerin kalır.",
+      "loadFailed": "Sohbet ayarların yüklenemedi",
+      "saveFailed": "Sohbet ayarların değiştirilemedi. Tekrar dene."
     }
   }
 }

@@ -8,6 +8,7 @@
 
 import { boolean, index, jsonb, pgTable, text, uniqueIndex } from 'drizzle-orm/pg-core';
 import { createdAt, updatedAt } from '@oxy.so/db';
+import { WHO_CAN_MESSAGE } from '@allo/shared-types';
 import { checkOneOf } from './columns';
 
 export const THEME_MODES = ['light', 'dark', 'system'] as const;
@@ -15,6 +16,12 @@ export type ThemeMode = (typeof THEME_MODES)[number];
 
 export const PROFILE_VISIBILITIES = ['public', 'private', 'followers_only'] as const;
 export type ProfileVisibility = (typeof PROFILE_VISIBILITIES)[number];
+
+/**
+ * Who may start a chat with a person (`@allo/shared-types`' `chatPrivacy.ts`): enforced where a direct conversation or a
+ * pending chat is made (`services/platform/chatAcceptance.ts`), never only hidden in a client.
+ */
+export { WHO_CAN_MESSAGE, type WhoCanMessage } from '@allo/shared-types';
 
 /**
  * One direction of a block. `userId` blocks `blockedId`.
@@ -103,6 +110,8 @@ export const userSettings = pgTable(
      * and WhatsApp's coupling of them is the thing people are surprised by.
      */
     privacyStatusViewReceipts: boolean().notNull().default(true),
+    /** Who may start a chat with this account ({@link WHO_CAN_MESSAGE}). */
+    privacyWhoCanMessage: text({ enum: WHO_CAN_MESSAGE }).notNull().default('everyone'),
     /**
      * Whether calls must be relayed so the other side never learns this
      * account's IP address. Off by default: a direct call is better and the
@@ -135,6 +144,11 @@ export const userSettings = pgTable(
       'user_settings_privacy_profile_visibility_check',
       t.privacyProfileVisibility,
       PROFILE_VISIBILITIES,
+    ),
+    checkOneOf(
+      'user_settings_privacy_who_can_message_check',
+      t.privacyWhoCanMessage,
+      WHO_CAN_MESSAGE,
     ),
   ],
 );

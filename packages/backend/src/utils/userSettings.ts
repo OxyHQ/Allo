@@ -31,7 +31,7 @@
  */
 
 import type { UserSettingsRow, UserSettingsPatch } from '../db/social/userSettingsRepository';
-import { PROFILE_VISIBILITIES, THEME_MODES } from '../db/schema/social';
+import { PROFILE_VISIBILITIES, THEME_MODES, WHO_CAN_MESSAGE } from '../db/schema/social';
 
 /**
  * The nested document a client receives.
@@ -52,6 +52,7 @@ export interface UserSettingsDto {
     allowallos: boolean;
     showOnlineStatus: boolean;
     statusViewReceipts: boolean;
+    whoCanMessage: string;
     relayCalls: boolean;
     hideLikeCounts: boolean;
     hideShareCounts: boolean;
@@ -147,6 +148,7 @@ export function toUserSettingsDto(row: UserSettingsRow): UserSettingsDto {
       allowallos: row.privacyAllowAllos,
       showOnlineStatus: row.privacyShowOnlineStatus,
       statusViewReceipts: row.privacyStatusViewReceipts,
+      whoCanMessage: row.privacyWhoCanMessage,
       relayCalls: row.privacyRelayCalls,
       hideLikeCounts: row.privacyHideLikeCounts,
       hideShareCounts: row.privacyHideShareCounts,
@@ -265,6 +267,8 @@ export function readUserSettingsPatch(body: unknown): UserSettingsPatch {
     if (showOnlineStatus !== undefined) patch.privacyShowOnlineStatus = showOnlineStatus;
     const statusViewReceipts = bool(privacy, 'statusViewReceipts');
     if (statusViewReceipts !== undefined) patch.privacyStatusViewReceipts = statusViewReceipts;
+    const whoCanMessage = oneOf(privacy, 'whoCanMessage', WHO_CAN_MESSAGE);
+    if (whoCanMessage !== undefined) patch.privacyWhoCanMessage = whoCanMessage;
     const relayCalls = bool(privacy, 'relayCalls');
     if (relayCalls !== undefined) patch.privacyRelayCalls = relayCalls;
     const hideLikeCounts = bool(privacy, 'hideLikeCounts');

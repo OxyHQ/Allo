@@ -53,6 +53,7 @@ export const UPDATABLE_USER_SETTINGS_COLUMNS = [
   'privacyAllowAllos',
   'privacyShowOnlineStatus',
   'privacyStatusViewReceipts',
+  'privacyWhoCanMessage',
   'privacyRelayCalls',
   'privacyHideLikeCounts',
   'privacyHideShareCounts',

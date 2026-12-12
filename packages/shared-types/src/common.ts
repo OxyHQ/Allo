@@ -91,6 +91,7 @@ export const ALLO_ERROR_CODES = [
   'handle_taken',
   'gone',
   'channel_full',
+  'not_accepted',
   'unavailable',
   'internal',
 ] as const;

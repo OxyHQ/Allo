@@ -11,6 +11,7 @@ import {
   dmKeyFor,
   type ConversationSummary,
   type CreateConversationRequest,
+  type MemberInbox,
   type ResetConversationRequest,
 } from '@allo/shared-types';
 import {
@@ -33,6 +34,7 @@ import {
   lockConversation,
   markLeafRemoved,
   replaceConversationGroup,
+  setMemberInbox,
   setMemberState,
   upsertJoinedMember,
   upsertLeaf,
@@ -43,6 +45,7 @@ import { assertContactAllowed } from '../../db/social/blockRepository';
 import { getRealtime } from '../../runtime/realtime';
 import { AlloHttpError, forbidden, notFound, validationFailed } from '../../utils/httpErrors';
 import { toConversationSummary } from './wire';
+import { requireChatAcceptance, type ChatAcceptanceReads } from './chatAcceptance';
 import {
   conversationParticipants,
   transcriptDecisions,
@@ -138,7 +141,12 @@ export interface CreateConversationResult {
 export async function createConversation(
   caller: Caller,
   request: CreateConversationRequest,
-  deps: { db?: AlloDatabase; managed?: ManagedTeamAuthorization } = {},
+  deps: {
+    db?: AlloDatabase;
+    managed?: ManagedTeamAuthorization;
+    /** The chat-settings reads (`chatAcceptance.ts`), replaced in tests. */
+    acceptance?: ChatAcceptanceReads;
+  } = {},
 ): Promise<CreateConversationResult> {
   const db = deps.db ?? getDb();
   if (request.memberAccountIds.includes(caller.accountId)) {
@@ -192,6 +200,22 @@ export async function createConversation(
     return { conversation, created: false, nudges: [] };
   }
 
+  // A direct conversation's recipient decides whether it is made and where it lands (their chat settings, message
+  // requests). One that exists already is only converged on: the setting rules new chats, never an existing one.
+  let recipientInbox: MemberInbox = 'accepted';
+  if (dmKey !== null) {
+    const existingDm = await findConversationByDmKey(dmKey, db);
+    if (existingDm) {
+      const [conversation] = await summariesFor([existingDm.id], caller.instanceId, db);
+      return { conversation, created: false, nudges: [] };
+    }
+    recipientInbox = await requireChatAcceptance(
+      caller,
+      request.memberAccountIds[0],
+      deps.acceptance,
+    );
+  }
+
   let nudges: string[] = [];
   let createdId: string | null = null;
   try {
@@ -237,6 +261,7 @@ export async function createConversation(
             accountId,
             role: request.kind === 'channel' ? 'admin' : 'member',
             addedByAccountId: caller.accountId,
+            inbox: request.kind === 'dm' ? recipientInbox : 'accepted',
           },
           tx,
         );
@@ -486,6 +511,22 @@ export async function leaveConversation(
     return appended.recipients;
   });
   getRealtime().nudge(recipients, { conversationId });
+}
+
+/**
+ * Accepts a message request: the conversation moves from the caller's Requests to their chats. Only the caller's own
+ * membership changes; a conversation already accepted answers as it is.
+ */
+export async function acceptConversation(
+  caller: Caller,
+  conversationId: string,
+  deps: { db?: AlloDatabase } = {},
+): Promise<ConversationSummary> {
+  const db = deps.db ?? getDb();
+  if (!(await setMemberInbox(conversationId, caller.accountId, 'accepted', db))) {
+    throw notFound('Conversation not found');
+  }
+  return getConversation(caller, conversationId, { db });
 }
 
 export { findConversationById };

@@ -9,7 +9,8 @@
       "message": "输入消息…",
       "send": "发送",
       "sendSeparately": "分别发送",
-      "notSent": "无法发送，请重试。"
+      "notSent": "无法发送，请重试。",
+      "notAccepted": "对方不接受你的聊天。"
     },
     "inbox": {
       "you": "你",
@@ -133,6 +134,33 @@
       "add": "附加照片、视频或文件",
       "tooLarge": "该文件超过 100 MB。",
       "notSent": "无法发送附件，请重试。"
+    },
+    "requests": {
+      "title": "请求",
+      "entryHint": "来自你未关注的人的聊天",
+      "entryLabel": "请求，{count} 条待处理",
+      "hint": "来自你未关注的人的聊天。在你接受之前，对方不会知道你已看过。",
+      "empty": "没有请求",
+      "wants": "{name} 想和你聊天",
+      "barHint": "在你接受之前，对方不会知道你已看过。",
+      "accept": "接受",
+      "block": "屏蔽",
+      "failed": "未能完成。请重试。",
+      "deleteTitle": "删除这个请求？",
+      "deleteMessage": "聊天会消失，之后不会再有任何内容发给你。",
+      "blockTitle": "屏蔽 {name}？",
+      "blockMessage": "对方将无法和你聊天，这个请求也会消失。"
+    },
+    "chatSettings": {
+      "whoCanMessage": "谁可以给你发消息",
+      "everyone": "所有人",
+      "following": "你关注的人",
+      "nobody": "没有人",
+      "everyoneHint": "任何人都可以和你开始聊天。来自你未关注的人的聊天会进入请求，不发通知。",
+      "followingHint": "只有你关注的人可以和你开始聊天。",
+      "nobodyHint": "没有人可以和你开始新的聊天。你现有的聊天会保留。",
+      "loadFailed": "无法加载你的聊天设置",
+      "saveFailed": "无法更改你的聊天设置。请重试。"
     }
   }
 }

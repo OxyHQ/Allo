@@ -154,10 +154,11 @@ public struct AlloInboxRow: Equatable, Identifiable {
   public let unread: Int
 }
 
-/// The rows of `chat`'s conversations, the latest first, named from `names` and pictured by the host.
+/// The rows of `chat`'s chats (its message requests: `requests`), the latest first, named from `names` and pictured by the
+/// host.
 @MainActor
-func alloInboxRows(_ chat: AlloChat, _ names: AlloInboxPeople, _ people: AlloPeople) -> [AlloInboxRow] {
-  chat.conversations.map { conversation in
+func alloInboxRows(_ chat: AlloChat, _ names: AlloInboxPeople, _ people: AlloPeople, requests: Bool = false) -> [AlloInboxRow] {
+  (requests ? chat.requests : chat.inbox).map { conversation in
     AlloInboxRow(
       id: conversation.id,
       name: names.name(conversation.peer),
@@ -304,6 +305,7 @@ public struct AlloInboxScreen: View {
 
   @State private var names = AlloInboxPeople()
   @State private var composing: Bool = false
+  @State private var showingRequests: Bool = false
 
   /// New message, at the toolbar's end.
   func newButton(_ view: AlloChatsView) -> View {
@@ -340,6 +342,9 @@ public struct AlloInboxScreen: View {
     ScrollView {
       VStack(alignment: .leading, spacing: .sm) {
         AlloDeviceNotices(chat: chat)
+        if view == AlloChatsView.ready && !chat.requests.isEmpty {
+          AlloRequestsEntry(count: chat.requests.count, onPress: { showingRequests = true })
+        }
         AlloInboxList(
           view: view,
           rows: alloInboxRows(chat, names, people),
@@ -371,6 +376,25 @@ public struct AlloInboxScreen: View {
         .label(String(localized: "allo.inbox.new", defaultValue: "New message"))
       },
       { onDismiss: { composing = false } },
+    )
+    .sheet(
+      showingRequests,
+      {
+        BottomSheet {
+          AlloRequestsScreen(
+            chat: chat,
+            people: people,
+            names: names,
+            onOpen: { id in
+              showingRequests = false
+              onOpen(id)
+            },
+          )
+        }
+        .presentationDetents([.large])
+        .label(String(localized: "allo.requests.title", defaultValue: "Requests"))
+      },
+      { onDismiss: { showingRequests = false } },
     )
     // The device, kept while the screen is in front: made (registered the first time, silently), its socket open so new messages
     // arrive, closed when the screen goes.
@@ -534,10 +558,14 @@ struct AlloAttachmentBubble: View {
 struct AlloMessageBar: View {
   let chat: AlloChat
   let conversationId: String
+  /// The other person: a conversation not made yet (a new one with them) starts with the first message.
+  var person: String = ""
 
   @State private var draft: String = ""
   @State private var sending: Bool = false
   @State private var failed: Bool = false
+  /// The person does not take chats from the reader (their chat settings, a block).
+  @State private var refused: Bool = false
   @State private var picking: Bool = false
   /// Why the last attachment did not go, empty when it went.
   @State private var attachFailed: String = ""
@@ -565,25 +593,30 @@ struct AlloMessageBar: View {
     sending = true
     failed = false
     Task {
-      let outcome = await chat.reply(text, in: conversationId)
+      let held = chat.conversations.contains { $0.id == conversationId }
+      let outcome = held || person.isEmpty ? await chat.reply(text, in: conversationId) : await chat.send(text, to: person)
       sending = false
       if outcome == AlloSendOutcome.sent || outcome == AlloSendOutcome.queued {
         draft = ""
+        refused = false
       } else {
         failed = true
+        refused = outcome == AlloSendOutcome.failed("not_accepted") || outcome == AlloSendOutcome.failed("forbidden")
       }
     }
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: .xs) {
-      if failed {
+      if refused {
+        Text(String(localized: "allo.send.notAccepted", defaultValue: "They don't take chats from you.")).font(.caption1).foreground(.destructive)
+      } else if failed {
         Text(String(localized: "allo.send.notSent", defaultValue: "Couldn't send. Try again.")).font(.caption1).foreground(.destructive)
       }
       if !attachFailed.isEmpty {
         Text(attachFailed).font(.caption1).foreground(.destructive)
       }
-      if chat.canAttach && !alloIsPending(conversationId) {
+      if chat.canAttach && !alloIsPending(conversationId) && chat.conversations.contains(where: { $0.id == conversationId }) {
         Composer(
           $draft,
           {
@@ -632,22 +665,51 @@ struct AlloMessageBar: View {
 public struct AlloConversationScreen: View {
   let chat: AlloChat
   let people: AlloPeople
+  /// A conversation's id, or (as Allo's `/c/:id` takes it) a person's Oxy account id: their conversation when there is
+  /// one, else a new one that the first message starts.
   let conversationId: String
   /// The other person's profile (their Oxy account, handle and name); none when the host has no place for it.
   var onProfile: ((AlloRecipient) -> Void)? = none
+  /// Block, on a message request: the host's own block of the person (their Oxy account id); true when done. None: no Block.
+  var block: ((String) async -> Bool)? = none
+  /// The conversation is gone from here (a request deleted or blocked): the host leaves the screen.
+  var onClosed: (() -> Void)? = none
 
   @State private var names = AlloInboxPeople()
+  /// The id read as a person (`names.load`), once the read answered.
+  @State private var lookedUp: String = ""
 
   public var body: some View {
     // A waiting conversation whose messages were delivered meanwhile is the person's conversation now.
-    let shown = chat.resolve(conversationId)
-    let person = chat.conversations.first { $0.id == shown }?.peer
+    let held = chat.conversation(named: conversationId)
+    let shown = held?.id ?? conversationId
+    // No conversation by that id: a person's account id starts one with them (`names` knows them once read).
+    let starting = held == none && names.known[conversationId] != none && conversationId != chat.accountId
+    let person = held?.peer ?? (starting ? conversationId : none)
     let view = alloChatsView(chat.phase, holding: person != none)
     let chrome = AlloConversationChrome(people: people, names: names, person: person, onProfile: onProfile)
     if view == AlloChatsView.ready && person != none {
-      AlloConversationLive(chat: chat, people: people, names: names, conversationId: shown, person: person, chrome: chrome)
+      AlloConversationLive(
+        chat: chat,
+        people: people,
+        names: names,
+        conversationId: shown,
+        person: person,
+        chrome: chrome,
+        request: held?.request ?? false,
+        block: block,
+        onClosed: onClosed,
+      )
     } else {
-      AlloConversationWaiting(chat: chat, view: view, chrome: chrome)
+      AlloConversationWaiting(
+        chat: chat,
+        view: view == AlloChatsView.ready && held == none && lookedUp != conversationId ? AlloChatsView.loading : view,
+        chrome: chrome,
+        lookUp: held == none ? conversationId : "",
+        onLookedUp: { id in lookedUp = id },
+        names: names,
+        people: people,
+      )
     }
   }
 }
@@ -678,10 +740,15 @@ func alloConversationToolbar(_ chrome: AlloConversationChrome) -> View {
 }
 
 /// The conversation while the device starts or cannot: the skeleton, or "not available yet", or "this chat isn't here".
+/// `lookUp`: an id with no conversation here, read as a person (an account id starts a new conversation with them).
 struct AlloConversationWaiting: View {
   let chat: AlloChat
   let view: AlloChatsView
   let chrome: AlloConversationChrome
+  var lookUp: String = ""
+  var onLookedUp: (String) -> Void = { _ in }
+  var names: AlloInboxPeople? = none
+  var people: AlloPeople? = none
 
   var body: some View {
     ScrollView {
@@ -702,6 +769,13 @@ struct AlloConversationWaiting: View {
       defer { stop() }
       await Task.cancellation
     }
+    .task(id: lookUp) {
+      if lookUp.isEmpty { return }
+      if let host = people, let known = names {
+        await known.load(host, [lookUp])
+      }
+      onLookedUp(lookUp)
+    }
   }
 }
 
@@ -713,6 +787,17 @@ struct AlloConversationLive: View {
   let conversationId: String
   let person: String
   let chrome: AlloConversationChrome
+  /// A message request to the reader: Accept, Delete and Block in place of the messaging bar.
+  var request: Bool = false
+  var block: ((String) async -> Bool)? = none
+  var onClosed: (() -> Void)? = none
+
+  func bar() -> View {
+    if request {
+      return AlloRequestBar(chat: chat, conversationId: conversationId, person: person, name: names.name(person), block: block, onClosed: onClosed)
+    }
+    return AlloMessageBar(chat: chat, conversationId: conversationId, person: person)
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: .none) {
@@ -722,7 +807,7 @@ struct AlloConversationLive: View {
     .frame(width: .full)
     .grow()
     .topToolbar(alloConversationToolbar(chrome))
-    .bottomToolbar(AlloMessageBar(chat: chat, conversationId: conversationId), { placement: "overlay", scrollEdge: "none", keyboard: "follow" })
+    .bottomToolbar(bar(), { placement: "overlay", scrollEdge: "none", keyboard: "follow" })
     .replacesBottomBar(true)
     .task {
       // The opened attachments live while the conversation is in front, and go with it.
@@ -732,7 +817,7 @@ struct AlloConversationLive: View {
       defer { stop() }
       await Task.cancellation
     }
-    .task(id: "\(conversationId)|\(chat.thread(conversationId).count)") { chat.markRead(conversationId) }
+    .task(id: "\(conversationId)|\(chat.thread(conversationId).count)") { if !request { chat.markRead(conversationId) } }
     .task(id: person) { await names.load(people, [person]) }
   }
 }
@@ -860,5 +945,168 @@ struct AlloPeopleList: View {
       }
       .frame(width: .full)
     }
+  }
+}
+
+
+// MARK: Message requests
+
+/// The row at the top of the chats that opens the Requests: how many wait. Someone the reader does not follow lands there, with
+/// no notification, until the reader accepts.
+struct AlloRequestsEntry: View {
+  let count: Int
+  let onPress: () -> Void
+
+  var body: some View {
+    ListItem(String(localized: "allo.requests.title", defaultValue: "Requests"))
+    .supporting(String(localized: "allo.requests.entryHint", defaultValue: "Chats from people you don't follow"))
+    .prefix(Icon(.chatNewLine).foreground(.muted))
+    .trailing(Badge("\(count)"))
+    .label(String(localized: "allo.requests.entryLabel", args: ["count": "\(count)"], defaultValue: "Requests, {count} waiting"))
+    .testID("allo-requests")
+    .onPress { onPress() }
+  }
+}
+
+/// The Requests, a screen: the message requests (chats from people the reader does not follow), each opening its conversation,
+/// where the reader accepts, deletes or blocks. The same in every app that shows Allo's chats.
+public struct AlloRequestsScreen: View {
+  let chat: AlloChat
+  let people: AlloPeople
+  var names: AlloInboxPeople = AlloInboxPeople()
+  /// A request was chosen: the host opens its conversation.
+  let onOpen: (String) -> Void
+
+  public var body: some View {
+    let rows = alloInboxRows(chat, names, people, requests: true)
+    VStack(alignment: .leading, spacing: .sm) {
+      Text(
+        String(
+          localized: "allo.requests.hint",
+          defaultValue: "Chats from people you don't follow. They won't know you've seen them until you accept.",
+        ),
+      )
+      .font(.caption1)
+      .foreground(.muted)
+      .padding(.horizontal, .lg)
+      if rows.isEmpty {
+        EmptyState(String(localized: "allo.requests.empty", defaultValue: "No requests"))
+        .style(.compact)
+      } else {
+        VStack(alignment: .leading, spacing: .none) {
+          for row in rows {
+            ListItem(row.name)
+            .supporting(row.lastLine)
+            .supportingLines(1)
+            .prefix(Avatar(row.picture, { name: row.name }))
+            .label(row.name)
+            .testID("allo-request-\(row.id)")
+            .onPress { onOpen(row.id) }
+            .id(row.id)
+          }
+        }
+        .frame(width: .full)
+      }
+    }
+    .frame(width: .full)
+    .topToolbar(TopToolbar(String(localized: "allo.requests.title", defaultValue: "Requests")))
+    .task { await chat.refreshRequests() }
+    .task(id: chat.requests.count) { await names.load(people, chat.requests.map { $0.peer }) }
+  }
+}
+
+/// A message request's bar, in place of the messaging bar: who wants to chat, and Accept, Delete and (when the host can)
+/// Block. Until it is accepted the reader's reading is not marked and nothing is sent back.
+struct AlloRequestBar: View {
+  let chat: AlloChat
+  let conversationId: String
+  let person: String
+  let name: String
+  var block: ((String) async -> Bool)? = none
+  var onClosed: (() -> Void)? = none
+
+  @State private var busy: Bool = false
+  @State private var failed: Bool = false
+
+  func run(_ action: () async -> Bool, closes: Bool) {
+    if busy { return }
+    busy = true
+    failed = false
+    Task {
+      let done = await action()
+      busy = false
+      failed = !done
+      if done && closes {
+        onClosed?()
+      }
+    }
+  }
+
+  func delete() {
+    Task {
+      let sure = await confirm(
+        title: String(localized: "allo.requests.deleteTitle", defaultValue: "Delete this request?"),
+        message: String(localized: "allo.requests.deleteMessage", defaultValue: "The chat goes, and nothing more from it reaches you."),
+        confirmLabel: String.common(.delete),
+        cancelLabel: String.common(.cancel),
+        destructive: true,
+      )
+      if sure {
+        run({ await chat.deleteRequest(conversationId) }, closes: true)
+      }
+    }
+  }
+
+  func blockPerson(_ host: (String) async -> Bool) {
+    Task {
+      let sure = await confirm(
+        title: String(localized: "allo.requests.blockTitle", args: ["name": name], defaultValue: "Block {name}?"),
+        message: String(localized: "allo.requests.blockMessage", defaultValue: "They can't chat with you, and this request goes."),
+        confirmLabel: String(localized: "allo.requests.block", defaultValue: "Block"),
+        cancelLabel: String.common(.cancel),
+        destructive: true,
+      )
+      if sure {
+        run({ (await host(person)) && (await chat.deleteRequest(conversationId)) }, closes: true)
+      }
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .sm) {
+      Text(String(localized: "allo.requests.wants", args: ["name": name], defaultValue: "{name} wants to chat with you"))
+      .font(.body)
+      .weight(.semibold)
+      Text(String(localized: "allo.requests.barHint", defaultValue: "They won't know you've seen this until you accept."))
+      .font(.caption1)
+      .foreground(.muted)
+      if failed {
+        Text(String(localized: "allo.requests.failed", defaultValue: "Couldn't do that. Try again.")).font(.caption1).foreground(.destructive)
+      }
+      HStack(alignment: .center, spacing: .sm) {
+        Button(String(localized: "allo.requests.accept", defaultValue: "Accept"))
+        .disabled(busy)
+        .testID("allo-request-accept")
+        .onPress { run({ await chat.accept(conversationId) }, closes: false) }
+        Button(String.common(.delete))
+        .style(.subtle)
+        .tint(.neutral)
+        .disabled(busy)
+        .testID("allo-request-delete")
+        .onPress { delete() }
+        if let host = block {
+          Button(String(localized: "allo.requests.block", defaultValue: "Block"))
+          .style(.subtle)
+          .tint(.danger)
+          .disabled(busy)
+          .testID("allo-request-block")
+          .onPress { blockPerson(host) }
+        }
+      }
+      .wrap()
+    }
+    .padding(.horizontal, .md)
+    .padding(.bottom, .sm)
+    .frame(width: .full)
   }
 }

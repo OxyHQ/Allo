@@ -7,6 +7,7 @@
 // (docs/allo-bloom-app.md): a page for them now would be a promise the app does not keep.
 
 import AlloApp
+import AlloChatSettings
 import AlloDevices
 import Navigation
 import OxyAccountCenter
@@ -42,9 +43,10 @@ public func alloSettingsGroups() -> [SettingsDialogGroup] {
   ]
 }
 
-/// The title of a page the list does not hold: Blocked, reached from Privacy.
+/// The title of a page the list does not hold: Blocked and Who can message you, reached from Privacy.
 public func alloSettingsExtraTitle(_ id: String) -> String? {
   if id == "privacy-blocked" { return String(localized: "settings.privacy.blocked", defaultValue: "Blocked") }
+  if id == "privacy-chat" { return String(localized: "settings.privacy.whoCanMessage", defaultValue: "Who can message you") }
   return none
 }
 
@@ -71,6 +73,8 @@ public struct SettingsPageContent: View {
       PrivacyPage()
     } else if id == "privacy-blocked" {
       BlockedPage()
+    } else if id == "privacy-chat" {
+      ChatPrivacyPage()
     } else {
       GeneralPage()
     }
@@ -194,6 +198,15 @@ struct PlusPage: View {
   }
 }
 
+/// Who can message you: AlloSDK's chat settings (`AlloChatSettingsScreen`), the same screen Mention shows.
+struct ChatPrivacyPage: View {
+  var body: some View {
+    if let chat = AlloApp.shared.chat() {
+      AlloChatSettingsScreen(chat: chat)
+    }
+  }
+}
+
 struct PrivacyPage: View {
   var body: some View {
     if let store = AlloApp.shared.privacy() {
@@ -241,6 +254,17 @@ struct PrivacySettings: View {
             .label(String(localized: "settings.privacy.showOnlineStatus", defaultValue: "Show online status"))
             .testID("allo-online-status"),
           )
+          GroupedSectionItem(String(localized: "settings.privacy.whoCanMessage", defaultValue: "Who can message you"))
+          .description(
+            String(
+              localized: "settings.privacy.whoCanMessageDesc",
+              defaultValue: "Everyone, the people you follow, or nobody. Chats from people you don't follow go to Requests.",
+            ),
+          )
+          .descriptionLines(0)
+          .chevron()
+          .testID("allo-privacy-chat")
+          .onPress { alloSettings.show("privacy-chat") }
           GroupedSectionItem(String(localized: "settings.privacy.blocked", defaultValue: "Blocked"))
           .description(
             String(

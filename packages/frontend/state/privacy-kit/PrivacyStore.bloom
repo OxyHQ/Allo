@@ -98,6 +98,18 @@ public final class PrivacyStore {
     }
   }
 
+  /// Blocks one person (`POST /api/profile/blocks`): no new chat or invitation either way. True when done; a person blocked
+  /// already counts as done.
+  public func block(_ id: String) async -> Bool {
+    do {
+      let _ = try await host.allo(.post, "/api/profile/blocks", jsonObject(["blockedId": String.encode(id)]))
+      blockedPhase = PrivacyPhase.idle
+      return true
+    } catch {
+      return false
+    }
+  }
+
   /// Unblocks one person. True when done; they stay listed when it failed.
   public func unblock(_ id: String) async -> Bool {
     do {

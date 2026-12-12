@@ -28,6 +28,15 @@ export const MEMBER_STATES = ['joined', 'left', 'removed'] as const;
 export const memberStateSchema = z.enum(MEMBER_STATES);
 export type MemberState = z.infer<typeof memberStateSchema>;
 
+/**
+ * Where a direct conversation sits for one member (Allo's message requests): `accepted` in their chats, `request` in
+ * their Requests until they accept it. Someone they do not follow lands in `request` when their "who can message you"
+ * setting is everyone. The server knows only this, never what was written.
+ */
+export const MEMBER_INBOXES = ['accepted', 'request'] as const;
+export const memberInboxSchema = z.enum(MEMBER_INBOXES);
+export type MemberInbox = z.infer<typeof memberInboxSchema>;
+
 export const LEAF_STATES = ['pending_welcome', 'active', 'removed'] as const;
 export const leafStateSchema = z.enum(LEAF_STATES);
 export type LeafState = z.infer<typeof leafStateSchema>;
@@ -42,6 +51,8 @@ export const conversationMemberSchema = z.object({
   role: memberRoleSchema,
   state: memberStateSchema,
   joinedAt: isoDateSchema,
+  /** Absent from a server older than message requests: `accepted`. */
+  inbox: memberInboxSchema.optional(),
 });
 export type ConversationMember = z.infer<typeof conversationMemberSchema>;
 
@@ -169,6 +180,12 @@ export const listConversationsResponseSchema = z.object({
   conversations: z.array(conversationSummarySchema),
 });
 export type ListConversationsResponse = z.infer<typeof listConversationsResponseSchema>;
+
+/** `POST /v1/conversations/:id/accept`: the caller's request moves to their chats. */
+export const acceptConversationResponseSchema = z.object({
+  conversation: conversationSummarySchema,
+});
+export type AcceptConversationResponse = z.infer<typeof acceptConversationResponseSchema>;
 
 /** `GET /v1/conversations/:id` */
 export const conversationResponseSchema = z.object({

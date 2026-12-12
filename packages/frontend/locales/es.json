@@ -44,7 +44,9 @@
       "title": "Privacidad",
       "unblock": "Desbloquear",
       "unblockError": "No se pudo desbloquear. Inténtalo de nuevo.",
-      "updateError": "No se pudieron actualizar tus ajustes de privacidad"
+      "updateError": "No se pudieron actualizar tus ajustes de privacidad",
+      "whoCanMessage": "Quién puede escribirte",
+      "whoCanMessageDesc": "Todos, las personas que sigues o nadie. Los chats de personas a las que no sigues van a Solicitudes."
     },
     "title": "Ajustes",
     "chats": {

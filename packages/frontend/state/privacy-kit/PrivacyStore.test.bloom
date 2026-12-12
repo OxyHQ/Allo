@@ -37,6 +37,11 @@ final class FakePrivacy {
       self.online = body?["privacy"]?["showOnlineStatus"]?.bool ?? self.online
       return self.settings()
     }
+    if path == "/api/profile/blocks" && method == HTTPMethod.post {
+      let id = body?["blockedId"]?.string ?? ""
+      if !self.blocked.contains(id) { self.blocked.append(id) }
+      return jsonObject(["data": jsonObject(["success": Bool.encode(true)])])
+    }
     if path == "/api/profile/blocks" && method == HTTPMethod.get {
       return jsonObject(["data": jsonObject(["blockedUsers": Array.encode(self.blocked, { String.encode($0) })])])
     }
@@ -60,11 +65,13 @@ func privacyRun() async -> [String] {
   await store.loadBlocked()
   out.append(store.blocked.map { "\($0.id):\($0.name):\($0.handle)" }.joined(","))
   out.append("\(await store.unblock("u1")) \(store.blocked.map { $0.id }.joined(",")) \(server.blocked.joined(","))")
+  // A message request's Block: on Allo, so the list reads it again.
+  out.append("\(await store.block("u3")) \(server.blocked.joined(",")) \(store.blockedPhase == PrivacyPhase.idle)")
   return out
 }
 
-test("privacy: the switch is saved, and put back when it could not be; blocked people are named from Oxy and unblocked") {
-  #expect(await privacyRun() == ["true true", "true false false", "false false", "u1:Ana:ana,u2::", "true u2 u2"])
+test("privacy: the switch is saved, and put back when it could not be; blocked people are named from Oxy, unblocked and blocked") {
+  #expect(await privacyRun() == ["true true", "true false false", "false false", "u1:Ana:ana,u2::", "true u2 u2", "true u2,u3 true"])
 }
 
 test("an answer that does not say the online status leaves it on") {

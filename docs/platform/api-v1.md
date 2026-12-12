@@ -27,6 +27,7 @@ Every non-2xx answer is `ErrorResponse`:
 | --- | --- | --- |
 | `unauthorized` | 401 | no or invalid Oxy session; instance signature missing, stale or wrong |
 | `forbidden` | 403 | authenticated, but not allowed: not a member, not the owner, another account's instance |
+| `not_accepted` | 403 | the person takes no new chat from the caller: their "who can message you" (`details.reason`: `nobody`, `following`); a block either way stays `forbidden` |
 | `not_found` | 404 | the conversation, instance, event or blob does not exist for this caller |
 | `validation_failed` | 400 | the body or query did not satisfy its schema; `details` carries the zod issues |
 | `epoch_conflict` | 409 | an event at a stale epoch, or a `PUT group-info` for an epoch that is not the current one; `details: EpochConflictDetails` `{ currentEpoch }` |
@@ -217,10 +218,11 @@ local rows into 125, and the server's stock grew by the target on each one.
 
 | method | path | auth | request | response | errors |
 | --- | --- | --- | --- | --- | --- |
-| POST | `/v1/conversations` | instance-signed | `CreateConversationRequest` | `CreateConversationResponse` `{ conversation, created }` | `validation_failed`, `key_packages_exhausted`, `idempotency_conflict` |
+| POST | `/v1/conversations` | instance-signed | `CreateConversationRequest` | `CreateConversationResponse` `{ conversation, created }` | `validation_failed`, `key_packages_exhausted`, `idempotency_conflict`, `not_accepted` |
 | GET | `/v1/conversations` | instance-signed | — | `ListConversationsResponse` | — |
 | GET | `/v1/conversations/:id` | instance-signed | — | `ConversationResponse` | `not_found` |
 | POST | `/v1/conversations/:id/leave` | instance-signed | — | `204` | `not_found` |
+| POST | `/v1/conversations/:id/accept` | instance-signed | — | `AcceptConversationResponse` `{ conversation }` | `not_found` |
 
 `CreateConversationRequest` is `{ kind, mlsGroupId, memberAccountIds, idempotencyKey, initialCommit? }`.
 `memberAccountIds` names the OTHER members: exactly one for a `dm`, 0..255 for
@@ -232,7 +234,22 @@ transaction. A DM is unique per pair on `dmKeyFor(appId, a, b)` =
 `${appId}:${sorted a}:${sorted b}`; a second creation returns the existing one
 with `created: false` and HTTP 200, and the caller joins it by adding leaves.
 
-`ConversationSummary` is `{ id, kind, appId, mlsGroupId, epoch, lastSeq, members: ConversationMember[], leaves: ConversationLeaf[], myLeafState: LeafState | null, createdByAccountId, createdAt }`
+**Chat settings and message requests.** A new `dm` is made only when its
+recipient takes it (`services/platform/chatAcceptance.ts`): no block either way
+(Allo's own or Oxy's; else `forbidden`), their `privacy.whoCanMessage` not
+`nobody`, and, under `following`, a sender they follow; otherwise `not_accepted`. A sender they do
+not follow, under `everyone`, makes a message request: their member's `inbox`
+is `request` (it is `accepted` otherwise) until they accept it
+(`POST …/accept`); deleting one is `leave`. Their devices get no push for it
+(the socket still nudges). The rule decides only new conversations: an existing
+DM is converged on whatever the setting says now. `POST /v1/pending-chats` is
+decided the same way, and its answer says the `inbox` the chat will land in.
+`GET /api/chat-privacy/accepts/:accountId` (`{ accepts, reason?, inbox? }`) and
+`GET /api/chat-privacy/requests` (`{ count }`, requests and chats waiting for
+the caller's first device from people they do not follow) answer the same
+questions with the Oxy session alone, for an app that is not a chat device.
+
+`ConversationSummary` is `{ id, kind, appId, mlsGroupId, epoch, lastSeq, members: ConversationMember[], leaves: ConversationLeaf[], myLeafState: LeafState | null, createdByAccountId, createdAt }`; a `ConversationMember` is `{ accountId, role, state, joinedAt, inbox? }`
 with `ConversationMember` `{ accountId, role: owner|admin|member, state: joined|left|removed, joinedAt }`
 and `ConversationLeaf` `{ instanceId, accountId, state: pending_welcome|active|removed, addedEpoch }`.
 The server never knows a conversation's name; that is a `conversation` app

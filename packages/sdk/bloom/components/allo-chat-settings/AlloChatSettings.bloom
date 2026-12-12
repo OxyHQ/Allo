@@ -1,0 +1,115 @@
+// Allo's chat settings, one screen in every app that shows the person's chats (Allo's Settings, Mention's Settings → Privacy →
+// Chat): who can start a chat with them. The setting is Allo's, kept on Allo's API as the person (`privacy.whoCanMessage`) and
+// enforced there where a chat is made, so what this screen says is what every app and every device does:
+//
+// - Everyone: anyone can write; someone the person does not follow lands in their Requests, with no notification, until accepted.
+// - People you follow: only they can start a chat.
+// - Nobody: nobody can start a new chat. The chats the person already has stay.
+//
+// A block (Allo's or Oxy's, either way) stops a chat whatever this says.
+
+import AlloChat
+import SettingsDialog
+
+/// Where the screen's read is.
+public enum AlloChatSettingsPhase: Equatable {
+  case loading
+  case ready
+  case failed
+}
+
+/// What a "who can message you" choice says under the setting.
+public func alloWhoCanMessageHint(_ value: AlloWhoCanMessage) -> String {
+  switch value {
+  case .everyone:
+    return String(
+      localized: "allo.chatSettings.everyoneHint",
+      defaultValue: "Anyone can start a chat with you. Chats from people you don't follow go to Requests, with no notification.",
+    )
+  case .following:
+    return String(localized: "allo.chatSettings.followingHint", defaultValue: "Only people you follow can start a chat with you.")
+  case .nobody:
+    return String(localized: "allo.chatSettings.nobodyHint", defaultValue: "Nobody can start a new chat with you. Your chats stay.")
+  }
+}
+
+/// A choice's name.
+public func alloWhoCanMessageLabel(_ value: AlloWhoCanMessage) -> String {
+  switch value {
+  case .everyone:
+    return String(localized: "allo.chatSettings.everyone", defaultValue: "Everyone")
+  case .following:
+    return String(localized: "allo.chatSettings.following", defaultValue: "People you follow")
+  case .nobody:
+    return String(localized: "allo.chatSettings.nobody", defaultValue: "Nobody")
+  }
+}
+
+/// Every choice, in order.
+public let ALLO_WHO_CAN_MESSAGE: [AlloWhoCanMessage] = [AlloWhoCanMessage.everyone, AlloWhoCanMessage.following, AlloWhoCanMessage.nobody]
+
+/// The chat settings, plain content for the host's settings frame (a dialog's pane, a screen with its title and Back).
+public struct AlloChatSettingsScreen: View {
+  /// The person's chats (their Oxy session reaches Allo's API; no chat device is made).
+  let chat: AlloChat
+
+  @State private var phase: AlloChatSettingsPhase = AlloChatSettingsPhase.loading
+  @State private var setting: AlloWhoCanMessage = AlloWhoCanMessage.everyone
+  @State private var saving: Bool = false
+
+  func load() async {
+    phase = AlloChatSettingsPhase.loading
+    if let read = await chat.whoCanMessage() {
+      setting = read
+      phase = AlloChatSettingsPhase.ready
+    } else {
+      phase = AlloChatSettingsPhase.failed
+    }
+  }
+
+  /// The choice painted at once, put back with a toast when Allo refused it.
+  func choose(_ value: AlloWhoCanMessage) {
+    if value == setting || saving { return }
+    let was = setting
+    setting = value
+    saving = true
+    Task {
+      let kept = await chat.setWhoCanMessage(value)
+      saving = false
+      if kept != value {
+        setting = was
+        toast(String(localized: "allo.chatSettings.saveFailed", defaultValue: "Couldn't change your chat settings. Try again."), type: "error")
+      }
+    }
+  }
+
+  public var body: some View {
+    let title = String(localized: "allo.chatSettings.whoCanMessage", defaultValue: "Who can message you")
+    VStack(alignment: .leading, spacing: .md) {
+      if phase == AlloChatSettingsPhase.failed {
+        EmptyState(String(localized: "allo.chatSettings.loadFailed", defaultValue: "Couldn't load your chat settings"))
+        .style(.compact)
+        .action(Button(String.common(.retry)).onPress { Task { await load() } })
+      } else if phase == AlloChatSettingsPhase.loading {
+        SettingsSkeleton(count: 1)
+      } else {
+        GroupedSection {
+          GroupedSectionItem(title)
+          .description(alloWhoCanMessageHint(setting))
+          .descriptionLines(0)
+          .wrapControl()
+          .trailing(
+            SettingsSelect(
+              title,
+              Binding(get: setting, set: { value in choose(value) }),
+              ALLO_WHO_CAN_MESSAGE.map { value in ({ value: value, label: alloWhoCanMessageLabel(value) }) },
+            )
+            .testID("allo-who-can-message"),
+          )
+        }
+      }
+    }
+    .frame(width: .full)
+    .task(id: chat.accountId) { await load() }
+  }
+}

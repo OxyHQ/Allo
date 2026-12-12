@@ -33,6 +33,7 @@ export const STATUS_BY_CODE: Readonly<Record<AlloErrorCode, number>> = {
   handle_taken: 409,
   gone: 410,
   channel_full: 409,
+  not_accepted: 403,
   unavailable: 503,
   internal: 500,
 };
