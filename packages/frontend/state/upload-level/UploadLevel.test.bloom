@@ -1,0 +1,14 @@
+import OxyAccountCenter
+import UploadLevel
+
+test("Allo has no Plus, so Original is never sent: a chosen Original uploads as HD") {
+  #expect(!alloPlusEntitled())
+  #expect(
+    effectiveUploadQuality(UploadQuality.original, plus: alloPlusEntitled()) == UploadQuality.hd,
+  )
+  #expect(alloUploadQuality.app == "allo")
+}
+
+test("before the account's choice is read, a chat upload is HD") {
+  #expect(alloUploadLevel() == UploadQuality.hd)
+}

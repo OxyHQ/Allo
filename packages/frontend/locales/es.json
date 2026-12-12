@@ -46,7 +46,10 @@
       "unblockError": "No se pudo desbloquear. Inténtalo de nuevo.",
       "updateError": "No se pudieron actualizar tus ajustes de privacidad"
     },
-    "title": "Ajustes"
+    "title": "Ajustes",
+    "chats": {
+      "title": "Chats"
+    }
   },
   "tabs": {
     "channels": "Canales",

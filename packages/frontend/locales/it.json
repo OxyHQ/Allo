@@ -46,7 +46,10 @@
       "unblockError": "Impossibile sbloccare. Riprova.",
       "updateError": "Impossibile aggiornare le impostazioni sulla privacy"
     },
-    "title": "Impostazioni"
+    "title": "Impostazioni",
+    "chats": {
+      "title": "Chat"
+    }
   },
   "tabs": {
     "channels": "Canali",
