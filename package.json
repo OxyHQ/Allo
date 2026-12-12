@@ -56,6 +56,6 @@
   },
   "dependencies": {
     "@oxy.so/contracts": "7.21.0",
-    "@oxy.so/core": "7.80.0"
+    "@oxy.so/core": "7.81.1"
   }
 }
