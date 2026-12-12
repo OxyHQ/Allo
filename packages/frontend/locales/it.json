@@ -49,10 +49,21 @@
     "title": "Impostazioni",
     "chats": {
       "title": "Chat"
+    },
+    "plus": {
+      "description": "Scopri cosa offre Allo Plus e quanto costa."
     }
   },
   "tabs": {
     "channels": "Canali",
     "chats": "Chat"
+  },
+  "plus": {
+    "subtitle": "Le tue foto e i tuoi video come li hai scattati, in ogni chat.",
+    "benefits": {
+      "chats": "Chat crittografate end-to-end su tutti i tuoi dispositivi",
+      "original": "Foto e video in qualità originale",
+      "originalDescription": "Inviali nelle chat come li hai scattati, senza ricomprimerli."
+    }
   }
 }

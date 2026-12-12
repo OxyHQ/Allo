@@ -1,0 +1,21 @@
+import OxyAccountCenter
+import Session
+import UploadLevel
+
+/// Allo Plus (`/plus`): OxyServices' Plus paywall (`PlusScreen`, the one Mention Plus shows too) for Allo Plus, pushed over the page that
+/// opened it (Settings → Plus, Settings → Chats' Original). Its price is Oxy's catalogue's: until it is published, "Coming soon".
+struct AlloPlusScreen: View {
+  private let session = Session.shared
+
+  var body: some View {
+    PlusScreen(
+      product: ALLO_PLUS,
+      account: session.account,
+      subtitle: String(localized: "plus.subtitle", defaultValue: "Your photos and videos as they were taken, in every chat."),
+      settingsName: String(localized: "settings.title", defaultValue: "Settings"),
+      benefits: Binding(get: alloPlusBenefits(), set: { _ in }),
+    )
+    // A purchase finished on Peable's page is read again when the person comes back.
+    .task(id: session.accountId ?? "") { await AlloPlus.shared.load(refresh: true) }
+  }
+}
