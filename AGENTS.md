@@ -36,7 +36,7 @@ Backend tests need a local Postgres and nothing else; see
 - Postgres is the only store; routes go through `db/<domain>/` repositories and never build SQL.
 - `oxy.middleware.auth()` takes a token only from a header starting with exactly `"Bearer "`.
 - First-party never asks people for permissions: this app acts for a person with `actingFor` on what oxy's first-party registry declares (oxy ADR 0066); permissions, scopes and consent are only for third parties.
-- The app's version is `bloom.json`'s `app` (`version` and `build` together, versionCode = major × 1,000,000 + minor × 1,000 + patch); Android releases only by hand (`android-release.yml`), the web after the owner switches `vars.BLOOM_WEB_DEPLOY` on.
+- The app's version is `bloom.json`'s `app` (`version` and `build` together, versionCode = major × 1,000,000 + minor × 1,000 + patch); Android betas release themselves (`android-release.yml`: after a push that touches the app or daily when Bloom or oxy moved, with a computed version, on Play's beta track), the web after the owner switches `vars.BLOOM_WEB_DEPLOY` on.
 
 ## Boundaries
 
