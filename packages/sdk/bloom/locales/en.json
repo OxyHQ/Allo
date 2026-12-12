@@ -119,7 +119,9 @@
     },
     "thread": {
       "waiting": "Waiting for them to join",
-      "waitingHint": "Sends when they open Mention or Allo"
+      "waitingHint": "Sends when they open Mention or Allo",
+      "today": "Today",
+      "yesterday": "Yesterday"
     },
     "attachment": {
       "photo": "Photo",

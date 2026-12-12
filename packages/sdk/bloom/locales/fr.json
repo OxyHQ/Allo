@@ -119,7 +119,9 @@
     },
     "thread": {
       "waiting": "En attente de son arrivée",
-      "waitingHint": "Sera envoyé à l'ouverture de Mention ou d'Allo"
+      "waitingHint": "Sera envoyé à l'ouverture de Mention ou d'Allo",
+      "today": "Aujourd'hui",
+      "yesterday": "Hier"
     },
     "attachment": {
       "photo": "Photo",

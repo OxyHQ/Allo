@@ -119,7 +119,9 @@
     },
     "thread": {
       "waiting": "Katılması bekleniyor",
-      "waitingHint": "Mention veya Allo'yu açtığında gönderilecek"
+      "waitingHint": "Mention veya Allo'yu açtığında gönderilecek",
+      "today": "Bugün",
+      "yesterday": "Dün"
     },
     "attachment": {
       "photo": "Fotoğraf",

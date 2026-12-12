@@ -119,7 +119,9 @@
     },
     "thread": {
       "waiting": "Ждём, пока присоединится",
-      "waitingHint": "Отправится, когда откроет Mention или Allo"
+      "waitingHint": "Отправится, когда откроет Mention или Allo",
+      "today": "Сегодня",
+      "yesterday": "Вчера"
     },
     "attachment": {
       "photo": "Фото",

@@ -119,7 +119,9 @@
     },
     "thread": {
       "waiting": "بانتظار انضمامه",
-      "waitingHint": "سيُرسل عندما يفتح Mention أو Allo"
+      "waitingHint": "سيُرسل عندما يفتح Mention أو Allo",
+      "today": "اليوم",
+      "yesterday": "أمس"
     },
     "attachment": {
       "photo": "صورة",
