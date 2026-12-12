@@ -119,7 +119,9 @@
     },
     "thread": {
       "waiting": "In attesa che si unisca",
-      "waitingHint": "Verrà inviato quando aprirà Mention o Allo"
+      "waitingHint": "Verrà inviato quando aprirà Mention o Allo",
+      "today": "Oggi",
+      "yesterday": "Ieri"
     },
     "attachment": {
       "photo": "Foto",

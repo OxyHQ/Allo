@@ -119,7 +119,9 @@
     },
     "thread": {
       "waiting": "उनके जुड़ने का इंतज़ार",
-      "waitingHint": "Mention या Allo खोलने पर भेजा जाएगा"
+      "waitingHint": "Mention या Allo खोलने पर भेजा जाएगा",
+      "today": "आज",
+      "yesterday": "कल"
     },
     "attachment": {
       "photo": "फ़ोटो",

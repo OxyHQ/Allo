@@ -119,7 +119,9 @@
     },
     "thread": {
       "waiting": "Wartet auf die Person",
-      "waitingHint": "Wird gesendet, sobald Mention oder Allo geöffnet wird"
+      "waitingHint": "Wird gesendet, sobald Mention oder Allo geöffnet wird",
+      "today": "Heute",
+      "yesterday": "Gestern"
     },
     "attachment": {
       "photo": "Foto",

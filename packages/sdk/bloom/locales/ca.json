@@ -119,7 +119,9 @@
     },
     "thread": {
       "waiting": "Esperant que s'hi uneixi",
-      "waitingHint": "S'enviarà quan obri Mention o Allo"
+      "waitingHint": "S'enviarà quan obri Mention o Allo",
+      "today": "Avui",
+      "yesterday": "Ahir"
     },
     "attachment": {
       "photo": "Foto",

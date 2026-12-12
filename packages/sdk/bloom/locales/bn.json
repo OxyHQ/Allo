@@ -119,7 +119,9 @@
     },
     "thread": {
       "waiting": "যোগ দেওয়ার অপেক্ষায়",
-      "waitingHint": "Mention বা Allo খুললে পাঠানো হবে"
+      "waitingHint": "Mention বা Allo খুললে পাঠানো হবে",
+      "today": "আজ",
+      "yesterday": "গতকাল"
     },
     "attachment": {
       "photo": "ছবি",

@@ -12,9 +12,18 @@ test("a row's last line is the newest message, the reader's marked as theirs") {
   #expect(alloLastLine([message("1", "ana", "hola"), message("2", "me", "qué tal")], me: "me") == "You: qué tal")
 }
 
-test("bubbles run by sender: first, middle, last, and a lone one single") {
-  let thread = [message("1", "ana", "a"), message("2", "ana", "b"), message("3", "ana", "c"), message("4", "me", "d"), message("5", "ana", "e")]
-  #expect([0, 1, 2, 3, 4].map { alloRunPosition(thread, $0) } == ["first", "middle", "last", "single", "single"])
+func sent(_ id: String, _ sender: String, _ at: Double) -> AlloMessage {
+  AlloMessage(id: id, conversationId: "c1", sender: sender, text: id, at: at)
+}
+
+test("a thread is dated where it starts and after an hour of silence, and bubbles run by sender between the labels") {
+  // 2026-12-10 10:00 UTC, 10:01, 10:02, then 11:30 (an hour and a half later), 11:31.
+  let start = 1_796_896_800_000.0
+  let thread = [sent("1", "ana", start), sent("2", "ana", start + 60_000.0), sent("3", "me", start + 120_000.0), sent("4", "me", start + 5_400_000.0), sent("5", "ana", start + 5_460_000.0)]
+  let lines = alloThreadLines(thread, me: "me", today: "Today", yesterday: "Yesterday", now: Date(millisecondsSince1970: start + 86_400_000.0 * 30.0))
+  #expect(lines.map { $0.id } == ["day-1", "1", "2", "3", "day-4", "4", "5"])
+  #expect(lines.map { $0.continues } == [false, false, true, false, false, false, false])
+  #expect(lines.map { $0.index } == [-1, 0, 1, 2, -1, 3, 4])
 }
 
 @MainActor

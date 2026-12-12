@@ -4,8 +4,9 @@
 // device that started using the person's chats (OK, Remove). They sit over the host's `AlloChat` (the device; every key stays in
 // Allo's engine) and know no route: the host hands in its navigation as callbacks (open a conversation, a person) and its
 // session as `AlloPeople`, and its theme reaches them as it reaches any view. Bloom's pieces only: `ListItem` rows with an
-// `Avatar` and a `Badge`, `MessageBubble`s in a `VirtualList`, Bloom's `Composer` as the messaging bar (a bottom toolbar),
-// `EmptyState`, the skeleton, `Button`, `Search`, `BottomSheet`. Nothing paints a background of its own.
+// `Avatar` and a `Badge`; the conversation is BloomUI's (`Conversation`, the one Gemies' chats draw: its list, bubbles, day labels,
+// long-press menu, messaging bar and toolbar), fed Allo's messages; `EmptyState`, the skeleton, `Button`, `Search`, `BottomSheet`.
+// Nothing paints a background of its own.
 //
 // Three layers, each usable alone: the engine (`AlloEngine`, no UI) under `AlloChat` (the device's logic, `state/allo-chat`)
 // under these screens. The views that draw are fed plain values (`AlloInboxRow`, the messages), so a screen is its state's
@@ -14,12 +15,13 @@
 import AlloChat
 import AlloLinks
 import AlloShare
+import Conversation
 import FileUpload
 
 /// A skeleton row's picture.
 let ALLO_INBOX_AVATAR: Double = 44.0
-/// A thread's reading column at its widest.
-let ALLO_THREAD_WIDTH: Double = 664.0
+/// The width a photo is fitted into in a bubble (Bloom's `ImageMessage`): a video's player and a photo's placeholder take it too.
+let ALLO_MEDIA_WIDTH: Double = 260.0
 
 /// The people of the chats (their names and pictures), read from Oxy once each (`GET /users/:id`) and kept.
 @Observable
@@ -97,30 +99,45 @@ func alloAttachmentRatio(_ attachment: AlloAttachment) -> Double {
   return Double(attachment.width) / Double(attachment.height)
 }
 
-/// Where a message sits in its sender's run (`MessageBubble.groupPosition`): runs break when the sender changes.
-public func alloRunPosition(_ messages: [AlloMessage], _ index: Int) -> String {
-  let sender = messages[index].sender
-  let joinsBefore = index > 0 && messages[index - 1].sender == sender
-  let joinsAfter = index + 1 < messages.count && messages[index + 1].sender == sender
-  if joinsBefore && joinsAfter { return "middle" }
-  if joinsBefore { return "last" }
-  if joinsAfter { return "first" }
-  return "single"
+/// One line of a conversation's thread, as plain values: a day label, or a message (its index in the thread) and whether it continues
+/// its sender's run.
+public struct AlloThreadLine: Equatable, Identifiable {
+  public let id: String
+  /// The day's words; empty on a message's line.
+  public let day: String
+  /// The message's index in the thread; -1 on a day's line.
+  public let index: Int
+  public let continues: Bool
 }
 
-/// `alloRunPosition` as the bubble's token.
-func alloBubblePosition(_ messages: [AlloMessage], _ index: Int) -> MessagePosition {
-  let run = alloRunPosition(messages, index)
-  if run == "first" { return "first" }
-  if run == "middle" { return "middle" }
-  if run == "last" { return "last" }
-  return "single"
-}
-
-/// The bubble's side: the reader's own on theirs.
-func alloBubbleTone(_ mine: Bool) -> MessageTone {
-  if mine { return "outgoing" }
-  return "incoming"
+/// The thread's lines: a label where a day starts or an hour of silence passed (the day and the time, as Gemies' bubble threads date
+/// theirs), then each message, one bubble each, continuing its sender's run unless a label stands between them.
+public func alloThreadLines(_ messages: [AlloMessage], me: String, today: String, yesterday: String, now: Date = Date.now) -> [AlloThreadLine] {
+  var dated: [DatedThreadMessage] = []
+  for message in messages {
+    dated.append(DatedThreadMessage(id: message.id, createdAt: Date(millisecondsSince1970: message.at).iso8601))
+  }
+  var days: [String: String] = [:]
+  let _ = visitDateBreaks(
+    dated,
+    true,
+    after: none,
+    { id, date in days[id] = threadDayLabel(date, now: now, locale: "", today: today, yesterday: yesterday, showTime: true) },
+  )
+  var lines: [AlloThreadLine] = []
+  var previous: ThreadSpeaker? = none
+  var index = 0
+  for message in messages {
+    let day = days[message.id]
+    if let label = day {
+      lines.append(AlloThreadLine(id: "day-\(message.id)", day: label, index: -1, continues: false))
+    }
+    let speaker = ThreadSpeaker(role: message.sender == me ? "user" : "assistant", authorId: message.sender, hasWork: false, hasText: true)
+    lines.append(AlloThreadLine(id: message.id, day: "", index: index, continues: day == none && continuesAuthor(previous, speaker)))
+    previous = speaker
+    index += 1
+  }
+  return lines
 }
 
 /// What a chats screen shows, from the device's phase: the skeleton while it starts (and before it has said anything), the
@@ -408,63 +425,60 @@ public struct AlloInboxScreen: View {
   }
 }
 
-/// A conversation's messages as bubbles, the reader's on their side, the newest in view.
+/// A conversation's messages on BloomUI's conversation (`ConversationLines`, `ThreadBubble`): the reader's at the end, the other
+/// person's at the start, a label where a day starts, the newest in view.
 struct AlloThread: View {
   let chat: AlloChat
   let messages: [AlloMessage]
   let me: String
-  /// The message at the top of the view: the list reports it and takes it, so it opens at the newest.
-  @State private var current: String? = none
 
   var body: some View {
-    VirtualList(
+    let lines = alloThreadLines(
       messages,
-      {
-        row in
-        VStack(alignment: row.item.sender == me ? .trailing : .leading, spacing: .xxs) {
-          if let attachment = row.item.attachment {
-            AlloAttachmentBubble(chat: chat, message: row.item, attachment: attachment, mine: row.item.sender == me, position: alloBubblePosition(messages, row.index))
-          } else {
-            MessageBubble(alloBubbleTone(row.item.sender == me), row.item.text)
-            .groupPosition(alloBubblePosition(messages, row.index))
-          }
-          // Waiting for the person's first device (deferred delivery): it goes on its own once they join.
-          if row.item.pending {
-            HStack(spacing: .xxs) {
-              Icon(.timeLine).size(.xs).foreground(.muted)
-              Text(String(localized: "allo.thread.waiting", defaultValue: "Waiting for them to join")).font(.caption2).foreground(.muted)
-            }
-            .label(String(localized: "allo.thread.waitingHint", defaultValue: "Sends when they open Mention or Allo"))
-          }
-        }
-        .padding(.horizontal, .lg)
-        .padding(.vertical, .xxs)
-        .frame(width: .full)
-      },
+      me: me,
+      today: String(localized: "allo.thread.today", defaultValue: "Today"),
+      yesterday: String(localized: "allo.thread.yesterday", defaultValue: "Yesterday"),
     )
-    .itemKey { message, _ in message.id }
-    .contentMaxWidth(ALLO_THREAD_WIDTH)
-    .scrollPosition(id: $current)
-    .task(id: messages.count) { current = messages.last?.id }
+    ConversationLines(
+      ids: lines.map { $0.id },
+      line: { at in AlloThreadRow(chat: chat, line: lines[at], messages: messages, me: me) },
+    )
   }
 }
 
-/// An attachment in the thread (ADR 0005): a photo in its bubble (the thumbnail, else the BlurHash, until it is opened on its
-/// own; pressed, the viewer), a video's still with Play (pressed, it is opened and plays in place), a file as its name and size
-/// (pressed, it is opened and saved), the caption in a bubble of its own; under it how far it is on its way out or in, or why it
-/// could not be opened, with Try again. One whose Oxy file is gone (its sender deleted it, or freed their storage) is no longer
-/// available: said plainly, not as an error, and nothing in it opens any more.
-struct AlloAttachmentBubble: View {
+/// One line of the thread: a day's label, or a message.
+struct AlloThreadRow: View {
+  let chat: AlloChat
+  let line: AlloThreadLine
+  let messages: [AlloMessage]
+  let me: String
+
+  var body: some View {
+    if line.index < 0 {
+      ChatTranscript(label: line.day)
+    } else {
+      AlloMessageRow(chat: chat, message: messages[line.index], mine: messages[line.index].sender == me, continues: line.continues)
+    }
+  }
+}
+
+/// A message: its bubble (the words, or the attachment with its caption) with the long press's menu (Copy), and under it where it
+/// is on its way: waiting for the person's first device, an attachment going out or coming in, one that could not be opened or is gone.
+/// An attachment (ADR 0005) is drawn in its bubble: a photo (the thumbnail, else the BlurHash, until it is opened on its own; pressed, the
+/// viewer), a video's still with Play (pressed, it is opened and plays in place), a file as its name and size (pressed, it is opened and
+/// saved). One whose Oxy file is gone (its sender deleted it, or freed their storage) is no longer available: said plainly, not as an
+/// error, and nothing in it opens any more.
+struct AlloMessageRow: View {
   let chat: AlloChat
   let message: AlloMessage
-  let attachment: AlloAttachment
   let mine: Bool
-  let position: MessagePosition
+  let continues: Bool
 
   @State private var viewing: Bool = false
   @State private var playing: Bool = false
 
   func open() {
+    guard let attachment = message.attachment else { return }
     Task {
       if attachment.kind == "file" {
         let _ = await chat.saveAttachment(message)
@@ -475,86 +489,183 @@ struct AlloAttachmentBubble: View {
     }
   }
 
+  /// A press on the bubble: a photo opens in the viewer (opened first when it is not yet), anything else does nothing.
+  func press() {
+    guard let attachment = message.attachment, attachment.kind == "image" else { return }
+    let state = chat.attachmentState(message.id)
+    if state?.phase == "opened" { viewing = true } else if state?.phase != "gone" { open() }
+  }
+
   var body: some View {
     let state = chat.attachmentState(message.id)
-    let outgoing = chat.sendingProgress(message.id)
-    let local = state?.phase == "opened" ? state?.url : none
-    let gone = state?.phase == "gone"
-    let preview = alloAttachmentPreview(attachment)
-    let ratio = alloAttachmentRatio(attachment)
+    let preview = message.attachment.flatMap { alloAttachmentPreview($0) }
+    let shown = (state?.phase == "opened" ? state?.url : none) ?? preview ?? ""
     VStack(alignment: mine ? .trailing : .leading, spacing: .xxs) {
-      if attachment.kind == "image" {
-        if let shown = local ?? preview {
-          MessageBubble(alloBubbleTone(mine), ImageMessage(shown, ratio))
-          .groupPosition(position)
-          .mediaFit(.bleed)
-          .label(alloAttachmentWord(attachment.kind))
-          .onPress { if local != none { viewing = true } else if !gone { open() } }
-          .fullScreenCover($viewing, Gallery([GalleryMedia(uri: local ?? shown, previewUri: preview, alt: message.text.isEmpty ? none : message.text, aspectRatio: ratio)]))
-        } else {
-          Skeleton("box").aspectRatio(ratio).frame(width: .full)
-        }
-      } else if attachment.kind == "video" {
-        if playing, let address = local, let url = URL.parse(address) {
-          Video(url: url).aspectRatio(ratio).frame(width: .full)
-        } else {
-          if let still = preview {
-            MessageBubble(alloBubbleTone(mine), ImageMessage(still, ratio))
-            .groupPosition(position)
-            .mediaFit(.bleed)
-            .onPress { if !gone { open() } }
-          }
-          Button(Icon(.play), Text(attachment.duration > 0.0 ? String(localized: "allo.attachment.playFor", args: ["duration": alloDuration(attachment.duration)], defaultValue: "Play video · {duration}") : String(localized: "allo.attachment.play", defaultValue: "Play video")))
-          .style(.subtle)
-          .size(.sm)
-          .loading(state?.phase == "opening")
-          .disabled(gone)
-          .onPress { open() }
-        }
-      } else {
-        Button(Icon(.attachment), Text(attachment.name + " · " + formatFileSize(attachment.plain)))
-        .style(.subtle)
-        .size(.sm)
-        .loading(state?.phase == "opening")
-        .label(String(localized: "allo.attachment.saveFile", args: ["name": attachment.name], defaultValue: "Save {name}"))
-        .disabled(gone)
-        .onPress { open() }
-      }
-      if !message.text.isEmpty {
-        MessageBubble(alloBubbleTone(mine), message.text).groupPosition(position)
-      }
-      if let progress = outgoing {
-        HStack(alignment: .center, spacing: .xs) {
-          Text(String(localized: "allo.attachment.sending", defaultValue: "Sending…")).font(.caption2).foreground(.muted)
-          ProgressBar(progress, 1.0).grow()
-        }
-        .frame(width: .full)
-      } else if state?.phase == "opening" && attachment.kind != "file" {
-        ProgressBar(state?.progress ?? 0.0, 1.0).frame(width: .full)
-      } else if gone {
-        HStack(alignment: .center, spacing: .xxs) {
-          Icon(.forbidLine).size(.xs).foreground(.muted).accessibilityHidden(true)
-          Text(String(localized: "allo.attachment.gone", defaultValue: "This attachment is no longer available")).font(.caption2).foreground(.muted)
-        }
-      } else if state?.phase == "failed" {
-        HStack(alignment: .center, spacing: .xs) {
-          Text(String(localized: "allo.attachment.notOpened", defaultValue: "Couldn't open this attachment"))
-          .font(.caption2)
-          .foreground(.destructive)
-          Button(String.common(.retry)).style(.plain).size(.sm).onPress { open() }
-        }
+      ConversationTurnMenu(
+        words: ConversationMenuWords(quick: "", reply: "", copy: String.common(.copy), select: ""),
+        content: {
+          ThreadBubble(
+            mine: mine,
+            plain: false,
+            continues: continues,
+            followsAuthor: false,
+            selecting: false,
+            touch: false,
+            highlighted: false,
+            quoteSender: "",
+            quotePreview: "",
+            reactions: [],
+            content: { AlloMessageWords(chat: chat, message: message, playing: playing, onOpen: { open() }) },
+            actions: none,
+            selectionControl: { Text("") },
+            onPressQuote: {},
+            onPressBubble: { press() },
+          )
+        },
+        onCopy: { Task { await Pasteboard.general.setString(alloMessageLine(message)) } },
+      )
+      if alloShowsStatus(chat, message) {
+        AlloMessageStatus(chat: chat, message: message, mine: mine, onRetry: { open() })
+        .padding(.horizontal, .lg)
       }
     }
+    .frame(width: .full)
+    .fullScreenCover(
+      $viewing,
+      Gallery([GalleryMedia(uri: shown, previewUri: preview, alt: message.text.isEmpty ? none : message.text, aspectRatio: message.attachment.map { alloAttachmentRatio($0) } ?? 1.0)]),
+    )
     // A photo opens by itself once its bubble is on screen (its own, sent from here, is already opened when it was sent).
     .task(id: message.id) {
-      if attachment.kind == "image" && outgoing == none && state == none && !message.id.hasPrefix("sending:") {
-        let _ = await chat.openAttachment(message)
+      if let attachment = message.attachment {
+        if attachment.kind == "image" && chat.sendingProgress(message.id) == none && state == none && !message.id.hasPrefix("sending:") {
+          let _ = await chat.openAttachment(message)
+        }
       }
     }
   }
 }
 
-/// The messaging bar: Bloom's Composer, a line saying so when a send failed.
+/// What a message's bubble holds: its words, or its attachment and the caption under it.
+struct AlloMessageWords: View {
+  let chat: AlloChat
+  let message: AlloMessage
+  let playing: Bool
+  let onOpen: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .xs) {
+      if let attachment = message.attachment {
+        AlloAttachmentContent(chat: chat, message: message, attachment: attachment, playing: playing, onOpen: onOpen)
+      }
+      if !message.text.isEmpty {
+        Text(message.text).font(.body)
+      }
+    }
+  }
+}
+
+/// An attachment inside its bubble.
+struct AlloAttachmentContent: View {
+  let chat: AlloChat
+  let message: AlloMessage
+  let attachment: AlloAttachment
+  let playing: Bool
+  let onOpen: () -> Void
+
+  var body: some View {
+    let state = chat.attachmentState(message.id)
+    let local = state?.phase == "opened" ? state?.url : none
+    let gone = state?.phase == "gone"
+    let preview = alloAttachmentPreview(attachment)
+    let ratio = alloAttachmentRatio(attachment)
+    if attachment.kind == "image" {
+      if let shown = local ?? preview {
+        ImageMessage(shown, ratio).label(alloAttachmentWord(attachment.kind))
+      } else {
+        Skeleton("box").aspectRatio(ratio).frame(width: ALLO_MEDIA_WIDTH)
+      }
+    } else if attachment.kind == "video" {
+      if playing, let address = local, let url = URL.parse(address) {
+        Video(url: url).aspectRatio(ratio).frame(width: ALLO_MEDIA_WIDTH)
+      } else {
+        if let still = preview {
+          ImageMessage(still, ratio).label(alloAttachmentWord(attachment.kind))
+        }
+        Button(Icon(.play), Text(attachment.duration > 0.0 ? String(localized: "allo.attachment.playFor", args: ["duration": alloDuration(attachment.duration)], defaultValue: "Play video · {duration}") : String(localized: "allo.attachment.play", defaultValue: "Play video")))
+        .style(.subtle)
+        .size(.sm)
+        .loading(state?.phase == "opening")
+        .disabled(gone)
+        .onPress { onOpen() }
+      }
+    } else {
+      Button(Icon(.attachment), Text(attachment.name + " · " + formatFileSize(attachment.plain)))
+      .style(.subtle)
+      .size(.sm)
+      .loading(state?.phase == "opening")
+      .label(String(localized: "allo.attachment.saveFile", args: ["name": attachment.name], defaultValue: "Save {name}"))
+      .disabled(gone)
+      .onPress { onOpen() }
+    }
+  }
+}
+
+/// Whether a message says anything under its bubble (`AlloMessageStatus`): a run of bubbles keeps its rhythm where none does.
+@MainActor
+func alloShowsStatus(_ chat: AlloChat, _ message: AlloMessage) -> Bool {
+  if message.pending { return true }
+  guard let attachment = message.attachment else { return false }
+  let phase = chat.attachmentState(message.id)?.phase ?? ""
+  return chat.sendingProgress(message.id) != none || (phase == "opening" && attachment.kind != "file") || phase == "gone" || phase == "failed"
+}
+
+/// Under a message: where it is on its way.
+struct AlloMessageStatus: View {
+  let chat: AlloChat
+  let message: AlloMessage
+  let mine: Bool
+  let onRetry: () -> Void
+
+  var body: some View {
+    let state = chat.attachmentState(message.id)
+    let outgoing = chat.sendingProgress(message.id)
+    VStack(alignment: mine ? .trailing : .leading, spacing: .xxs) {
+      if message.pending {
+        // Waiting for the person's first device (deferred delivery): it goes on its own once they join.
+        HStack(spacing: .xxs) {
+          Icon(.timeLine).size(.xs).foreground(.muted)
+          Text(String(localized: "allo.thread.waiting", defaultValue: "Waiting for them to join")).font(.caption2).foreground(.muted)
+        }
+        .label(String(localized: "allo.thread.waitingHint", defaultValue: "Sends when they open Mention or Allo"))
+      }
+      if let attachment = message.attachment {
+        if let progress = outgoing {
+          HStack(alignment: .center, spacing: .xs) {
+            Text(String(localized: "allo.attachment.sending", defaultValue: "Sending…")).font(.caption2).foreground(.muted)
+            ProgressBar(progress, 1.0).frame(width: ALLO_MEDIA_WIDTH)
+          }
+        } else if state?.phase == "opening" && attachment.kind != "file" {
+          ProgressBar(state?.progress ?? 0.0, 1.0).frame(width: ALLO_MEDIA_WIDTH)
+        } else if state?.phase == "gone" {
+          HStack(alignment: .center, spacing: .xxs) {
+            Icon(.forbidLine).size(.xs).foreground(.muted).accessibilityHidden(true)
+            Text(String(localized: "allo.attachment.gone", defaultValue: "This attachment is no longer available")).font(.caption2).foreground(.muted)
+          }
+        } else if state?.phase == "failed" {
+          HStack(alignment: .center, spacing: .xs) {
+            Text(String(localized: "allo.attachment.notOpened", defaultValue: "Couldn't open this attachment"))
+            .font(.caption2)
+            .foreground(.destructive)
+            Button(String.common(.retry)).style(.plain).size(.sm).onPress { onRetry() }
+          }
+        }
+      }
+    }
+  }
+}
+
+/// The messaging bar: BloomUI's (`ConversationBar`, the one Gemies' chats draw) over Bloom's Composer, the "+" that attaches a photo,
+/// a video or a file where the device can, and a line saying so when a send failed.
 struct AlloMessageBar: View {
   let chat: AlloChat
   let conversationId: String
@@ -606,45 +717,54 @@ struct AlloMessageBar: View {
     }
   }
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: .xs) {
-      if refused {
-        Text(String(localized: "allo.send.notAccepted", defaultValue: "They don't take chats from you.")).font(.caption1).foreground(.destructive)
-      } else if failed {
-        Text(String(localized: "allo.send.notSent", defaultValue: "Couldn't send. Try again.")).font(.caption1).foreground(.destructive)
-      }
-      if !attachFailed.isEmpty {
-        Text(attachFailed).font(.caption1).foreground(.destructive)
-      }
-      if chat.canAttach && !alloIsPending(conversationId) && chat.conversations.contains(where: { $0.id == conversationId }) {
-        Composer(
-          $draft,
-          {
-            layout: "chat",
-            placeholder: String(localized: "allo.send.message", defaultValue: "Write a message…"),
-            maxLines: 4,
-            busy: sending,
-            accessoryLabel: String(localized: "allo.attachment.add", defaultValue: "Attach a photo, video or file"),
-            onAccessory: { picking = true },
-            onSubmit: { _ in send() },
-          },
-        )
-      } else {
-        Composer(
-          $draft,
-          {
-            layout: "chat",
-            placeholder: String(localized: "allo.send.message", defaultValue: "Write a message…"),
-            maxLines: 4,
-            busy: sending,
-            onSubmit: { _ in send() },
-          },
-        )
-      }
+  /// Why the last send did not go: the person does not take chats from the reader, the message did not go, the attachment did not.
+  func notice() -> String? {
+    if refused { return String(localized: "allo.send.notAccepted", defaultValue: "They don't take chats from you.") }
+    if failed { return String(localized: "allo.send.notSent", defaultValue: "Couldn't send. Try again.") }
+    if !attachFailed.isEmpty { return attachFailed }
+    return none
+  }
+
+  /// The "+" before the field: the same round button as Gemies' (Bloom's Button, subtle and neutral); it opens the host's picker.
+  func addButton() -> some View {
+    Button(Icon(.add))
+    .shape(.circle)
+    .style(.subtle)
+    .tint(.neutral)
+    .label(String(localized: "allo.attachment.add", defaultValue: "Attach a photo, video or file"))
+    .onPress { picking = true }
+  }
+
+  /// The composer in its `chat` layout (the field's capsule, send in a circle of its own), with the "+" where attaching can be done.
+  func field() -> some View {
+    if chat.canAttach && !alloIsPending(conversationId) && chat.conversations.contains(where: { $0.id == conversationId }) {
+      Composer(
+        $draft,
+        {
+          layout: "chat",
+          placeholder: String(localized: "allo.send.message", defaultValue: "Write a message…"),
+          maxLines: 4,
+          busy: sending,
+          leading: addButton(),
+          onSubmit: { _ in send() },
+        },
+      )
+    } else {
+      Composer(
+        $draft,
+        {
+          layout: "chat",
+          placeholder: String(localized: "allo.send.message", defaultValue: "Write a message…"),
+          maxLines: 4,
+          busy: sending,
+          onSubmit: { _ in send() },
+        },
+      )
     }
-    .padding(.horizontal, .md)
-    .padding(.bottom, .sm)
-    .frame(width: .full)
+  }
+
+  var body: some View {
+    ConversationBar(notice: notice(), noticeFails: true, composer: { field() })
     .sheet(
       picking && chat.canAttach,
       {
@@ -722,7 +842,8 @@ struct AlloConversationChrome {
   let onProfile: ((AlloRecipient) -> Void)?
 }
 
-/// The toolbar: the other person's picture and name (a press opens them, when the host can), and the host's stack's Back.
+/// The toolbar: BloomUI's conversation toolbar (`conversationToolbar`, the one Gemies' chats draw), the other person's picture over
+/// their name in a capsule (a press opens them, when the host can), and the host's stack's Back.
 @MainActor
 func alloConversationToolbar(_ chrome: AlloConversationChrome) -> View {
   let person = chrome.person
@@ -730,13 +851,12 @@ func alloConversationToolbar(_ chrome: AlloConversationChrome) -> View {
   let picture = chrome.people.picture(person.flatMap { chrome.names.known[$0]?.avatar })
   let who = person.flatMap { chrome.names.known[$0] }
   let opens = chrome.onProfile != none && who != none
-  return TopToolbar(name)
-    .presentation(.floating)
-    .backLabel(String.common(.back))
-    .titleAlign(.center)
-    .titleVisual { if person != none { Avatar(picture, { name: name }) } }
-    .titleAction(opens ? name : none, { if let found = who { chrome.onProfile?(found) } })
-    .inPage()
+  return conversationToolbar(
+    name,
+    visual: { Group { if person != none { Avatar(picture, { name: name }).frame(width: CONVERSATION_PORTRAIT, height: CONVERSATION_PORTRAIT) } } },
+    titleLabel: opens ? name : none,
+    onTitle: { if let found = who { chrome.onProfile?(found) } },
+  )
 }
 
 /// The conversation while the device starts or cannot: the skeleton, or "not available yet", or "this chat isn't here".
@@ -753,7 +873,7 @@ struct AlloConversationWaiting: View {
   var body: some View {
     ScrollView {
       if view == AlloChatsView.loading {
-        AlloInboxSkeleton()
+        ConversationSkeleton()
       } else if view == AlloChatsView.unavailable {
         AlloChatsUnavailable(onRetry: { Task { let _ = await chat.start() } })
       } else {

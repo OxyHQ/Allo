@@ -92,7 +92,10 @@ The generic chat pieces move out of `GemiesSDK` into a shared package both apps 
    side that is not Gemies': drafts, attachments, selection, reply target, media parts, export.
 
 `GemiesSDK` then imports them and keeps only what is Gemies' (turns, streaming, tools, Ask Alia). Allo's app imports
-the same. Each move is its own commit in Bloom plus the matching commit in Gemies, with Gemies' parity screenshots
+the same.
+
+Done for the conversation (2026-12-12): BloomUI's `Conversation` module (Bloom `docs/conversation.mdx`) holds the thread's list,
+bubble, day labels, long-press menu, messaging bar and toolbar; GemiesSDK and AlloSDK's `AlloConversationScreen` both draw it. Each move is its own commit in Bloom plus the matching commit in Gemies, with Gemies' parity screenshots
 unchanged.
 
 ### The blocker: end-to-end encryption on Bloom
