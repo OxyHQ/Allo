@@ -119,6 +119,20 @@
     "thread": {
       "waiting": "参加を待っています",
       "waitingHint": "Mention か Allo を開くと送信されます"
+    },
+    "attachment": {
+      "photo": "写真",
+      "video": "動画",
+      "file": "ファイル",
+      "play": "動画を再生",
+      "playFor": "動画を再生 · {duration}",
+      "saveFile": "{name}を保存",
+      "sending": "送信中…",
+      "gone": "この添付ファイルは利用できなくなりました",
+      "notOpened": "この添付ファイルを開けませんでした",
+      "add": "写真、動画、ファイルを添付",
+      "tooLarge": "このファイルは100 MBを超えています。",
+      "notSent": "添付ファイルを送信できませんでした。もう一度お試しください。"
     }
   }
 }

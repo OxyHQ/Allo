@@ -119,6 +119,20 @@
     "thread": {
       "waiting": "Menunggu dia bergabung",
       "waitingHint": "Terkirim saat dia membuka Mention atau Allo"
+    },
+    "attachment": {
+      "photo": "Foto",
+      "video": "Video",
+      "file": "File",
+      "play": "Putar video",
+      "playFor": "Putar video · {duration}",
+      "saveFile": "Simpan {name}",
+      "sending": "Mengirim…",
+      "gone": "Lampiran ini sudah tidak tersedia",
+      "notOpened": "Tidak dapat membuka lampiran ini",
+      "add": "Lampirkan foto, video, atau file",
+      "tooLarge": "File itu lebih dari 100 MB.",
+      "notSent": "Tidak dapat mengirim lampiran. Coba lagi."
     }
   }
 }

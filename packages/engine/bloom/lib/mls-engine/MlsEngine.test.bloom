@@ -164,3 +164,25 @@ test("a private channel: only an admin creates it, and a follower seals only rea
   try await alice.createGroup(GROUP)
   #expect(try await alice.channelInfo(GROUP) == none)
 }
+
+test("an attachment's chunks seal and open under its key, and nothing else opens them (ADR 0005)") {
+  let (alice, bob) = try await pair()
+  let key = try await alice.fileKey()
+  #expect(key.count == 44)
+  #expect(try await alice.fileKey() != key)
+  // "hola " and "bob" as base64: two chunks, the second the last.
+  let first = try await alice.fileSeal(key: key, index: 0, last: false, plaintext: "aG9sYSA=")
+  let second = try await alice.fileSeal(key: key, index: 1, last: true, plaintext: "Ym9i")
+  #expect(try await bob.fileOpen(key: key, index: 0, last: false, ciphertext: first) == "aG9sYSA=")
+  #expect(try await bob.fileOpen(key: key, index: 1, last: true, ciphertext: second) == "Ym9i")
+  var codes: [String] = []
+  for (index, last, sealed, under) in [(1, false, first, key), (1, false, second, key), (0, false, first, try await bob.fileKey())] {
+    do {
+      let _ = try await bob.fileOpen(key: under, index: index, last: last, ciphertext: sealed)
+      codes.append("opened")
+    } catch let failure as MlsEngineError {
+      codes.append(failure.code)
+    }
+  }
+  #expect(codes == ["decrypt", "decrypt", "decrypt"])
+}

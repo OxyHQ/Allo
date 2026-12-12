@@ -119,6 +119,20 @@
     "thread": {
       "waiting": "Esperando a que se una",
       "waitingHint": "Se enviará cuando abra Mention o Allo"
+    },
+    "attachment": {
+      "photo": "Foto",
+      "video": "Vídeo",
+      "file": "Archivo",
+      "play": "Reproducir vídeo",
+      "playFor": "Reproducir vídeo · {duration}",
+      "saveFile": "Guardar {name}",
+      "sending": "Enviando…",
+      "gone": "Este adjunto ya no está disponible",
+      "notOpened": "No se pudo abrir este adjunto",
+      "add": "Adjuntar una foto, un vídeo o un archivo",
+      "tooLarge": "Ese archivo pasa de 100 MB.",
+      "notSent": "No se pudo enviar el adjunto. Inténtalo de nuevo."
     }
   }
 }

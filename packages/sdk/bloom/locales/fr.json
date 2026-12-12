@@ -119,6 +119,20 @@
     "thread": {
       "waiting": "En attente de son arrivée",
       "waitingHint": "Sera envoyé à l'ouverture de Mention ou d'Allo"
+    },
+    "attachment": {
+      "photo": "Photo",
+      "video": "Vidéo",
+      "file": "Fichier",
+      "play": "Lire la vidéo",
+      "playFor": "Lire la vidéo · {duration}",
+      "saveFile": "Enregistrer {name}",
+      "sending": "Envoi…",
+      "gone": "Cette pièce jointe n'est plus disponible",
+      "notOpened": "Impossible d'ouvrir cette pièce jointe",
+      "add": "Joindre une photo, une vidéo ou un fichier",
+      "tooLarge": "Ce fichier dépasse 100 Mo.",
+      "notSent": "Impossible d'envoyer la pièce jointe. Réessayez."
     }
   }
 }

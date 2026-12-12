@@ -564,3 +564,172 @@ test("a private channel: its admin posts, an approved follower joins by itself a
     "primer post|ahora sí",
   ])
 }
+
+// MARK: Attachments (ADR 0005)
+
+func sampleAttachment() -> AlloAttachment {
+  AlloAttachment(id: "0193f0aa-1", key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", chunk: ALLO_ATTACHMENT_CHUNK, size: alloSealedSize(plain: 2500000, chunk: ALLO_ATTACHMENT_CHUNK), plain: 2500000, kind: "image", mime: "image/jpeg", name: "IMG_0042.jpg", width: 1600, height: 1200, thumb: "/9j/AA==", blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj")
+}
+
+test("an attachment message says what it carries and reads back the same") {
+  let made = sampleAttachment()
+  let message = JSON.parse(alloAttachmentBody(made, caption: "the view"))
+  #expect(message["v"]?.int == 1)
+  #expect(message["t"]?.string == "attachment")
+  #expect(alloAttachmentOf(message) == made)
+  #expect(alloAttachmentCaption(message) == "the view")
+  #expect(alloChunkCount(plain: 0, chunk: 1024) == 1)
+  #expect(alloChunkCount(plain: 2048, chunk: 1024) == 2)
+  #expect(alloChunkCount(plain: 2049, chunk: 1024) == 3)
+  #expect(alloSealedSize(plain: 0, chunk: 1024) == 16)
+  #expect(alloAttachmentKind("video/mp4") == "video")
+  #expect(alloAttachmentKind("application/pdf") == "file")
+}
+
+test("an attachment whose numbers do not agree, or that is no attachment, names nothing") {
+  let made = sampleAttachment()
+  let good = alloAttachmentBody(made)
+  let wrongSize = good.replacingOccurrences(of: "\"size\":\(made.size)", with: "\"size\":\(made.size + 1)")
+  let shortKey = good.replacingOccurrences(of: made.key, with: "AAAA")
+  let otherKind = good.replacingOccurrences(of: "\"kind\":\"image\"", with: "\"kind\":\"sticker\"")
+  let text = JSON.stringify(jsonObject(["v": Int.encode(1), "t": String.encode("text"), "body": String.encode("hola")]))
+  for broken in [wrongSize, shortKey, otherKind, text] {
+    #expect(alloAttachmentOf(JSON.parse(broken)) == none)
+  }
+}
+
+/// Oxy files in memory: what the attachments host uploads to and fetches from (each file's bytes as a `data:` URL).
+final class FakeOxyFiles {
+  var files: [String: String] = [:]
+  var deleted: [String] = []
+  var count = 0
+  /// The id an upload answers (a broken one, for a test), else `file-<n>`.
+  var answer: String = ""
+
+  func host() -> AlloAttachmentsHost {
+    AlloAttachmentsHost(
+      picker: { _, _ in EmptyView() },
+      encode: { document in document },
+      upload: { document, progress in
+        let size = try await FileBytes.size(of: document.url)
+        let bytes = try await FileBytes.read(document.url, offset: 0, length: size)
+        self.count = self.count + 1
+        let id = self.answer.isEmpty ? "file-\(self.count)" : self.answer
+        self.files[id] = "data:application/octet-stream;base64," + bytes
+        progress(1.0)
+        return id
+      },
+      url: { id in self.files[id] },
+      delete: { id in
+        self.deleted.append(id)
+        self.files.removeValue(forKey: id)
+      },
+    )
+  }
+}
+
+/// `n` bytes of a repeating text, as base64 (whole groups of three, so the base64 has no padding).
+func sampleBytes(_ groups: Int) -> String {
+  var out = ""
+  for _ in 0..<groups {
+    out = out + "QUJD"
+  }
+  return out
+}
+
+@MainActor
+func attachmentEndToEnd() async -> [String] {
+  let server = FakeAllo()
+  let oxy = FakeOxyFiles()
+  let alice = chat(server, "alice", "a-mention", store: "test.chat.attach.alice")
+  var bobHost = AlloChatHost(accountId: "bob", apiURL: "https://allo.test", platform: "android", deviceName: "Allo en Pixel", authorization: { "Bearer token-bob" }, appAssertion: { "assertion-b-allo" })
+  bobHost.attachments = oxy.host()
+  let bob = AlloChat(host: bobHost, transport: server.transport, store: KeyValueStore(name: "test.chat.attach.bob"), fixedKey: seed("b-allo"))
+  var aliceHost = AlloChatHost(accountId: "alice", apiURL: "https://allo.test", platform: "android", deviceName: "Mention en Pixel", authorization: { "Bearer token-alice" }, appAssertion: { "assertion-a-mention" })
+  aliceHost.attachments = oxy.host()
+  let sender = AlloChat(host: aliceHost, transport: server.transport, store: KeyValueStore(name: "test.chat.attach.alice2"), fixedKey: seed("a-mention"))
+  var out: [String] = []
+  let _ = await bob.start()
+  let _ = await sender.start()
+  let _ = await sender.send("hola", to: "bob")
+  // 1.2 MiB of plaintext: two chunks, the second the last.
+  let plaintext = sampleBytes(420000)
+  let document = PickedDocument(url: URL.parse("data:text/plain;base64," + plaintext)!, name: "notes.txt", size: 1260000, mimeType: "text/plain")
+  let outcome = await sender.sendAttachment(document, in: sender.conversations[0].id, caption: "the notes")
+  out.append(outcomeName(outcome))
+  // Oxy holds ciphertext only: the plaintext plus a tag per chunk, and not the plaintext's bytes.
+  let stored = oxy.files["file-1"] ?? ""
+  let sealedBytes = try? await FileBytes.size(of: URL.parse(stored)!)
+  out.append("\(sealedBytes ?? 0) \(stored.contains(plaintext.prefix(400)))")
+  let mine = sender.thread(sender.conversations[0].id).last
+  out.append("\(mine?.attachment?.name ?? "-") \(mine?.text ?? "-") \(sender.sendingProgress(mine?.id ?? "") == none)")
+  await bob.sync()
+  let got = bob.messages.last
+  out.append("\(got?.sender ?? "-") \(got?.attachment?.kind ?? "-") \(got?.attachment?.plain ?? 0) \(got?.text ?? "-")")
+  // Bob opens it: the same bytes, from a file on his device.
+  if let message = got, let local = await bob.openAttachment(message), let url = URL.parse(local) {
+    let size = (try? await FileBytes.size(of: url)) ?? 0
+    let read = (try? await FileBytes.read(url, offset: 0, length: size)) ?? ""
+    out.append("\(size) \(read == plaintext) \(bob.attachmentState(message.id)?.phase ?? "-")")
+  } else {
+    out.append("not opened")
+  }
+  bob.releaseAttachments()
+  out.append("\(bob.attachmentState(got?.id ?? "")?.phase ?? "released")")
+  // A changed byte in Oxy's copy: nothing opens, and it says so.
+  let flipped = stored.prefix(60) + (stored.dropFirst(60).hasPrefix("A") ? "B" : "A") + stored.dropFirst(61)
+  oxy.files["file-1"] = flipped
+  if let message = got {
+    let again = await bob.openAttachment(message)
+    out.append("\(again == none) \(bob.attachmentState(message.id)?.phase ?? "-")")
+  }
+  // Gone from Oxy: no longer available.
+  oxy.files.removeValue(forKey: "file-1")
+  bob.releaseAttachments()
+  if let message = got {
+    let _ = await bob.openAttachment(message)
+    out.append(bob.attachmentState(message.id)?.phase ?? "-")
+  }
+  // A device with no attachments host sends none.
+  out.append(outcomeName(await alice.sendAttachment(document, in: "nowhere")))
+  return out
+}
+
+test("an attachment goes end to end: sealed on the sender, ciphertext in Oxy files, opened on the other device; a tampered or missing file does not open") {
+  #expect(await attachmentEndToEnd() == [
+    "sent",
+    "1260032 false",
+    "notes.txt the notes true",
+    "alice file 1260000 the notes",
+    "1260000 true opened",
+    "released",
+    "true failed",
+    "gone",
+    "failed unavailable",
+  ])
+}
+
+@MainActor
+func brokenAttachmentSkipped() async -> [String] {
+  let server = FakeAllo()
+  let oxy = FakeOxyFiles()
+  // An upload that answers an id no attachment may carry: the message goes out, and the other device skips it.
+  oxy.answer = sampleBytes(40)
+  var aliceHost = AlloChatHost(accountId: "alice", apiURL: "https://allo.test", platform: "android", deviceName: "Mention en Pixel", authorization: { "Bearer token-alice" }, appAssertion: { "assertion-a-mention" })
+  aliceHost.attachments = oxy.host()
+  let alice = AlloChat(host: aliceHost, transport: server.transport, store: KeyValueStore(name: "test.chat.kinds.alice"), fixedKey: seed("a-mention"))
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.kinds.bob")
+  let _ = await bob.start()
+  let _ = await alice.start()
+  let _ = await alice.send("hola", to: "bob")
+  let conversation = alice.conversations[0].id
+  let document = PickedDocument(url: URL.parse("data:text/plain;base64,QUJD")!, name: "abc.txt", size: 3, mimeType: "text/plain")
+  let sent = outcomeName(await alice.sendAttachment(document, in: conversation))
+  let _ = await alice.reply("still here", in: conversation)
+  await bob.sync()
+  return [sent] + bob.messages.map { $0.text }
+}
+
+test("an attachment that does not add up is skipped in silence, and nothing after it is held up") {
+  #expect(await brokenAttachmentSkipped() == ["sent", "hola", "still here"])
+}

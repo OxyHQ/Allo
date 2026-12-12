@@ -9,6 +9,7 @@
 pub mod api;
 pub mod directory;
 pub mod engine;
+pub mod file;
 pub mod kt;
 pub mod messaging;
 

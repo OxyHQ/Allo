@@ -64,6 +64,8 @@ public struct AlloChatHost {
   /// Tells `person` (an Oxy account id) that someone wrote to them while they have no chat device yet: the host's own
   /// notification ("<name> sent you a message", Mention's). Never the text. None: nobody is told until they open Allo.
   public var tellRecipient: ((String) async -> Void)? = none
+  /// Photos, videos and files, end to end, through the host's Oxy files (ADR 0005); none: text only.
+  public var attachments: AlloAttachmentsHost? = none
 }
 
 /// The prefix of the local conversation a person's messages wait in while they have no device (deferred delivery).
@@ -178,6 +180,8 @@ public struct AlloMessage: Codable, Equatable, Identifiable {
   /// Epoch milliseconds.
   public let at: Double
   public var pending: Bool = false
+  /// A photo, video or file it carries (ADR 0005); `text` is then its caption.
+  public var attachment: AlloAttachment? = none
 }
 
 /// A device that appeared on the person's account, seen in their verified list: shown until Quitar or dismissed.
@@ -317,6 +321,12 @@ public final class AlloChat {
   @ObservationIgnored var syncAgain = false
   @ObservationIgnored var trustedEpoch = 0
   @ObservationIgnored var names: [String: String] = [:]
+  /// Attachments on their way out: the pending bubble's id and how far (0 to 1).
+  var sending: [String: Double] = [:]
+  /// Attachments being opened or opened (ADR 0005), by message id.
+  var openings: [String: AlloAttachmentState] = [:]
+  /// The opened copies, oldest first.
+  @ObservationIgnored var openedFiles: [AlloOpenedFile] = []
 
   public init(host: AlloChatHost, transport: AlloTransport? = none, store: KeyValueStore = KeyValueStore(name: "allo.chat"), fixedKey: (String, String)? = none) {
     self.host = host
@@ -399,6 +409,8 @@ public final class AlloChat {
         let text = try await engine.appData()
         if !text.isEmpty {
           self.record = try JSON.decode(AlloChatRecord.self, from: text)
+          // An attachment's bubble whose send the app did not live to finish: nothing was sent.
+          self.record.messages = self.record.messages.filter { !$0.id.hasPrefix("sending:") }
         }
         self.deviceId = try await self.identityOf(engine)
         self.publish()
@@ -517,6 +529,7 @@ public final class AlloChat {
     let _ = try? await self.vault.wipe()
     self.engine = none
     self.deviceId = none
+    self.releaseAttachments()
     self.record = AlloChatRecord()
     self.publish()
     self.phase = AlloChatPhase.unavailable("removed")
@@ -1271,6 +1284,10 @@ public final class AlloChat {
           }
           if message["t"]?.string == "reaction" {
             self.rememberReaction(conversationId, message, from: sender)
+          }
+          if let attachment = alloAttachmentOf(message) {
+            let at = Date.parse(iso8601: event["createdAt"]?.string ?? "")?.millisecondsSince1970 ?? Date.now.millisecondsSince1970
+            self.remember(AlloMessage(id: event["id"]?.string ?? "", conversationId: conversationId, sender: sender, text: alloAttachmentCaption(message), at: at, attachment: attachment), unread: sender != self.host.accountId)
           }
         }
       }
