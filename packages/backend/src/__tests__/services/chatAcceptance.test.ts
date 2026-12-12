@@ -69,7 +69,7 @@ describe('chatAcceptance', () => {
     }
   });
 
-  it('refuses with not_accepted and its reason', async () => {
+  it('refuses with not_accepted and its reason, and a block with forbidden', async () => {
     try {
       await requireChatAcceptance(SENDER, RECIPIENT, reads({ whoCanMessage: 'nobody' }));
       throw new Error('accepted');
@@ -77,6 +77,13 @@ describe('chatAcceptance', () => {
       expect(isAlloHttpError(error) && error.code).toBe('not_accepted');
       expect(isAlloHttpError(error) && error.status).toBe(403);
       expect(isAlloHttpError(error) && error.details).toEqual({ reason: 'nobody' });
+    }
+    // A block answers as blocks always have.
+    try {
+      await requireChatAcceptance(SENDER, RECIPIENT, reads({ oxyBlocked: true }));
+      throw new Error('accepted');
+    } catch (error) {
+      expect(isAlloHttpError(error) && error.code).toBe('forbidden');
     }
     expect(await requireChatAcceptance(SENDER, RECIPIENT, reads())).toBe('request');
   });

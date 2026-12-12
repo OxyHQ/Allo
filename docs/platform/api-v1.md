@@ -27,7 +27,7 @@ Every non-2xx answer is `ErrorResponse`:
 | --- | --- | --- |
 | `unauthorized` | 401 | no or invalid Oxy session; instance signature missing, stale or wrong |
 | `forbidden` | 403 | authenticated, but not allowed: not a member, not the owner, another account's instance |
-| `not_accepted` | 403 | the person takes no new chat from the caller: their "who can message you" or a block either way (`details.reason`: `blocked`, `nobody`, `following`) |
+| `not_accepted` | 403 | the person takes no new chat from the caller: their "who can message you" (`details.reason`: `nobody`, `following`); a block either way stays `forbidden` |
 | `not_found` | 404 | the conversation, instance, event or blob does not exist for this caller |
 | `validation_failed` | 400 | the body or query did not satisfy its schema; `details` carries the zod issues |
 | `epoch_conflict` | 409 | an event at a stale epoch, or a `PUT group-info` for an epoch that is not the current one; `details: EpochConflictDetails` `{ currentEpoch }` |
@@ -236,8 +236,8 @@ with `created: false` and HTTP 200, and the caller joins it by adding leaves.
 
 **Chat settings and message requests.** A new `dm` is made only when its
 recipient takes it (`services/platform/chatAcceptance.ts`): no block either way
-(Allo's own or Oxy's), their `privacy.whoCanMessage` not `nobody`, and, under
-`following`, a sender they follow; otherwise `not_accepted`. A sender they do
+(Allo's own or Oxy's; else `forbidden`), their `privacy.whoCanMessage` not
+`nobody`, and, under `following`, a sender they follow; otherwise `not_accepted`. A sender they do
 not follow, under `everyone`, makes a message request: their member's `inbox`
 is `request` (it is `accepted` otherwise) until they accept it
 (`POST …/accept`); deleting one is `leave`. Their devices get no push for it

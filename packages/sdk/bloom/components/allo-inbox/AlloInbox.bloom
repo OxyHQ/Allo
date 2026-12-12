@@ -601,7 +601,7 @@ struct AlloMessageBar: View {
         refused = false
       } else {
         failed = true
-        refused = outcome == AlloSendOutcome.failed("not_accepted")
+        refused = outcome == AlloSendOutcome.failed("not_accepted") || outcome == AlloSendOutcome.failed("forbidden")
       }
     }
   }

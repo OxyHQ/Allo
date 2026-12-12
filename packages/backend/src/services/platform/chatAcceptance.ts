@@ -19,7 +19,7 @@ import { getDb, type AlloDatabase } from '../../db';
 import { blockedEitherWay } from '../../db/social/blockRepository';
 import { findUserSettings } from '../../db/social/userSettingsRepository';
 import { oxy } from '../../oxy';
-import { AlloHttpError } from '../../utils/httpErrors';
+import { AlloHttpError, forbidden } from '../../utils/httpErrors';
 import type { MessagingRequester } from './messagingPolicy';
 
 export type ChatAcceptance =
@@ -88,7 +88,10 @@ export async function chatAcceptance(
   return { accepts: true, inbox: 'request' };
 }
 
-/** Where a new chat with `recipient` lands for them, or `not_accepted` (403) when they do not take one from `sender`. */
+/**
+ * Where a new chat with `recipient` lands for them; `forbidden` (403) across a block, `not_accepted` (403) when their chat
+ * settings take none from `sender`.
+ */
 export async function requireChatAcceptance(
   sender: MessagingRequester,
   recipient: string,
@@ -96,6 +99,8 @@ export async function requireChatAcceptance(
 ): Promise<MemberInbox> {
   const decision = await chatAcceptance(sender, recipient, reads);
   if ('inbox' in decision) return decision.inbox;
+  // A block answers as every block always has (`forbidden`, `assertContactAllowed`); the person's chat settings are `not_accepted`.
+  if (decision.reason === 'blocked') throw forbidden('Contact is unavailable');
   throw new AlloHttpError('not_accepted', 'This person does not take chats from you.', {
     reason: decision.reason,
   });
