@@ -428,7 +428,8 @@ struct AlloThread: View {
 /// An attachment in the thread (ADR 0005): a photo in its bubble (the thumbnail, else the BlurHash, until it is opened on its
 /// own; pressed, the viewer), a video's still with Play (pressed, it is opened and plays in place), a file as its name and size
 /// (pressed, it is opened and saved), the caption in a bubble of its own; under it how far it is on its way out or in, or why it
-/// could not be opened, with Try again.
+/// could not be opened, with Try again. One whose Oxy file is gone (its sender deleted it, or freed their storage) is no longer
+/// available: said plainly, not as an error, and nothing in it opens any more.
 struct AlloAttachmentBubble: View {
   let chat: AlloChat
   let message: AlloMessage
@@ -454,6 +455,7 @@ struct AlloAttachmentBubble: View {
     let state = chat.attachmentState(message.id)
     let outgoing = chat.sendingProgress(message.id)
     let local = state?.phase == "opened" ? state?.url : none
+    let gone = state?.phase == "gone"
     let preview = alloAttachmentPreview(attachment)
     let ratio = alloAttachmentRatio(attachment)
     VStack(alignment: mine ? .trailing : .leading, spacing: .xxs) {
@@ -463,7 +465,7 @@ struct AlloAttachmentBubble: View {
           .groupPosition(position)
           .mediaFit(.bleed)
           .label(alloAttachmentWord(attachment.kind))
-          .onPress { if local != none { viewing = true } else { open() } }
+          .onPress { if local != none { viewing = true } else if !gone { open() } }
           .fullScreenCover($viewing, Gallery([GalleryMedia(uri: local ?? shown, previewUri: preview, alt: message.text.isEmpty ? none : message.text, aspectRatio: ratio)]))
         } else {
           Skeleton("box").aspectRatio(ratio).frame(width: .full)
@@ -476,12 +478,13 @@ struct AlloAttachmentBubble: View {
             MessageBubble(alloBubbleTone(mine), ImageMessage(still, ratio))
             .groupPosition(position)
             .mediaFit(.bleed)
-            .onPress { open() }
+            .onPress { if !gone { open() } }
           }
           Button(Icon(.play), Text(attachment.duration > 0.0 ? String(localized: "allo.attachment.playFor", args: ["duration": alloDuration(attachment.duration)], defaultValue: "Play video · {duration}") : String(localized: "allo.attachment.play", defaultValue: "Play video")))
           .style(.subtle)
           .size(.sm)
           .loading(state?.phase == "opening")
+          .disabled(gone)
           .onPress { open() }
         }
       } else {
@@ -490,6 +493,7 @@ struct AlloAttachmentBubble: View {
         .size(.sm)
         .loading(state?.phase == "opening")
         .label(String(localized: "allo.attachment.saveFile", args: ["name": attachment.name], defaultValue: "Save {name}"))
+        .disabled(gone)
         .onPress { open() }
       }
       if !message.text.isEmpty {
@@ -503,14 +507,17 @@ struct AlloAttachmentBubble: View {
         .frame(width: .full)
       } else if state?.phase == "opening" && attachment.kind != "file" {
         ProgressBar(state?.progress ?? 0.0, 1.0).frame(width: .full)
-      } else if state?.phase == "failed" || state?.phase == "gone" {
+      } else if gone {
+        HStack(alignment: .center, spacing: .xxs) {
+          Icon(.forbidLine).size(.xs).foreground(.muted).accessibilityHidden(true)
+          Text(String(localized: "allo.attachment.gone", defaultValue: "This attachment is no longer available")).font(.caption2).foreground(.muted)
+        }
+      } else if state?.phase == "failed" {
         HStack(alignment: .center, spacing: .xs) {
-          Text(state?.phase == "gone" ? String(localized: "allo.attachment.gone", defaultValue: "This attachment is no longer available") : String(localized: "allo.attachment.notOpened", defaultValue: "Couldn't open this attachment"))
+          Text(String(localized: "allo.attachment.notOpened", defaultValue: "Couldn't open this attachment"))
           .font(.caption2)
           .foreground(.destructive)
-          if state?.phase == "failed" {
-            Button(String.common(.retry)).style(.plain).size(.sm).onPress { open() }
-          }
+          Button(String.common(.retry)).style(.plain).size(.sm).onPress { open() }
         }
       }
     }
