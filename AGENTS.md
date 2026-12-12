@@ -54,6 +54,8 @@ Backend tests need a local Postgres and nothing else; see
 ## PRs and commits
 
 - Branch from `main`, one concern per PR, squash-merge with `gh pr merge <n> --squash`. Allo has no merge queue.
+- The shared checkouts (`~/Developer/OxyHQ/{Bloom,Mention,oxy,Allo}` on `main`; Gemies, Peable and FAIRWallet on `bloom`) are read-only mirrors of origin: nobody edits, commits, stashes or syncs there; all work happens in a worktree. One LaunchAgent, Bloom's `scripts/update-mirrors.sh` (installed once with `bash ~/Developer/OxyHQ/Bloom/scripts/install-mirror-updater.sh`), fetches and fast-forwards them every minute; a mirror with local changes, on another branch or not fast-forwardable is left untouched and named in `~/Developer/OxyHQ/MIRRORS-STUCK.txt` (move that work to a worktree). Why: agents who edited or synced the shared trees by hand left stale copies that silently undid published fixes.
+- No archives: never save a branch or a worktree as a bundle, patch or copy. An unmerged branch is either still useful (it gets a pull request) or superseded or abandoned (it is deleted). Why: archives piled up as unread copies (25 GB) nobody restored.
 - Org-wide git, PR, naming and security standards: [OxyHQ/engineering](https://github.com/OxyHQ/engineering/blob/main/AGENTS.md).
 
 ## Secrets

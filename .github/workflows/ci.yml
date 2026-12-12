@@ -177,7 +177,6 @@ jobs:
           bash -n .github/scripts/*.sh
           bash .github/scripts/test-deploy-ecs-image.sh
           bash .github/scripts/test-deploy-scope.sh
-          bash scripts/test-sync-shared-checkout.sh
 
   backend:
     name: Backend typecheck + tests
