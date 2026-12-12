@@ -115,7 +115,13 @@ export interface CreateAppDependencies {
   /** `/webhooks/*` — mounted raw. */
   webhooks: Router;
   /** The kept `/api/*` routers, mounted behind Oxy auth. */
-  api: { profile: Router; reports: Router; directory: Router };
+  api: {
+    profile: Router;
+    reports: Router;
+    directory: Router;
+    /** `GET /api/plus`: whether the person has Allo Plus (`routes/plus.ts`). */
+    plus?: Router;
+  };
   /** `select 1` against the pool; false when it cannot be reached. */
   checkPostgres: () => Promise<boolean>;
   blobMaxBytes: number;
@@ -253,6 +259,7 @@ export function createApp(deps: CreateAppDependencies): Express {
   api.use('/profile', deps.api.profile);
   api.use('/reports', deps.api.reports);
   api.use('/directory', deps.api.directory);
+  if (deps.api.plus) api.use('/plus', deps.api.plus);
   app.use('/api', deps.auth, api);
 
   // Standard channels to anyone, no session (ADR 0004): allo.you's `/ch/…` pages read these.

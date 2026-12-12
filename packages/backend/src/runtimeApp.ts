@@ -18,6 +18,7 @@ import { createMessagingAuth } from './middleware/messagingAuth';
 import { oxy } from './oxy';
 import { createCrowdSourceWebhookRoutes } from './routes/crowdSourceWebhook';
 import { createDirectoryRoutes } from './routes/directory';
+import { createPlusRoutes } from './routes/plus';
 import profileSettingsRoutes from './routes/profileSettings';
 import reportsRoutes from './routes/reports';
 import { createOxyDirectoryService } from './services/oxy/OxyDirectoryService';
@@ -48,6 +49,7 @@ export function createRuntimeApp(deps: { ecosystemActivity?: RequestHandler } = 
       profile: profileSettingsRoutes,
       reports: reportsRoutes,
       directory: createDirectoryRoutes({ service: createOxyDirectoryService(oxy) }),
+      plus: createPlusRoutes({ reader: oxy }),
     },
     checkPostgres: checkPostgresHealth,
     blobMaxBytes: blobMaxBytes(),

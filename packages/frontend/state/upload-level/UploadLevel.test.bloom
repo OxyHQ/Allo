@@ -1,14 +1,31 @@
 import OxyAccountCenter
 import UploadLevel
 
-test("Allo has no Plus, so Original is never sent: a chosen Original uploads as HD") {
-  #expect(!alloPlusEntitled())
-  #expect(
-    effectiveUploadQuality(UploadQuality.original, plus: alloPlusEntitled()) == UploadQuality.hd,
-  )
+test("Allo Plus is the allo product's plus, read from Allo's server for the account signed in") {
+  #expect(ALLO_PLUS.productId == "allo")
+  #expect(ALLO_PLUS.capabilityKey == "plus")
+  let granted = try? JSON.parse("{\"data\":{\"accountId\":\"acc\",\"hasPlus\":true}}")
+  #expect(alloPlusGranted(granted, viewer: "acc"))
+  // An answer for another account, none, a refusal's body or a flat answer without Plus gives nobody Plus.
+  #expect(!alloPlusGranted(granted, viewer: "other"))
+  #expect(!alloPlusGranted(granted, viewer: none))
+  #expect(!alloPlusGranted(none, viewer: "acc"))
+  #expect(!alloPlusGranted(try? JSON.parse("{\"error\":\"Service Unavailable\"}"), viewer: "acc"))
+  #expect(!alloPlusGranted(try? JSON.parse("{\"accountId\":\"acc\",\"hasPlus\":false}"), viewer: "acc"))
+  #expect(alloPlusGranted(try? JSON.parse("{\"accountId\":\"acc\",\"hasPlus\":true}"), viewer: "acc"))
+}
+
+test("Original unlocks only with Allo Plus: without it a chosen Original uploads as HD") {
+  #expect(effectiveUploadQuality(UploadQuality.original, plus: false) == UploadQuality.hd)
+  #expect(effectiveUploadQuality(UploadQuality.original, plus: true) == UploadQuality.original)
   #expect(alloUploadQuality.app == "allo")
 }
 
-test("before the account's choice is read, a chat upload is HD") {
+test("before Allo Plus is read, nobody has it and a chat upload is HD") {
+  #expect(!alloPlusEntitled())
   #expect(alloUploadLevel() == UploadQuality.hd)
+}
+
+test("what Allo Plus gives: chats for everyone, then Original") {
+  #expect(alloPlusBenefits().map { $0.id } == ["chats", "original"])
 }

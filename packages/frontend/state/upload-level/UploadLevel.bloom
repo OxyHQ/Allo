@@ -1,18 +1,80 @@
 // The person's upload quality in Allo: OxyServices' choice (`UploadQualitySetting`), kept on the account as the `allo` app's,
-// shown in Settings → Chats. Original is for an app's Plus subscribers, and Allo has no Plus: `alloPlusEntitled` is false
-// until Oxy grants one (a product and its `plus` capability), so Original stays locked and an upload sends at most HD.
-// A chat's photos and videos will be encoded at `alloUploadLevel()` before they are sealed.
+// shown in Settings → Chats, and Allo Plus, which Original needs: whether the person has it (`AlloPlus`, Allo's server's
+// `GET /api/plus`, which reads Oxy's ledger as Mention's `GET /plus/features` does) and what it gives (`alloPlusBenefits`, the
+// paywall's rows). Without Plus, Original stays locked and an upload sends at most HD. A chat's photos and videos will be encoded at
+// `alloUploadLevel()` before they are sealed: the server only ever sees sealed bytes, so this is the check that holds Original back.
 
 import OxyAccountCenter
+import OxyCore
+import Session
 
 /// The person's choice, on their account.
 public let alloUploadQuality = UploadQualitySetting(app: "allo")
 
-/// Whether the person has Allo's Plus: Allo has none today.
-public func alloPlusEntitled() -> Bool { false }
+/// Whether a `GET /api/plus` answer (`{ data: { accountId, hasPlus } }`) gives `viewer` Allo Plus: an answer for another account, or none,
+/// gives nobody.
+public func alloPlusGranted(_ body: JSONValue?, viewer: String?) -> Bool {
+  let doc = body?["data"]?.object != none ? body?["data"] : body
+  guard let answer = doc, let me = viewer, answer["accountId"]?.string == me else { return false }
+  return answer["hasPlus"]?.bool ?? false
+}
 
-/// The level a chat upload is encoded at (Original only with Allo's Plus).
+/// Whether the person signed in has Allo Plus, read from Allo's server once per account (again after a purchase, with `refresh`).
+/// False until read, signed out, and when the server cannot say.
+@Observable
+@MainActor
+public final class AlloPlus {
+  public static let shared = AlloPlus()
+
+  public private(set) var entitled = false
+  var owner: String? = none
+
+  public init() {}
+
+  public func load(refresh: Bool = false) async {
+    let session = Session.shared
+    guard let me = session.accountId else {
+      entitled = false
+      owner = none
+      return
+    }
+    if !refresh && owner == me { return }
+    if owner != me { entitled = false }
+    let body = try? await session.alloClient().send(.get, "/api/plus").json()
+    // An answer for an account that is no longer the one signed in changes nothing.
+    if session.accountId == me {
+      entitled = alloPlusGranted(body, viewer: me)
+      owner = me
+    }
+  }
+}
+
+/// Whether the person has Allo Plus (as last read).
+@MainActor
+public func alloPlusEntitled() -> Bool { AlloPlus.shared.entitled }
+
+/// The level a chat upload is encoded at (Original only with Allo Plus).
 @MainActor
 public func alloUploadLevel() -> UploadQuality {
   alloUploadQuality.effective(plus: alloPlusEntitled())
+}
+
+/// What Allo Plus gives, the paywall's rows: chats on every device (everyone's), and Plus's own, Original quality.
+public func alloPlusBenefits() -> [PlusBenefit] {
+  [
+    PlusBenefit(
+      id: "chats",
+      title: String(localized: "plus.benefits.chats", defaultValue: "End-to-end encrypted chats on all your devices"),
+      glyph: .lock,
+    ),
+    PlusBenefit(
+      id: "original",
+      title: String(localized: "plus.benefits.original", defaultValue: "Original-quality photos and videos"),
+      description: String(
+        localized: "plus.benefits.originalDescription",
+        defaultValue: "Send them in chats as they were taken, never recompressed.",
+      ),
+      glyph: .image,
+    ),
+  ]
 }

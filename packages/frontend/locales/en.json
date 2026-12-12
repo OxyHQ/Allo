@@ -49,10 +49,21 @@
     "title": "Settings",
     "chats": {
       "title": "Chats"
+    },
+    "plus": {
+      "description": "See what Allo Plus gives and what it costs."
     }
   },
   "tabs": {
     "channels": "Channels",
     "chats": "Chats"
+  },
+  "plus": {
+    "subtitle": "Your photos and videos as they were taken, in every chat.",
+    "benefits": {
+      "chats": "End-to-end encrypted chats on all your devices",
+      "original": "Original-quality photos and videos",
+      "originalDescription": "Send them in chats as they were taken, never recompressed."
+    }
   }
 }

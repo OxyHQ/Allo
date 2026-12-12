@@ -1,6 +1,7 @@
 // Allo's settings as BloomUI's `SettingsDialog` draws them: a dialog's pane on the web (`app/_layout.bloom`), the stack's screens on
 // Android (`app/settings/[[page]].bloom`). The pages are the Expo app's that Allo can keep today: General (the account, its language,
-// log out), Chats (the upload quality of a chat's photos and videos), Devices (AlloSDK's list of the account's devices, each other
+// log out), Chats (the upload quality of a chat's photos and videos; Original is Allo Plus's), Plus (Allo Plus: its paywall,
+// `/plus`, and the person's subscription, OxyServices' `PlusSettings`), Devices (AlloSDK's list of the account's devices, each other
 // one with Remove), Privacy (online status, and Blocked).
 // Notifications come with the push registration of a Bloom device, and Backup with the engine's history backup
 // (docs/allo-bloom-app.md): a page for them now would be a promise the app does not keep.
@@ -14,6 +15,7 @@ import OxyClient
 import OxyCore
 import OxyHost
 import PrivacyKit
+import Routes
 import Session
 import SettingsDialog
 import UploadLevel
@@ -26,8 +28,9 @@ public func alloSettingsGroups() -> [SettingsDialogGroup] {
     return [SettingsDialogGroup(id: "app", title: String(localized: "settings.title", defaultValue: "Settings"), pages: [general])]
   }
   let chats = SettingsDialogPage(id: "chats", title: String(localized: "settings.chats.title", defaultValue: "Chats"), icon: .chat3)
+  let plus = SettingsDialogPage(id: "plus", title: "Plus", icon: .sparkling)
   return [
-    SettingsDialogGroup(id: "app", title: String(localized: "settings.title", defaultValue: "Settings"), pages: [general, chats]),
+    SettingsDialogGroup(id: "app", title: String(localized: "settings.title", defaultValue: "Settings"), pages: [general, chats, plus]),
     SettingsDialogGroup(
       id: "security",
       title: String(localized: "settings.groups.security", defaultValue: "Security"),
@@ -60,6 +63,8 @@ public struct SettingsPageContent: View {
       GeneralPage()
     } else if id == "chats" {
       ChatsPage()
+    } else if id == "plus" {
+      PlusPage()
     } else if id == "devices" {
       DevicesPage()
     } else if id == "privacy" {
@@ -153,11 +158,39 @@ struct DevicesPage: View {
 /// Privacy: the online-status switch and the way to the blocked people.
 /// Chats: the quality a chat's photos and videos are sent at (OxyServices' `UploadQualitySection`). Original carries the Plus badge
 /// and stays locked: Allo has no Plus to offer yet (`alloPlusEntitled`).
+/// Chats: the upload quality of a chat's photos and videos. Original is Allo Plus's: without it, a press opens Allo Plus (`/plus`).
 struct ChatsPage: View {
   private let session = Session.shared
 
   var body: some View {
-    UploadQualitySection(setting: alloUploadQuality, account: session.account, subject: .chats, plus: alloPlusEntitled())
+    UploadQualitySection(
+      setting: alloUploadQuality,
+      account: session.account,
+      subject: .chats,
+      plus: alloPlusEntitled(),
+      onUpsell: { alloSettings.leave(Route.alloPlus) },
+    )
+    .task(id: session.accountId ?? "") { await AlloPlus.shared.load(refresh: true) }
+  }
+}
+
+/// Plus: Allo Plus (what it gives and its price, `/plus`) and the person's own subscription, with cancel and withdrawal.
+struct PlusPage: View {
+  private let session = Session.shared
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: "2xl") {
+      GroupedSection {
+        GroupedSectionItem(ALLO_PLUS.name)
+        .description(String(localized: "settings.plus.description", defaultValue: "See what Allo Plus gives and what it costs."))
+        .descriptionLines(0)
+        .leadingView(Icon(.sparkling).size(.lg).foregroundStyle(.primary))
+        .onPress { alloSettings.leave(Route.alloPlus) }
+      }
+      PlusSettings(product: ALLO_PLUS, account: session.account)
+    }
+    .frame(width: .full)
+    .task(id: session.accountId ?? "") { await AlloPlus.shared.load(refresh: true) }
   }
 }
 

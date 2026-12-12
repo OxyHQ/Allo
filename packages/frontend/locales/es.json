@@ -49,10 +49,21 @@
     "title": "Ajustes",
     "chats": {
       "title": "Chats"
+    },
+    "plus": {
+      "description": "Mira qué te da Allo Plus y cuánto cuesta."
     }
   },
   "tabs": {
     "channels": "Canales",
     "chats": "Chats"
+  },
+  "plus": {
+    "subtitle": "Tus fotos y vídeos tal como los hiciste, en cada chat.",
+    "benefits": {
+      "chats": "Chats cifrados de extremo a extremo en todos tus dispositivos",
+      "original": "Fotos y vídeos en calidad original",
+      "originalDescription": "Envíalos en los chats tal como los hiciste, sin volver a comprimirlos."
+    }
   }
 }
