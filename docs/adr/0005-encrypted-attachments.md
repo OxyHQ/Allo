@@ -146,6 +146,10 @@ they keep there. Deleting it in Oxy files makes the attachment unavailable to ev
 available"); the key in old messages then opens nothing. Delete-for-everyone of a chat message is not on the Bloom path
 yet; when it comes, deleting the message also deletes its Oxy file.
 
+Open (the owner's call): a sealed file shows in the sender's Oxy files library as an opaque `allo-….bin` file, and the
+picker's library would offer it too (choosing it re-seals ciphertext, harmless but useless). Oxy could leave files with
+`metadata.encrypted` out of the library listing; their storage would then count toward the quota without a row to show.
+
 ## 7. What the server learns
 
 - **Allo's server**: an MLS ciphertext the size of a message with a thumbnail (its 256-byte padding steps), as for any
