@@ -55,7 +55,7 @@ public struct AlloChannelCreateForm: View {
     sending = true
     failure = none
     Task {
-      let result = await channels.create(owner: chosenOwner(), handle: handle, name: name, description: about, avatarUrl: avatar, kind: kind)
+      let result = await channels.create(owner: chosenOwner(), handle: handle.trimmed().lowercased(), name: name, description: about, avatarUrl: avatar, kind: kind)
       sending = false
       if let made = result.channel {
         onCreated(made)
@@ -120,8 +120,9 @@ public struct AlloChannelCreateForm: View {
         .testID("allo-channel-create-name")
         .frame(width: .full)
         TextField(
+          // The handle as typed: lower-cased where it is checked and sent, never in the field (rewriting it moved the caret).
           Binding(get: handle, set: { value in
-            handle = value.lowercased()
+            handle = value
             taken = false
           }),
           String(localized: "allo.channels.create.handle", defaultValue: "Handle"),
