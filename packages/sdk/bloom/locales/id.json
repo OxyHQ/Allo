@@ -121,7 +121,8 @@
       "waiting": "Menunggu dia bergabung",
       "waitingHint": "Terkirim saat dia membuka Mention atau Allo",
       "today": "Hari ini",
-      "yesterday": "Kemarin"
+      "yesterday": "Kemarin",
+      "newMessages": "Pesan baru"
     },
     "attachment": {
       "photo": "Foto",

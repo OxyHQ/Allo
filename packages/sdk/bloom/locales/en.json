@@ -121,7 +121,8 @@
       "waiting": "Waiting for them to join",
       "waitingHint": "Sends when they open Mention or Allo",
       "today": "Today",
-      "yesterday": "Yesterday"
+      "yesterday": "Yesterday",
+      "newMessages": "New messages"
     },
     "attachment": {
       "photo": "Photo",

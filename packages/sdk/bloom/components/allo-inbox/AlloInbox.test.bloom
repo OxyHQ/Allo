@@ -26,6 +26,17 @@ test("a thread is dated where it starts and after an hour of silence, and bubble
   #expect(lines.map { $0.index } == [-1, 0, 1, 2, -1, 3, 4])
 }
 
+test("a run ends where its sender changes, a label comes, or a few minutes pass; the line under a label knows it") {
+  // ana 10:00, 10:01, 10:10 (nine minutes later: a new run), me 10:11, 10:12.
+  let start = 1_796_896_800_000.0
+  let thread = [sent("1", "ana", start), sent("2", "ana", start + 60_000.0), sent("3", "ana", start + 600_000.0), sent("4", "me", start + 660_000.0), sent("5", "me", start + 720_000.0)]
+  let lines = alloThreadLines(thread, me: "me", today: "Today", yesterday: "Yesterday", now: Date(millisecondsSince1970: start + 86_400_000.0 * 30.0))
+  #expect(lines.map { $0.id } == ["day-1", "1", "2", "3", "4", "5"])
+  #expect(lines.map { $0.continues } == [false, false, true, false, false, true])
+  #expect(lines.map { $0.endsRun } == [true, false, true, true, false, true])
+  #expect(lines.map { $0.afterSeparator } == [false, true, false, false, false, false])
+}
+
 @MainActor
 func inboxPeople() async -> [String] {
   var asked: [String] = []

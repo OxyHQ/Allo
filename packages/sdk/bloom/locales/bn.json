@@ -121,7 +121,8 @@
       "waiting": "যোগ দেওয়ার অপেক্ষায়",
       "waitingHint": "Mention বা Allo খুললে পাঠানো হবে",
       "today": "আজ",
-      "yesterday": "গতকাল"
+      "yesterday": "গতকাল",
+      "newMessages": "নতুন বার্তা"
     },
     "attachment": {
       "photo": "ছবি",
