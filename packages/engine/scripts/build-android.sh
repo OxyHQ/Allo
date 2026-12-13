@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The engine for Android: `liballo_engine.so` per ABI (arm64-v8a, armeabi-v7a, x86_64) into
 # `android-libs/<abi>/` and into the Bloom native module's `jniLibs` (bloom/modules/AlloEngine/android/
-# jniLibs/<abi>/, which `bloom build android` packs into the app), with the NDK's clang as linker.
+# jniLibs/<abi>/, which `bloom build android` packs into the app), with the NDK's clang as linker, its symbol table kept.
 # Neither is committed. `--bench` also builds the
 # device bench (`allo-engine-bench`) for arm64-v8a. Needs ANDROID_NDK_HOME (or the SDK's ndk/<ver>)
 # and the three Rust targets.
@@ -23,6 +23,10 @@ export AR="$bin/llvm-ar"
 # 16 KB pages (Android 15+ devices, required by Google Play): every LOAD segment aligned to 16 KB, or
 # the system shows "Android App Compatibility" over the app.
 export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-Wl,-z,max-page-size=16384"
+# The library keeps its symbol table (the release profile strips it, for the wasm): the app's Android build strips what the APK
+# carries and puts the symbols in the app bundle, where Play reads them to symbolicate a native crash (Bloom's
+# `debugSymbolLevel = "SYMBOL_TABLE"`). No debug info: the symbol table is what Play needs.
+export CARGO_PROFILE_RELEASE_STRIP=false
 cd "$here"
 for pair in aarch64-linux-android:arm64-v8a armv7-linux-androideabi:armeabi-v7a x86_64-linux-android:x86_64; do
   triple="${pair%%:*}"; abi="${pair##*:}"
