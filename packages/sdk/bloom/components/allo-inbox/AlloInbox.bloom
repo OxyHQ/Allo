@@ -99,8 +99,9 @@ func alloAttachmentRatio(_ attachment: AlloAttachment) -> Double {
   return Double(attachment.width) / Double(attachment.height)
 }
 
-/// One line of a conversation's thread, as plain values: a day label, or a message (its index in the thread) and whether it continues
-/// its sender's run.
+/// One line of a conversation's thread, as plain values: a day label, or a message (its index in the thread), where it sits in its sender's
+/// run (`continues`: a message of theirs is above it in the run; `endsRun`: none follows it) and whether a day's label is right above it,
+/// which its corners and the space above it follow (BloomUI's `conversationRunSide`, `conversationGap`).
 public struct AlloThreadLine: Equatable, Identifiable {
   public let id: String
   /// The day's words; empty on a message's line.
@@ -108,10 +109,13 @@ public struct AlloThreadLine: Equatable, Identifiable {
   /// The message's index in the thread; -1 on a day's line.
   public let index: Int
   public let continues: Bool
+  public var endsRun: Bool = true
+  public var afterSeparator: Bool = false
 }
 
 /// The thread's lines: a label where a day starts or an hour of silence passed (the day and the time, as Gemies' bubble threads date
-/// theirs), then each message, one bubble each, continuing its sender's run unless a label stands between them.
+/// theirs), then each message, one bubble each, continuing its sender's run (theirs, a few minutes apart at most) unless a label stands
+/// between them.
 public func alloThreadLines(_ messages: [AlloMessage], me: String, today: String, yesterday: String, now: Date = Date.now) -> [AlloThreadLine] {
   var dated: [DatedThreadMessage] = []
   for message in messages {
@@ -132,8 +136,13 @@ public func alloThreadLines(_ messages: [AlloMessage], me: String, today: String
     if let label = day {
       lines.append(AlloThreadLine(id: "day-\(message.id)", day: label, index: -1, continues: false))
     }
-    let speaker = ThreadSpeaker(role: message.sender == me ? "user" : "assistant", authorId: message.sender, hasWork: false, hasText: true)
-    lines.append(AlloThreadLine(id: message.id, day: "", index: index, continues: day == none && continuesAuthor(previous, speaker)))
+    let speaker = ThreadSpeaker(role: message.sender == me ? "user" : "assistant", authorId: message.sender, hasWork: false, hasText: true, at: message.at / 1000.0)
+    let continues = day == none && continuesAuthor(previous, speaker)
+    // The line above ends its run unless this one continues it.
+    if continues, let last = lines.last {
+      lines[lines.count - 1] = AlloThreadLine(id: last.id, day: last.day, index: last.index, continues: last.continues, endsRun: false, afterSeparator: last.afterSeparator)
+    }
+    lines.append(AlloThreadLine(id: message.id, day: "", index: index, continues: continues, endsRun: true, afterSeparator: day != none))
     previous = speaker
     index += 1
   }
@@ -457,7 +466,7 @@ struct AlloThreadRow: View {
     if line.index < 0 {
       ChatTranscript(label: line.day)
     } else {
-      AlloMessageRow(chat: chat, message: messages[line.index], mine: messages[line.index].sender == me, continues: line.continues)
+      AlloMessageRow(chat: chat, message: messages[line.index], mine: messages[line.index].sender == me, continues: line.continues, endsRun: line.endsRun, afterSeparator: line.afterSeparator)
     }
   }
 }
@@ -473,6 +482,8 @@ struct AlloMessageRow: View {
   let message: AlloMessage
   let mine: Bool
   let continues: Bool
+  let endsRun: Bool
+  let afterSeparator: Bool
 
   @State private var viewing: Bool = false
   @State private var playing: Bool = false
@@ -522,6 +533,8 @@ struct AlloMessageRow: View {
             onPressBubble: { press() },
             // Words alone (no attachment): one to three emoji are drawn large with no bubble (BloomUI's `JumboEmoji`).
             words: message.attachment == none ? message.text : "",
+            endsRun: endsRun,
+            afterSeparator: afterSeparator,
           )
         },
         onCopy: { Task { await Pasteboard.general.setString(alloMessageLine(message)) } },
