@@ -107,8 +107,10 @@ public struct AlloChannelRow: View {
     .trailing(
       VStack(alignment: .trailing, spacing: .none) {
         if follow && !channel.viewer.following && !channel.viewer.admin {
+          // Follow in the theme's tint; Requested the neutral glass, as Following (the one Button base: only the tint differs).
           Button(alloFollowLabel(channel))
           .style(channel.viewer.requested ? .subtle : .solid)
+          .tint(channel.viewer.requested ? .neutral : .accent)
           .size(.sm)
           .testID("allo-channel-follow-\(channel.handle)")
           .onPress {
@@ -578,8 +580,10 @@ public struct AlloChannelScreen: View {
       }
       if !channel.viewer.admin {
         HStack(alignment: .center, spacing: .sm) {
+          // Follow in the theme's tint; Following and Requested the neutral glass (the one Button base: only the tint differs).
           Button(alloFollowLabel(channel))
           .style(channel.viewer.following || channel.viewer.requested ? .subtle : .solid)
+          .tint(channel.viewer.following || channel.viewer.requested ? .neutral : .accent)
           .loading(following)
           .pressed(channel.viewer.following)
           .testID("allo-channel-follow")
