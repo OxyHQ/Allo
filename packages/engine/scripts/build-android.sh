@@ -34,9 +34,13 @@ for pair in aarch64-linux-android:arm64-v8a armv7-linux-androideabi:armeabi-v7a 
   mkdir -p "android-libs/$abi" "bloom/modules/AlloEngine/android/jniLibs/$abi"
   cp "$target/$triple/release/liballo_engine.so" "android-libs/$abi/"
   cp "$target/$triple/release/liballo_engine.so" "bloom/modules/AlloEngine/android/jniLibs/$abi/"
+  # What the APK carries: the library stripped as the app's Android build strips it (AGP's `llvm-strip --strip-unneeded`), its
+  # symbol table in the bundle instead. ADR 0003's budget (3 MB per ABI) is that size; the kept symbol table is not shipped.
+  "$bin/llvm-strip" --strip-unneeded -o "android-libs/$abi/liballo_engine.shipped.so" "android-libs/$abi/liballo_engine.so"
   raw=$(wc -c < "android-libs/$abi/liballo_engine.so" | tr -d ' ')
-  gz=$(gzip -9 -c "android-libs/$abi/liballo_engine.so" | wc -c | tr -d ' ')
-  echo "$abi liballo_engine.so: $raw bytes ($gz gzip -9, about what the APK's deflate stores)"
+  shipped=$(wc -c < "android-libs/$abi/liballo_engine.shipped.so" | tr -d ' ')
+  gz=$(gzip -9 -c "android-libs/$abi/liballo_engine.shipped.so" | wc -c | tr -d ' ')
+  echo "$abi liballo_engine.so: $shipped bytes in the APK ($raw with its symbol table; $gz gzip -9, about what the APK's deflate stores)"
 done
 if [[ "${1:-}" == "--bench" ]]; then
   cargo build --release --target aarch64-linux-android --features capi --bin allo-engine-bench
