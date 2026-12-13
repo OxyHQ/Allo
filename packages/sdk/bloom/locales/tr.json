@@ -121,7 +121,8 @@
       "waiting": "Katılması bekleniyor",
       "waitingHint": "Mention veya Allo'yu açtığında gönderilecek",
       "today": "Bugün",
-      "yesterday": "Dün"
+      "yesterday": "Dün",
+      "newMessages": "Yeni mesajlar"
     },
     "attachment": {
       "photo": "Fotoğraf",

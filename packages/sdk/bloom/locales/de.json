@@ -121,7 +121,8 @@
       "waiting": "Wartet auf die Person",
       "waitingHint": "Wird gesendet, sobald Mention oder Allo geöffnet wird",
       "today": "Heute",
-      "yesterday": "Gestern"
+      "yesterday": "Gestern",
+      "newMessages": "Neue Nachrichten"
     },
     "attachment": {
       "photo": "Foto",

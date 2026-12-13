@@ -121,7 +121,8 @@
       "waiting": "Esperando a que se una",
       "waitingHint": "Se enviará cuando abra Mention o Allo",
       "today": "Hoy",
-      "yesterday": "Ayer"
+      "yesterday": "Ayer",
+      "newMessages": "Mensajes nuevos"
     },
     "attachment": {
       "photo": "Foto",

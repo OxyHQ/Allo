@@ -121,7 +121,8 @@
       "waiting": "参加を待っています",
       "waitingHint": "Mention か Allo を開くと送信されます",
       "today": "今日",
-      "yesterday": "昨日"
+      "yesterday": "昨日",
+      "newMessages": "新しいメッセージ"
     },
     "attachment": {
       "photo": "写真",

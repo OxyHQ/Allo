@@ -121,7 +121,8 @@
       "waiting": "بانتظار انضمامه",
       "waitingHint": "سيُرسل عندما يفتح Mention أو Allo",
       "today": "اليوم",
-      "yesterday": "أمس"
+      "yesterday": "أمس",
+      "newMessages": "رسائل جديدة"
     },
     "attachment": {
       "photo": "صورة",

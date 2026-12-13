@@ -121,7 +121,8 @@
       "waiting": "En attente de son arrivée",
       "waitingHint": "Sera envoyé à l'ouverture de Mention ou d'Allo",
       "today": "Aujourd'hui",
-      "yesterday": "Hier"
+      "yesterday": "Hier",
+      "newMessages": "Nouveaux messages"
     },
     "attachment": {
       "photo": "Photo",

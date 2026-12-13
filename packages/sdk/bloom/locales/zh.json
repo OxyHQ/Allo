@@ -121,7 +121,8 @@
       "waiting": "等待对方加入",
       "waitingHint": "对方打开 Mention 或 Allo 时发送",
       "today": "今天",
-      "yesterday": "昨天"
+      "yesterday": "昨天",
+      "newMessages": "新消息"
     },
     "attachment": {
       "photo": "照片",

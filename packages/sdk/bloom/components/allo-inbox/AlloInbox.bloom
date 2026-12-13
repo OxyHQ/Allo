@@ -440,6 +440,8 @@ struct AlloThread: View {
   let chat: AlloChat
   let messages: [AlloMessage]
   let me: String
+  /// Over the first line, in the list (the device notices): the list stays the screen's root and its scroll, which starts at the end.
+  var header: (() -> View)? = none
 
   var body: some View {
     let lines = alloThreadLines(
@@ -451,6 +453,8 @@ struct AlloThread: View {
     ConversationLines(
       ids: lines.map { $0.id },
       line: { at in AlloThreadRow(chat: chat, line: lines[at], messages: messages, me: me) },
+      newMessagesLabel: String(localized: "allo.thread.newMessages", defaultValue: "New messages"),
+      header: header,
     )
   }
 }
@@ -935,10 +939,8 @@ struct AlloConversationLive: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: .none) {
-      AlloDeviceNotices(chat: chat)
-      AlloThread(chat: chat, messages: chat.thread(conversationId), me: chat.accountId).grow()
-    }
+    // The thread is the screen's root and its scroll (it starts at the end, as a conversation does); the device notices stand over its first line.
+    AlloThread(chat: chat, messages: chat.thread(conversationId), me: chat.accountId, header: { AlloDeviceNotices(chat: chat) })
     .frame(width: .full)
     .grow()
     .topToolbar(alloConversationToolbar(chrome))

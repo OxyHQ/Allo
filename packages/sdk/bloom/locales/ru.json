@@ -121,7 +121,8 @@
       "waiting": "Ждём, пока присоединится",
       "waitingHint": "Отправится, когда откроет Mention или Allo",
       "today": "Сегодня",
-      "yesterday": "Вчера"
+      "yesterday": "Вчера",
+      "newMessages": "Новые сообщения"
     },
     "attachment": {
       "photo": "Фото",

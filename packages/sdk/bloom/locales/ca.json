@@ -121,7 +121,8 @@
       "waiting": "Esperant que s'hi uneixi",
       "waitingHint": "S'enviarà quan obri Mention o Allo",
       "today": "Avui",
-      "yesterday": "Ahir"
+      "yesterday": "Ahir",
+      "newMessages": "Missatges nous"
     },
     "attachment": {
       "photo": "Foto",
