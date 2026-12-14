@@ -6,7 +6,8 @@
  * cleanup.
  *
  *   bun run db:device-repair --target-database=allo --mode=report               counts only, writes nothing
- *   bun run db:device-repair --target-database=allo --mode=apply --expect=<N>   revokes the N ghosts the report counted
+ *   bun run db:device-repair --target-database=allo --mode=apply --expect=<N> [--rule=window|superseded]
+ *                                                                               revokes the N ghosts the report counted
  *
  * A ghost is an active first-party device D for which the same account later registered a device N of the same app and
  * platform, and D was never seen after N appeared, nor more than `GHOST_WINDOW_MINUTES` before it: the installation
@@ -47,6 +48,15 @@ export interface DeviceRepairReport {
   readonly activeByAppAndPlatform: Readonly<Record<string, number>>;
   readonly ghosts: number;
   readonly accountsWithGhosts: number;
+  /**
+   * The wider rule (`superseded`): a newer device of the same account, app and platform exists and this one was never seen
+   * after it registered, however long before. It takes in the visits that came back hours or days later as a new device,
+   * and also an old phone idle since its owner got a new one. Counted for the owner to choose; `apply --rule=superseded`.
+   */
+  readonly supersededDevices: number;
+  readonly accountsWithSuperseded: number;
+  /** `supersededDevices` by `<app>/<platform>`. */
+  readonly supersededByAppAndPlatform: Readonly<Record<string, number>>;
   /** Person pairs with more than one 1:1 conversation, and how many conversations beyond the first. */
   readonly duplicateDirectPairs: number;
   readonly duplicateDirectConversations: number;
@@ -66,8 +76,14 @@ function bucket(n: number): string {
   return '11+';
 }
 
-/** The ghosts' ids, oldest first: the devices the bug left beside their successor. */
-export async function findGhostDevices(db: AlloDatabase): Promise<string[]> {
+/** Which ghosts: within `GHOST_WINDOW_MINUTES` of the successor (`window`), or never seen after it at all (`superseded`). */
+export type GhostRule = 'window' | 'superseded';
+
+/** The ghosts' ids by `rule`, oldest first: the devices the bug left beside their successor. */
+export async function findGhostDevices(
+  db: AlloDatabase,
+  rule: GhostRule = 'window',
+): Promise<string[]> {
   const d = clientInstances;
   const n = alias(clientInstances, 'successor');
   const lastSeen = sql`coalesce(${d.lastSeenAt}, ${d.createdAt})`;
@@ -92,7 +108,9 @@ export async function findGhostDevices(db: AlloDatabase): Promise<string[]> {
                 ne(n.id, d.id),
                 gt(n.createdAt, d.createdAt),
                 sql`${lastSeen} <= ${n.createdAt}`,
-                sql`${lastSeen} >= ${n.createdAt} - make_interval(mins => ${GHOST_WINDOW_MINUTES})`,
+                rule === 'window'
+                  ? sql`${lastSeen} >= ${n.createdAt} - make_interval(mins => ${GHOST_WINDOW_MINUTES})`
+                  : sql`true`,
               ),
             ),
         ),
@@ -131,16 +149,27 @@ export async function readDeviceRepair(db: AlloDatabase): Promise<DeviceRepairRe
     devicesPerAccount[bucket(size)] = (devicesPerAccount[bucket(size)] ?? 0) + 1;
 
   const ghostIds = new Set(await findGhostDevices(db));
+  const supersededIds = new Set(await findGhostDevices(db, 'superseded'));
+  const activeRows = await db
+    .select({
+      id: clientInstances.id,
+      accountId: clientInstances.accountId,
+      app: clientInstances.clientApplicationId,
+      platform: clientInstances.platform,
+    })
+    .from(clientInstances)
+    .where(eq(clientInstances.status, 'active'));
   const ghostAccounts = new Set(
-    (
-      await db
-        .select({ id: clientInstances.id, accountId: clientInstances.accountId })
-        .from(clientInstances)
-        .where(eq(clientInstances.status, 'active'))
-    )
-      .filter((row) => ghostIds.has(row.id))
-      .map((row) => row.accountId),
+    activeRows.filter((row) => ghostIds.has(row.id)).map((row) => row.accountId),
   );
+  const supersededAccounts = new Set(
+    activeRows.filter((row) => supersededIds.has(row.id)).map((row) => row.accountId),
+  );
+  const supersededByAppAndPlatform: Record<string, number> = {};
+  for (const row of activeRows.filter((r) => supersededIds.has(r.id))) {
+    const key = `${APP_NAMES[row.app ?? ''] ?? 'other'}/${row.platform}`;
+    supersededByAppAndPlatform[key] = (supersededByAppAndPlatform[key] ?? 0) + 1;
+  }
 
   const members = await db
     .select({
@@ -183,15 +212,22 @@ export async function readDeviceRepair(db: AlloDatabase): Promise<DeviceRepairRe
     activeByAppAndPlatform,
     ghosts: ghostIds.size,
     accountsWithGhosts: ghostAccounts.size,
+    supersededDevices: supersededIds.size,
+    accountsWithSuperseded: supersededAccounts.size,
+    supersededByAppAndPlatform,
     duplicateDirectPairs,
     duplicateDirectConversations,
     directWithoutKey: keyless.length,
   };
 }
 
-/** Revokes every ghost, one transaction each, only when they are exactly the `expect` the owner approved. */
-export async function applyDeviceRepair(db: AlloDatabase, expect: number): Promise<number> {
-  const ghosts = await findGhostDevices(db);
+/** Revokes every ghost by `rule`, one transaction each, only when they are exactly the `expect` the owner approved. */
+export async function applyDeviceRepair(
+  db: AlloDatabase,
+  expect: number,
+  rule: GhostRule = 'window',
+): Promise<number> {
+  const ghosts = await findGhostDevices(db, rule);
   if (ghosts.length !== expect) {
     throw new Error(
       `refused: ${ghosts.length} ghosts now, ${expect} approved; run the report again and approve its count`,
@@ -231,7 +267,10 @@ async function main(): Promise<void> {
       const expect = Number(readFlag(argv, 'expect'));
       if (!Number.isInteger(expect) || expect < 0)
         throw new Error('--expect=<the approved ghost count> is required');
-      revoked = await applyDeviceRepair(database.db, expect);
+      const rule = readFlag(argv, 'rule') ?? 'window';
+      if (rule !== 'window' && rule !== 'superseded')
+        throw new Error('--rule is window or superseded');
+      revoked = await applyDeviceRepair(database.db, expect, rule);
     }
     const after = mode === 'apply' ? await readDeviceRepair(database.db) : undefined;
     console.info(

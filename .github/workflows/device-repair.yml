@@ -25,6 +25,11 @@ on:
         description: 'apply only: the ghost count the owner approved from the report'
         required: false
         type: string
+      rule:
+        description: 'apply only: window (ghosts) or superseded (supersededDevices), the count the owner approved'
+        type: choice
+        options: [window, superseded]
+        default: window
 
 permissions:
   contents: read
@@ -71,6 +76,7 @@ jobs:
         env:
           MODE: ${{ inputs.mode }}
           EXPECT: ${{ inputs.expect }}
+          RULE: ${{ inputs.rule }}
         run: |
           set -euo pipefail
           service_json="$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" --query 'services[0]' --output json)"
@@ -87,9 +93,9 @@ jobs:
           echo "live task definition: $task_definition"
 
           # The script's flags built inside jq: as `--args` positionals, jq would read `--mode=…` as its own option.
-          overrides="$(jq -nc --arg name "$container" --arg mode "$MODE" --arg expect "$EXPECT" '{containerOverrides:[{name:$name,
+          overrides="$(jq -nc --arg name "$container" --arg mode "$MODE" --arg expect "$EXPECT" --arg rule "$RULE" '{containerOverrides:[{name:$name,
             command:(["bun","run","--cwd","packages/backend","db:device-repair","--target-database=allo","--mode=\($mode)"]
-              + (if $mode == "apply" then ["--expect=\($expect)"] else [] end))}]}')"
+              + (if $mode == "apply" then ["--expect=\($expect)", "--rule=\($rule)"] else [] end))}]}')"
           strategy="$(jq -c '.capacityProviderStrategy // []' <<<"$service_json")"
           if [[ "$strategy" != "[]" ]]; then
             placement=(--capacity-provider-strategy "$strategy")
