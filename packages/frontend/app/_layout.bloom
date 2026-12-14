@@ -4,6 +4,7 @@
 // (docs/allo-bloom-app.md), so there is no tab for them yet.
 
 import AlloApp
+import AlloChat
 import AlloLinks
 import AlloPush
 import Navigation
