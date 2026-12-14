@@ -25,7 +25,8 @@
     // https://allo.you/.well-known/assetlinks.json (public/.well-known, the Oxy release key).
     "links": ["allo.you"],
     // Android's Firebase config (push, Bloom's `Notifications`): the file of Oxy's one Firebase project (`oxy-apps`), whose clients
-    // include `you.allo.app` and `you.allo.app.dev`. Firebase is linked only once the app's code names `Notifications`.
+    // include `you.allo.app`. Debug builds (`you.allo.app.dev`) take no push: the project registers no `.dev` client. Firebase is
+    // linked only once the app's code names `Notifications`.
     "googleServices": "../../google-services.json",
     "icon": "assets/images/allo-icon.png",
     "adaptiveIcon": {
