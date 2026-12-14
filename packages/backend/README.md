@@ -87,8 +87,9 @@ REDIS_URL=
 ALLO_BLOB_MAX_BYTES=
 
 # Push providers (optional; each platform is all-or-nothing, see
-# src/config/push.ts). Used by the delivery worker only.
-FIREBASE_PROJECT_ID=
+# src/config/push.ts). Used by the delivery worker only. FCM is the service
+# account of Oxy's one Firebase project (its JSON names the project); production
+# reads it from SSM /oxy/_shared/FIREBASE_SERVICE_ACCOUNT_BASE64.
 FIREBASE_SERVICE_ACCOUNT_BASE64=
 ALLO_APNS_KEY_ID=
 ALLO_APNS_TEAM_ID=

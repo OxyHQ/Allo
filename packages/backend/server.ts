@@ -43,6 +43,7 @@ import {
   setPresenceStore,
 } from './src/runtime/presenceStore';
 import { setIceConfig } from './src/config/iceRuntime';
+import { reportPushAvailability } from './src/config/push';
 import { readIceConfig } from './src/config/turn';
 import { workloadCredentials } from './src/oxy';
 import { createRuntimeApp } from './src/runtimeApp';
@@ -122,6 +123,7 @@ export async function bootServer(): Promise<void> {
     // this process's memory and says so.
     // A half-configured relay fails the boot rather than every call.
     setIceConfig(readIceConfig());
+    reportPushAvailability(logger, process.env.NODE_ENV === 'production');
     setPresenceStore(await createPresenceStore());
 
     const sockets = createSocketServer(server, { oxy });

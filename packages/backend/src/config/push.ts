@@ -44,7 +44,6 @@ const apnsEnvironment = z.preprocess(
   z.enum(['production', 'sandbox']).default('production'),
 );
 
-const FCM_VARIABLES = ['FIREBASE_PROJECT_ID', 'FIREBASE_SERVICE_ACCOUNT_BASE64'] as const;
 const APNS_VARIABLES = [
   'ALLO_APNS_KEY_ID',
   'ALLO_APNS_TEAM_ID',
@@ -65,7 +64,11 @@ function presentAmong(
 function buildPushEnvSchema() {
   return z
     .object({
-      FIREBASE_PROJECT_ID: optionalString(),
+      /**
+       * The service account of Oxy's one Firebase project, base64; its JSON's
+       * `project_id` is the project (`readFcmCredentials`). Shared by every Oxy
+       * backend that sends push: SSM `/oxy/_shared/FIREBASE_SERVICE_ACCOUNT_BASE64`.
+       */
       FIREBASE_SERVICE_ACCOUNT_BASE64: optionalString(),
 
       ALLO_APNS_KEY_ID: optionalString(),
@@ -76,19 +79,6 @@ function buildPushEnvSchema() {
       ALLO_APNS_ENVIRONMENT: apnsEnvironment,
     })
     .superRefine((environment, context) => {
-      const fcmPresent = presentAmong(environment, FCM_VARIABLES);
-      if (fcmPresent.length > 0 && fcmPresent.length < FCM_VARIABLES.length) {
-        const missing = FCM_VARIABLES.filter((key) => !fcmPresent.includes(key));
-        context.addIssue({
-          code: 'custom',
-          path: [missing[0] ?? FCM_VARIABLES[0]],
-          message:
-            `${FCM_VARIABLES.join(' and ')} are both required to enable Android push; ` +
-            `${missing.join(', ')} is missing. Half a configuration is a platform that ` +
-            'looks enabled and delivers nothing',
-        });
-      }
-
       const apnsPresent = presentAmong(environment, APNS_VARIABLES);
       if (apnsPresent.length > 0 && apnsPresent.length < APNS_VARIABLES.length) {
         const missing = APNS_VARIABLES.filter((key) => !apnsPresent.includes(key));
@@ -135,6 +125,31 @@ export interface PushConfig {
 }
 
 /**
+ * Decodes the Firebase service account and takes its project from it.
+ *
+ * The project is the JSON's own `project_id`, never a second variable: one
+ * credential, shared by every Oxy backend, cannot disagree with itself. A value
+ * that is not a service account is a boot failure naming the variable, rather
+ * than "Android users get nothing" on the first notification.
+ */
+function readFcmCredentials(base64ServiceAccount: string): FcmCredentials {
+  const serviceAccountJson = Buffer.from(base64ServiceAccount, 'base64').toString('utf-8');
+  let projectId: unknown;
+  try {
+    projectId = (JSON.parse(serviceAccountJson) as { project_id?: unknown }).project_id;
+  } catch {
+    projectId = undefined;
+  }
+  if (typeof projectId !== 'string' || projectId.trim().length === 0) {
+    throw new Error(
+      'FIREBASE_SERVICE_ACCOUNT_BASE64 must be the base64 of a Firebase service account JSON ' +
+        'with a project_id (the JSON Firebase gives for a service account key)',
+    );
+  }
+  return Object.freeze({ projectId: projectId.trim(), serviceAccountJson });
+}
+
+/**
  * Decodes and checks the APNs signing key at boot.
  *
  * Apple's key is an EC P-256 private key in a PKCS#8 PEM. Checking it here means
@@ -176,14 +191,8 @@ export function loadPushConfig(environment: NodeJS.ProcessEnv = process.env): Pu
   const parsed = buildPushEnvSchema().parse(environment);
 
   const fcm =
-    parsed.FIREBASE_PROJECT_ID !== undefined && parsed.FIREBASE_SERVICE_ACCOUNT_BASE64 !== undefined
-      ? Object.freeze({
-          projectId: parsed.FIREBASE_PROJECT_ID,
-          serviceAccountJson: Buffer.from(
-            parsed.FIREBASE_SERVICE_ACCOUNT_BASE64,
-            'base64',
-          ).toString('utf-8'),
-        })
+    parsed.FIREBASE_SERVICE_ACCOUNT_BASE64 !== undefined
+      ? readFcmCredentials(parsed.FIREBASE_SERVICE_ACCOUNT_BASE64)
       : undefined;
 
   const apns =
@@ -219,6 +228,31 @@ let cached: PushConfig | undefined;
 export function pushConfig(): PushConfig {
   if (!cached) cached = loadPushConfig();
   return cached;
+}
+
+/**
+ * Said once at boot (`server.ts`), which also parses the configuration there, so
+ * a half-configured platform fails the boot rather than the first notification.
+ * In production a deployment without FCM is an ERROR: Allo's app is Android's,
+ * every message is still stored and delivered to an open app, and the only
+ * symptom is that no phone ever rings (Mention#2930). Outside production a
+ * backend without push is legitimate.
+ */
+export function reportPushAvailability(
+  log: { error(message: string): void; info(message: string, meta?: object): void },
+  isProduction: boolean,
+  config: PushConfig = pushConfig(),
+): void {
+  if (!config.fcm && isProduction) {
+    log.error(
+      '[Push] ANDROID PUSH IS OFF IN PRODUCTION: FIREBASE_SERVICE_ACCOUNT_BASE64 ' +
+        '(SSM /oxy/_shared/FIREBASE_SERVICE_ACCOUNT_BASE64) is missing, so no notification reaches an Android device',
+    );
+  }
+  log.info('[Push] platforms', {
+    android: config.fcm !== undefined,
+    ios: config.apns !== undefined,
+  });
 }
 
 /** Resets the memoised config. Tests only; there is no runtime reconfiguration. */
