@@ -11,7 +11,7 @@ struct ChannelPostScreen: View {
   let postId: String
 
   var body: some View {
-    AlloConversation(
+    AlloConversationView(
       mode: AlloConversationMode.channel(AlloApp.shared.channels(), handle),
       focus: postId,
       onSignIn: { Session.shared.signIn() },

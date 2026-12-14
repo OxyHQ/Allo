@@ -1,6 +1,6 @@
 // The channel screens (ADR 0004 §6), once for every app: `AlloChannelsScreen` (the channels the reader follows, theirs, and
 // Discover), and the sheets of a channel's info for its admins, `AlloChannelSettingsForm` and `AlloChannelRequestsList`. One
-// channel is no screen of its own: it is the conversation in its channel mode (`AlloInbox`'s `AlloConversation`), its posts
+// channel is no screen of its own: it is the conversation in its channel mode (`AlloInbox`'s `AlloConversationView`), its posts
 // the thread's messages, as WhatsApp's channels are. They draw `AlloChannels` (the logic) and nothing else.
 //
 // The host owns navigation and the theme: it places a screen in its route, opens a channel (`onOpen`), and asks for sign-in

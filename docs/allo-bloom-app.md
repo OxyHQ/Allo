@@ -12,7 +12,7 @@ que sigue este plan: [`bloom-migration.md`](./bloom-migration.md), [ADR 0003](./
   Web (allo.you) y Android (`you.allo.app`, el mismo id y la misma firma que la app Expo), iOS después.
 - **Una capa fina sobre AlloSDK.** Las pantallas viven una sola vez en `packages/sdk/bloom` (los chats son los mismos que usa
   Mention; los canales solo los aloja Allo, ADR 0004): `AlloInboxScreen`, `AlloConversationScreen`, `AlloChannelsScreen`,
-  `AlloConversation` (la misma conversación para un chat y, en su modo canal, para un canal con sus ajustes y solicitudes), `AlloChannelCreateForm`, el
+  `AlloConversationView` (la misma conversación para un chat y, en su modo canal, para un canal con sus ajustes y solicitudes), `AlloChannelCreateForm`, el
   aviso de un dispositivo nuevo y la lista de dispositivos. Tres capas (motor, lógica, pantallas); la app es el anfitrión: pone la navegación,
   el tema y la sesión de Oxy. Lo que cambia entre anfitriones es una opción (`root`, `leading`), nunca un «si es Allo» en el SDK.
 - **La sesión de Oxy como en Gemies**: un `OxyAccount` con el client id de Allo, el diálogo de Oxy (`OxyAccountSheet`) para cada
@@ -32,7 +32,7 @@ Siguen la arquitectura de la app Expo donde tiene sentido:
 | `/` | Chats: `AlloInboxScreen` (raíz, con el menú) | `(tabs)/index` |
 | `/c/<id>` | Una conversación: `AlloConversationScreen` | `c/[id]` |
 | `/channels` | Canales: `AlloChannelsScreen` (raíz), crear con `AlloChannelCreateForm` | `(tabs)/updates` |
-| `/ch/<handle>` | Un canal: la conversación (`AlloConversation`) en su modo canal, como los canales de WhatsApp; su nombre abre la info (ajustes y solicitudes para sus administradores); para buscadores y lectores sin JavaScript, la página del servidor | `/ch/<handle>` (página pública del Worker) |
+| `/ch/<handle>` | Un canal: la conversación (`AlloConversationView`) en su modo canal, como los canales de WhatsApp; su nombre abre la info (ajustes y solicitudes para sus administradores); para buscadores y lectores sin JavaScript, la página del servidor | `/ch/<handle>` (página pública del Worker) |
 | `/ch/<handle>/<postId>` | Enlace a una publicación (y donde abre su notificación): la conversación del canal con esa publicación resaltada | `/ch/<handle>/<postId>` |
 | `/settings`, `/settings/<page>` | Ajustes: General (cuenta, cerrar sesión), Dispositivos, Privacidad, Bloqueados | `settings/*` |
 

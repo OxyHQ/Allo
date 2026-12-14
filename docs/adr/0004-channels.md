@@ -166,7 +166,7 @@ every verified device of its admins (role `admin`) and of each approved follower
   Bloom's bases only (Button, Surface, TopToolbar, ListItem, Avatar, Skeleton, EmptyState); pure flow layout; the theme
   is the host's; no shadows; strings in the SDK's locales.
 - **One channel is the conversation** (owner, 2026-12-14, replacing `AlloChannelScreen`, `AlloChannelComposer` and
-  `AlloChannelPostScreen`): Allo's one conversation screen (`AlloConversation`, `components/allo-inbox`) in its channel
+  `AlloChannelPostScreen`): Allo's one conversation screen (`AlloConversationView`, `components/allo-inbox`) in its channel
   mode, as WhatsApp's channels are. The posts are the thread's messages, drawn by the chats' own pieces (the thread's
   lines and day labels, BloomUI's bubble with its reactions, the long press's menu: quick reactions, Copy, Share, and Edit
   and Delete for an admin; photos in the media viewer). The toolbar is the chat's: the channel's picture, name and

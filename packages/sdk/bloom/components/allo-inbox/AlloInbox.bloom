@@ -1,5 +1,5 @@
 // Allo's chats as complete screens, the same in every app that shows them (Mention now, Allo's own Bloom app later; ADR 0003,
-// 5.1): the recent chats (`AlloInboxScreen`) and one conversation (`AlloConversation`: a chat, or in its channel mode a channel,
+// 5.1): the recent chats (`AlloInboxScreen`) and one conversation (`AlloConversationView`: a chat, or in its channel mode a channel,
 // whose posts are its messages, ADR 0004 §6; `AlloConversationScreen` is its chat mode), each with its Bloom TopToolbar,
 // its states (the skeleton while the device starts, the empty chats, "not available yet" with Try again) and the notice of a
 // device that started using the person's chats (OK, Remove). They sit over the host's `AlloChat` (the device; every key stays in
@@ -853,7 +853,7 @@ public enum AlloConversationMode {
 /// The conversation, Allo's one screen for a chat and for a channel (`mode`): who or what it is in the toolbar (a press opens them),
 /// the thread of messages (a channel's posts), and the bar under it. A chat's bar is the messaging bar; a channel's is the composer
 /// for its owner and admins, and for everyone else its state (Following, with its notifications, or Follow), never a composer.
-public struct AlloConversation: View {
+public struct AlloConversationView: View {
   let mode: AlloConversationMode
   /// A chat: the other person's profile (none: the toolbar opens nothing), Block on a request, and the conversation gone from here.
   var onProfile: ((AlloRecipient) -> Void)? = none
@@ -879,7 +879,7 @@ public struct AlloConversation: View {
   }
 }
 
-/// One chat, the conversation in its chat mode (`AlloConversation`): what Mention places at its chat's route.
+/// One chat, the conversation in its chat mode (`AlloConversationView`): what Mention places at its chat's route.
 public struct AlloConversationScreen: View {
   let chat: AlloChat
   let people: AlloPeople
@@ -889,7 +889,7 @@ public struct AlloConversationScreen: View {
   var onClosed: (() -> Void)? = none
 
   public var body: some View {
-    AlloConversation(mode: AlloConversationMode.chat(chat, people, conversationId), onProfile: onProfile, block: block, onClosed: onClosed)
+    AlloConversationView(mode: AlloConversationMode.chat(chat, people, conversationId), onProfile: onProfile, block: block, onClosed: onClosed)
   }
 }
 

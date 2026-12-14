@@ -5,14 +5,14 @@ import Routes
 import Session
 
 /// One channel (`/ch/<handle>`, the address allo.you's channel pages always had): Allo's conversation in its channel mode, the same
-/// screen as a chat (AlloSDK's `AlloConversation`). Its posts are the thread's messages; its owner and admins publish from the
+/// screen as a chat (AlloSDK's `AlloConversationView`). Its posts are the thread's messages; its owner and admins publish from the
 /// composer, everyone else follows it and its notifications from the bar; its name opens its info (settings and requests for its
 /// admins). Signed out it reads a standard channel, and Follow asks for sign-in. A deleted channel goes back to the channels.
 struct ChannelScreen: View {
   let handle: String
 
   var body: some View {
-    AlloConversation(
+    AlloConversationView(
       mode: AlloConversationMode.channel(AlloApp.shared.channels(), handle),
       onSignIn: { Session.shared.signIn() },
       onDeleted: { replace(Route.channels) },
