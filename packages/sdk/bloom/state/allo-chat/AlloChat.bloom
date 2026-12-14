@@ -206,7 +206,7 @@ public func alloRefused(_ code: String) -> Bool {
 }
 
 /// A reaction in a private channel, decrypted on this device: one per person per message (a new one replaces it).
-public struct AlloChannelReaction: Codable, Equatable {
+public struct AlloSealedReaction: Codable, Equatable {
   public let conversationId: String
   /// The message (its event id) reacted to.
   public let messageId: String
@@ -313,7 +313,7 @@ struct AlloChatRecord: Codable, Equatable {
   var conversations: [AlloConversation] = []
   var messages: [AlloMessage] = []
   var alerts: [AlloDeviceAlert] = []
-  var reactions: [AlloChannelReaction] = []
+  var reactions: [AlloSealedReaction] = []
 }
 
 /// Where the sealed state is kept between launches (only sealed bytes).
@@ -1229,6 +1229,16 @@ public final class AlloChat {
     return counts.keys.sorted().map { AlloReactionCount(key: $0, count: counts[$0] ?? 0) }.sorted { $0.count > $1.count }
   }
 
+  /// This person's own reaction to one message of a private channel, none when they left none.
+  public func myReaction(to messageId: String, inChannel conversationId: String) -> String? {
+    self.record.reactions.first(where: { $0.conversationId == conversationId && $0.messageId == messageId && $0.account == self.host.accountId })?.key
+  }
+
+  /// The private channel `channelId`'s conversation, when this device is in it.
+  public func channelConversation(_ channelId: String) -> AlloConversation? {
+    self.record.conversations.first(where: { $0.channelId == channelId && !channelId.isEmpty })
+  }
+
   /// The admins (accounts) a private channel's group names, and whether this account is one; none when it is not held.
   public func channelAdmins(_ conversationId: String) async -> MlsChannel? {
     guard let engine = self.engine else {
@@ -1305,7 +1315,7 @@ public final class AlloChat {
     }
     self.record.reactions = self.record.reactions.filter { !($0.conversationId == conversationId && $0.messageId == target && $0.account == account) }
     if message["op"]?.string != "remove" {
-      self.record.reactions.append(AlloChannelReaction(conversationId: conversationId, messageId: target, account: account, key: key))
+      self.record.reactions.append(AlloSealedReaction(conversationId: conversationId, messageId: target, account: account, key: key))
     }
     self.publish()
   }

@@ -220,6 +220,8 @@ func privateFeed() async -> [String] {
       published.append("\(post.id)\(emoji ?? "")")
       return true
     },
+    summary: { _ in none },
+    read: { _ in },
   )
   let channels = AlloChannels(host: host)
   let club = (await channels.open("club"))!
@@ -415,4 +417,31 @@ test("the chats' channels: the followed ones with their unread and newest post, 
     "news 4 Hi", "news 0 Hi",
     "GET /v1/channels?followed=1&limit=50", "GET /v1/channels/news", "PUT /v1/channels/c1/read",
   ])
+}
+
+@MainActor
+func privateInChats() async -> [String] {
+  let wire = ChannelsWire()
+  let member = privateJSON.replacingOccurrences(of: "\"url\":null", with: "\"url\":null,\"conversationId\":\"v9\",\"viewer\":{\"following\":true}")
+  wire.answers["GET /v1/channels"] = "{\"items\":[\(member)],\"nextCursor\":null}"
+  var reads: [String] = []
+  var host = channelsHost(wire)
+  host.privateFeed = AlloPrivateChannelFeed(
+    posts: { _ in [] },
+    load: { _ in },
+    publish: { _, _ in true },
+    react: { _, _, _ in true },
+    summary: { channel in AlloPrivateChannelSummary(unread: reads.isEmpty ? 2 : 0, lastPost: AlloChannelLastPost(text: "sealed", at: 9.0)) },
+    read: { channel in reads.append(channel.id) },
+  )
+  let channels = AlloChannels(host: host)
+  await channels.loadFollowed()
+  let club = channels.inChats[0]
+  let before = "\(club.handle) \(club.conversationId ?? "-") \(club.viewer.unread) \(club.lastPost?.text ?? "-")"
+  await channels.markRead(club)
+  return [before, "\(channels.inChats[0].viewer.unread)"] + reads + wire.asked
+}
+
+test("a private channel in the chats: its unread and newest post are the device's, and opening it reads it there, not on the API") {
+  #expect(await privateInChats() == ["club v9 2 sealed", "0", "c2", "GET /v1/channels?followed=1&limit=50"])
 }

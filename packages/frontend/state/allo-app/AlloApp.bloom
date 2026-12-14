@@ -6,6 +6,7 @@
 // Android, the page's own origin, https://allo.you, on the web). Signed in, the device registers itself the first time the chats
 // open, with no prompt (ADR 0003).
 
+import AlloChannelFeed
 import AlloChannels
 import AlloChat
 import AlloLinks
@@ -145,6 +146,11 @@ public final class AlloApp {
           picked: { files in done(files.map { alloChannelMedium($0) }) },
         )
       })
+      // A private channel's posts are its conversation on this device (AlloSDK's `alloPrivateChannelFeed`): read, published and
+      // reacted to there, its row in the chats counted there, as a chat's is.
+      if let chat = self.chat() {
+        host.privateFeed = alloPrivateChannelFeed(chat)
+      }
       // Private channels are groups of this device's chats (ADR 0004, 5): made on Android and iOS, where the device is the phone's.
       if ALLO_DEVICE_PLATFORM != "web" {
         host.privateMaker = AlloPrivateChannelMaker(make: { channelId, admins in

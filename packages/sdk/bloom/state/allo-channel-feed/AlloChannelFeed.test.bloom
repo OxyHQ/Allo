@@ -1,0 +1,43 @@
+import AlloChannelFeed
+import AlloChannels
+import AlloChat
+
+func said(_ id: String, _ text: String, _ at: Double) -> AlloMessage {
+  AlloMessage(id: id, conversationId: "v1", sender: "alice", text: text, at: at)
+}
+
+test("a private channel's posts are its conversation's messages, newest first, with their reactions and the reader's own") {
+  let posts = alloPrivateChannelPosts(
+    [said("e1", "first", 1.0), said("e2", "second", 2.0)],
+    channelId: "c2",
+    reactions: { id in id == "e1" ? [AlloReactionCount(key: "👍", count: 2)] : [] },
+    mine: { id in id == "e1" ? "👍" : none },
+  )
+  #expect(posts.map { $0.id } == ["e2", "e1"])
+  #expect(posts.map { $0.text } == ["second", "first"])
+  #expect(posts.map { $0.channelId } == ["c2", "c2"])
+  #expect(posts[1].reactions.map { "\($0.emoji) \($0.count)" } == ["👍 2"])
+  #expect(posts[1].myReaction == "👍")
+  #expect(posts[0].myReaction == none)
+}
+
+test("its row in the chats counts what a chat's counts: the conversation's unread, and its newest message as the newest post") {
+  var conversation = AlloConversation(id: "v1", groupId: "g", peer: "", channelId: "c2")
+  conversation.unread = 3
+  conversation.lastAt = 2.0
+  let summary = alloPrivateChannelSummary(conversation, [said("e1", "first", 1.0), said("e2", "second", 2.0)])
+  #expect(summary.unread == 3)
+  #expect(summary.lastPost?.text == "second")
+  #expect(summary.lastPost?.at == 2.0)
+  #expect(alloPrivateChannelSummary(conversation, []).lastPost?.at == 2.0)
+  conversation.lastAt = 0.0
+  #expect(alloPrivateChannelSummary(conversation, []).lastPost == none)
+}
+
+test("a press on a reaction: an emoji is added (it replaces the reader's own), none takes the reader's own back") {
+  var post = AlloChannelPost(id: "e1", channelId: "c2")
+  #expect(alloPrivateReaction(post, "❤️") == AlloPrivateReaction(key: "❤️", remove: false))
+  #expect(alloPrivateReaction(post, none) == none)
+  post.myReaction = "👍"
+  #expect(alloPrivateReaction(post, none) == AlloPrivateReaction(key: "👍", remove: true))
+}

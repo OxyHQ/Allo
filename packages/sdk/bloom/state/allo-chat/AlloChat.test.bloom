@@ -591,6 +591,8 @@ func privateChannel() async -> [String] {
   // Nor by the chats' messaging path: a channel's conversation takes no reply, from a follower or anyone.
   out.append(outcomeName(await bob.reply("hola", in: conversationId)))
   out.append(outcomeName(await bob.react("👍", to: post?.id ?? "", inChannel: conversationId)))
+  // His own reaction, and the channel's conversation by its channel's id, as the channel's feed reads them.
+  out.append("\(bob.myReaction(to: post?.id ?? "", inChannel: conversationId) ?? "-") \(bob.channelConversation("ch-1")?.id == conversationId) \(bob.channelConversation("ch-9") == none)")
   await alice.sync()
   let mine = alice.thread(conversationId).first?.id ?? ""
   out.append(alice.reactions(to: mine, inChannel: conversationId).map { "\($0.key) \($0.count)" }.joined("|"))
@@ -616,6 +618,7 @@ test("a private channel: its admin posts, an approved follower joins by itself a
     "failed forbidden",
     "failed forbidden",
     "sent",
+    "👍 true true",
     "👍 1",
     "true",
     "true",

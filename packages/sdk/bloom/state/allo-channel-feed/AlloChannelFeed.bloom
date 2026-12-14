@@ -1,0 +1,92 @@
+// A private channel's posts from the device's chats (ADR 0004 §5): its posts are messages of a `channel` conversation of the engine,
+// so this device's `AlloChat` is their one source, as it is a chat's. `alloPrivateChannelFeed(chat)` is the host's
+// `AlloChannelsHost.privateFeed`: the channel's conversation (its mode of `AlloConversationView`) reads them as posts with their
+// reactions and the reader's own, its admins publish into the group and everyone reacts; its row in the chats takes its unread count
+// and newest post from the same conversation record a chat's row does (`AlloConversation.unread`, `lastAt`), and opening it reads
+// it (`markRead`). A device that is not in the group yet (an approved follower, an admin's other device) joins it by itself when the
+// channel is opened (`joinChannel`, by the conversation id Allo gives its members). Nothing here talks to Allo's API on its own.
+
+import AlloChannels
+import AlloChat
+import AlloShare
+
+/// A private channel's posts, newest first: the conversation's messages, each the channel's post (its id the event's, its words,
+/// when), with its reactions and the reader's own.
+public func alloPrivateChannelPosts(
+  _ messages: [AlloMessage],
+  channelId: String,
+  reactions: (String) -> [AlloReactionCount],
+  mine: (String) -> String?,
+) -> [AlloChannelPost] {
+  messages.sorted { $0.at > $1.at }.map { message in
+    AlloChannelPost(
+      id: message.id,
+      channelId: channelId,
+      text: message.text,
+      publishedAt: message.at,
+      reactions: reactions(message.id).map { AlloChannelReaction(emoji: $0.key, count: $0.count) },
+      myReaction: mine(message.id),
+    )
+  }
+}
+
+/// Where a private channel stands in the chats: the conversation's unread count (the same one a chat's row shows) and its newest
+/// message as the channel's newest post.
+public func alloPrivateChannelSummary(_ conversation: AlloConversation, _ messages: [AlloMessage]) -> AlloPrivateChannelSummary {
+  let newest = messages.sorted { $0.at > $1.at }.first
+  return AlloPrivateChannelSummary(
+    unread: conversation.unread,
+    lastPost: newest.map { AlloChannelLastPost(text: $0.text, media: "", at: $0.at) } ?? (conversation.lastAt > 0.0 ? AlloChannelLastPost(at: conversation.lastAt) : none),
+  )
+}
+
+/// A reaction as the engine takes it: the emoji, and whether it is taken back.
+public struct AlloPrivateReaction: Equatable {
+  public let key: String
+  public let remove: Bool
+}
+
+/// The reaction a press asks for: the emoji to add (it replaces the reader's own), or the reader's own one to take back.
+public func alloPrivateReaction(_ post: AlloChannelPost, _ emoji: String?) -> AlloPrivateReaction? {
+  if let chosen = emoji { return AlloPrivateReaction(key: chosen, remove: false) }
+  if let held = post.myReaction { return AlloPrivateReaction(key: held, remove: true) }
+  return none
+}
+
+/// The host's private feed over this device's chats.
+@MainActor
+public func alloPrivateChannelFeed(_ chat: AlloChat) -> AlloPrivateChannelFeed {
+  AlloPrivateChannelFeed(
+    posts: { channel in
+      guard let conversation = chat.channelConversation(channel.id) else { return [] }
+      return alloPrivateChannelPosts(
+        chat.thread(conversation.id),
+        channelId: channel.id,
+        reactions: { id in chat.reactions(to: id, inChannel: conversation.id) },
+        mine: { id in chat.myReaction(to: id, inChannel: conversation.id) },
+      )
+    },
+    load: { channel in
+      if !(await chat.start()) { return }
+      if await chat.channelConversation(channel.id) == none, let id = channel.conversationId, channel.viewer.following || channel.viewer.admin {
+        let _ = try? await chat.joinChannel(conversationId: id)
+      }
+      await chat.sync()
+    },
+    publish: { channel, text in
+      guard let conversation = await chat.channelConversation(channel.id) else { return false }
+      return await chat.publish(text, inChannel: conversation.id) == AlloSendOutcome.sent
+    },
+    react: { channel, post, emoji in
+      guard let conversation = await chat.channelConversation(channel.id), let ask = alloPrivateReaction(post, emoji) else { return false }
+      return await chat.react(ask.key, to: post.id, inChannel: conversation.id, remove: ask.remove) == AlloSendOutcome.sent
+    },
+    summary: { channel in
+      guard let conversation = chat.channelConversation(channel.id) else { return none }
+      return alloPrivateChannelSummary(conversation, chat.thread(conversation.id))
+    },
+    read: { channel in
+      if let conversation = chat.channelConversation(channel.id) { chat.markRead(conversation.id) }
+    },
+  )
+}
