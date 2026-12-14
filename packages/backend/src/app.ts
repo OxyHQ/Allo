@@ -43,6 +43,8 @@ import { createBlobBodyParser, createBlobUploadHandler } from './routes/v1/blobs
 import { createTeamAccessRoutes } from './routes/v1/managedTeams';
 import { createV1Router } from './routes/v1';
 import { createWebDocumentRoutes } from './routes/webDocuments';
+import { BLOOM_DOCUMENT_HEADER } from './services/web/edgeDocuments';
+import { apiRobotsTxt } from './services/web/robots';
 import { createPublicChannelRoutes, type ChannelRouteDeps } from './routes/channels';
 import type { DeviceServiceDeps } from './services/platform/deviceService';
 import { FIRST_PARTY_DEVICE_WEB_ORIGINS } from './config/firstPartyDevices';
@@ -225,6 +227,12 @@ export function createApp(deps: CreateAppDependencies): Express {
   // answered before the session, the limits and the health check at `/`, so nothing of the API is reachable through
   // allo.you. Every other request goes on.
   app.use(deps.webDocuments ?? createWebDocumentRoutes());
+  // This host's crawler rules: public, and ahead of the limiter so a crawler is never refused them.
+  app.get('/robots.txt', (_req, res) => {
+    res.vary(BLOOM_DOCUMENT_HEADER);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.type('text/plain').send(apiRobotsTxt());
+  });
   app.use(deps.cors);
   app.use(healthRoutes(deps.checkPostgres));
 

@@ -27,10 +27,10 @@ import {
   homeDocument,
   matchChannelPath,
   postDocument,
-  robotsTxt,
   sitemapXml,
   statusDocument,
 } from '../services/web/edgeDocuments';
+import { robotsTxt } from '../services/web/robots';
 
 const PAGE_CACHE =
   'public, max-age=0, s-maxage=60, stale-while-revalidate=300, stale-if-error=86400';
@@ -111,6 +111,8 @@ export function createWebDocumentRoutes(reads: WebDocumentReads = defaultReads):
     try {
       const path = req.path;
       if (path === '/robots.txt') {
+        // The same address without the header is api.allo.you's own file (`app.ts`).
+        res.vary(BLOOM_DOCUMENT_HEADER);
         sendText(res, 'text/plain; charset=utf-8', robotsTxt());
         return;
       }

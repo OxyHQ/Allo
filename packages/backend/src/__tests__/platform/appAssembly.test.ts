@@ -102,6 +102,34 @@ describe('health', () => {
   });
 });
 
+describe('robots.txt', () => {
+  it('is served to anyone as text, never rate limited, with this host’s policy and not allo.you’s', async () => {
+    const { app } = appWith({ rateLimit: (_req, res) => void res.status(429).end() });
+    const response = await request(app).get('/robots.txt');
+    expect(response.status).toBe(200);
+    expect(response.headers['content-type']).toStartWith('text/plain');
+    expect(response.headers['cache-control']).toBe('public, max-age=3600');
+    expect(response.headers.vary).toContain('X-Bloom-Document');
+    expect(response.text).toStartWith('# As a condition of accessing this website');
+    expect(response.text).toContain(
+      'User-agent: *\nContent-Signal: search=yes,ai-train=no,use=reference\nAllow: /\n\n',
+    );
+    expect(response.text).toContain('User-agent: Google-Extended\nAllow: /\n');
+    expect(response.text).toContain('User-agent: GPTBot\nDisallow: /\n');
+    expect(response.text).not.toMatch(/Baiduspider|PetalBot|Sitemap|Allow: \/ch\//);
+    expect((await request(app).head('/robots.txt')).status).toBe(200);
+  });
+
+  it('still answers allo.you’s Worker with allo.you’s file', async () => {
+    const { app } = appWith();
+    const response = await request(app).get('/robots.txt').set('X-Bloom-Document', 'parts');
+    expect(response.status).toBe(200);
+    expect(response.headers.vary).toContain('X-Bloom-Document');
+    expect(response.text).toContain('Allow: /ch/');
+    expect(response.text).toContain('Sitemap: https://allo.you/sitemap.xml');
+  });
+});
+
 describe('the blob route sits ahead of the JSON parser', () => {
   it('refuses a 30 MB octet-stream with 413 payload_too_large without parsing or buffering it', async () => {
     const { app, parsedJson } = appWith();
