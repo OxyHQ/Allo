@@ -136,6 +136,15 @@ describe('allo.you document origin', () => {
     const robots = await parts('/robots.txt');
     expect(robots.text).toContain('Allow: /ch/');
     expect(robots.text).toContain('Sitemap: https://allo.you/sitemap.xml');
+    // One `*` group, and Google-Extended the one training crawler let in.
+    expect(robots.text.match(/^User-agent: \*$/gm)).toHaveLength(1);
+    expect(robots.text).toContain(
+      'Content-Signal: search=yes,ai-train=no,use=reference\nAllow: /\n',
+    );
+    expect(robots.text).toContain('User-agent: Google-Extended\nAllow: /\n');
+    expect(robots.text).toContain('User-agent: GPTBot\nDisallow: /\n');
+    expect(robots.text.match(/^User-agent: Google-Extended$/gm)).toHaveLength(1);
+    expect(robots.text).not.toMatch(/Baiduspider|PetalBot/);
     const sitemap = await parts('/sitemap.xml');
     expect(sitemap.headers['content-type']).toContain('application/xml');
     expect(sitemap.text).toContain('<loc>https://allo.you/</loc>');
