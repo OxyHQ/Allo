@@ -100,6 +100,17 @@ describe('the ghost device repair', () => {
     const report = await readDeviceRepair(h.db);
     expect(report.ghosts).toBe(3);
     expect(report.accountsWithGhosts).toBe(1);
+    // The wider rule also takes the old phone idle since the new one: the owner chooses between the two counts.
+    expect(new Set(await findGhostDevices(h.db, 'superseded'))).toEqual(
+      new Set([ids.reload1, ids.reload2, ids.tabA, ids.oldPhone]),
+    );
+    expect(report.supersededDevices).toBe(4);
+    expect(report.accountsWithSuperseded).toBe(2);
+    expect(report.supersededByAppAndPlatform).toEqual({
+      'mention/web': 2,
+      'allo/web': 1,
+      'mention/android': 1,
+    });
     expect(report.activeDevices).toBe(10);
     expect(report.accountsWithDevices).toBe(2);
     expect(report.largestAccounts).toEqual([6, 4]);
