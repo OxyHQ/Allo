@@ -60,6 +60,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       release: ${{ steps.plan.outputs.release }}
+      bloom-refs: ${{ steps.pin.outputs.bloom-refs }}
       version: ${{ steps.plan.outputs.version }}
       notes: ${{ steps.plan.outputs.notes }}
     steps:
@@ -74,6 +75,16 @@ jobs:
           path: .oxy
           sparse-checkout: .github/scripts
           persist-credentials: false
+      # The repositories laid out beside the app: Bloom at the commit main pins (never Bloom's main; bloom-pin.yml moves it),
+      # the others at their lines.
+      - name: The Bloom commit the app pins
+        id: pin
+        run: |
+          set -euo pipefail
+          sha="$(tr -d '[:space:]' <packages/frontend/bloom.pin)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::packages/frontend/bloom.pin holds no Bloom commit"; exit 1; }
+          echo "bloom=$sha" >>"$GITHUB_OUTPUT"
+          echo "bloom-refs=Bloom=$sha oxy=main Gemies=bloom Allo=main Clarity=main Mention=main" >>"$GITHUB_OUTPUT"
       - name: Whether, at which version, with which notes
         id: plan
         env:
@@ -82,10 +93,11 @@ jobs:
           EVENT: ${{ github.event_name }}
           TAG_PREFIX: android-native
           BLOOM_JSON: packages/frontend/bloom.json
-          APP_PATHS: packages/frontend packages/sdk/bloom packages/engine
-          # What the app reads beside Allo (bloom.json's path dependencies and what they reach), at oxy's `bloom-refs` lines.
+          # The pin is not one of the app's own changes: Bloom's move is (UPSTREAM), so no pin commit is a line of "What's new".
+          APP_PATHS: packages/frontend :(exclude)packages/frontend/bloom.pin packages/sdk/bloom packages/engine
+          # What the app reads beside Allo (bloom.json's path dependencies and what they reach): Bloom at the pin, oxy at its line.
           UPSTREAM: >-
-            Bloom@main:compiler,runtime,stdlib,ui,Cargo.toml,Cargo.lock
+            Bloom@${{ steps.pin.outputs.bloom }}:compiler,runtime,stdlib,ui,Cargo.toml,Cargo.lock
             oxy@main:packages/core,packages/services
           NOTES_EN: ${{ inputs.notes-en }}
           NOTES_ES: ${{ inputs.notes-es }}
@@ -101,6 +113,7 @@ jobs:
       app-dir: packages/frontend
       # Where oxy's workflow checks Allo out, so bloom.json's paths reach Bloom and oxy beside it (OxyHQ/oxy#2561).
       checkout-path: Allo
+      bloom-refs: ${{ needs.plan.outputs.bloom-refs }}
       builder: bloom-native
       tag-prefix: android-native
       play-track: ${{ inputs.native-track || 'beta' }}
