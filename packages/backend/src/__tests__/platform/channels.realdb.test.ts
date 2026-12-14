@@ -409,6 +409,12 @@ describe('a private channel', () => {
     expect(asked.channel.viewer).toMatchObject({ following: false, requested: true });
     expect(asked.channel.followerCount).toBe(0);
     expect(asked.channel.conversationId).toBeUndefined();
+    // The reader's chats list the request without the conversation: their devices have nothing to join yet.
+    const waiting = expectParses(
+      channelPage,
+      (await as(reader.accountId).get('/v1/channels')).body,
+    );
+    expect(waiting.items.find((c) => c.id === channel.id)?.conversationId).toBeUndefined();
 
     expect((await as(reader.accountId).get(`/v1/channels/${channel.id}/requests`)).status).toBe(
       403,
@@ -436,6 +442,13 @@ describe('a private channel', () => {
     expect(now.channel.viewer?.following).toBe(true);
     expect(now.channel.followerCount).toBe(1);
     expect(now.channel.conversationId).toBe(conversationId);
+    // Its row in the reader's chats names the conversation their devices join and read it from; the server holds no post of
+    // it, so its newest post and unread count are the device's (AlloSDK's private feed), never the API's.
+    const chats = expectParses(channelPage, (await as(reader.accountId).get('/v1/channels')).body);
+    const row = chats.items.find((c) => c.id === channel.id);
+    expect(row?.conversationId).toBe(conversationId);
+    expect(row?.lastPost).toBeNull();
+    expect(row?.viewer?.unread).toBe(0);
 
     // Standard-only routes do not serve a private channel's posts.
     expect((await as(reader.accountId).get(`/v1/channels/${channel.id}/posts`)).status).toBe(404);

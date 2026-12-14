@@ -149,7 +149,7 @@ every verified device of its admins (role `admin`) and of each approved follower
   an external commit (a follower's own join or resync) may not change the admins. A follower's device therefore never
   commits a key update of its own: its leaves are refreshed by admins' commits. The dropped-message count lives in
   memory (`channelInfo.dropped`), not in the saved state. AlloSDK's `AlloChat` has `createChannel`, `joinChannel`,
-  `publish(_:inChannel:)`, `react`, `reactions(to:inChannel:)`, `channelAdmins` and `syncChannelAdmins` (the host calls
+  `publishPost(_:inChannel:)`, `react`, `reactions(to:inChannel:)`, `channelAdmins` and `syncChannelAdmins` (the host calls
   it with Oxy's answer before an admin publishes); private channels are `chat.channels`, never in the inbox's
   `conversations`.
 - **GroupInfo size**: `GROUP_INFO_MAX_BYTES` (256 KiB) holds a tree of roughly 600 leaves, so a `channel`
@@ -168,8 +168,17 @@ every verified device of its admins (role `admin`) and of each approved follower
   the same list as their conversations (`AlloInboxScreen`, given the host's `AlloChannels`), by latest activity, with their
   unread count (posts since `PUT /v1/channels/:id/read`, which the conversation's channel mode sends while it is open),
   the muted mark and the channel mark. One list component, one source: the SDK merges the chats' rows and the channels'
-  (`alloInboxMerged`); there is no list or tab of followed channels. A private channel's unread count is not counted yet
-  (its posts are the engine's).
+  (`alloInboxMerged`); there is no list or tab of followed channels.
+- **A private channel's posts are the device's** (2026-12-15): `alloPrivateChannelFeed(chat)` (`state/allo-channel-feed`)
+  is the host's `privateFeed`. The channel's conversation reads the `channel` conversation's messages as its posts (their
+  reactions and the reader's own from the group), its admins publish into the group, everyone reacts; a device not in the
+  group yet (an approved follower, an admin's other device) joins it by itself when the channel is opened, by the
+  `conversationId` Allo gives members. Its row in the chats takes its unread count and newest post from the same
+  conversation record a chat's row does (`AlloConversation.unread`, `lastAt`), and opening it reads it there: the server
+  cannot count what it cannot read, and one count for every conversation of the engine keeps a chat and a private channel
+  alike (a post read on one device is still unread on another, as a chat's message is). `AlloChannels.inChats` puts it
+  in the channel's row, so the merge stays in one place. A follower sees the posts from when its device joined: the
+  group's earlier keys are not its (MLS forward secrecy).
   Bloom's bases only (Button, Surface, TopToolbar, ListItem, Avatar, Skeleton, EmptyState); pure flow layout; the theme
   is the host's; no shadows; strings in the SDK's locales.
 - **One channel is the conversation** (owner, 2026-12-14, replacing `AlloChannelScreen`, `AlloChannelComposer` and

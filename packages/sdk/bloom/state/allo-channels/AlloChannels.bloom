@@ -79,6 +79,8 @@ public struct AlloChannel: Equatable, Identifiable {
   public var lastPostAt: Double = 0.0
   /// Its page on the web, none for a private channel.
   public var url: String? = none
+  /// A private channel's conversation in the engine, given only to its members (its admins and approved followers).
+  public var conversationId: String? = none
   public var viewer: AlloChannelViewer = AlloChannelViewer()
   /// The newest live post, on the lists that are the reader's chats; none otherwise, or with no post.
   public var lastPost: AlloChannelLastPost? = none
@@ -141,6 +143,7 @@ public func alloChannel(_ value: JSONValue?) -> AlloChannel? {
   channel.state = alloChannelString(object, "state") == "deleted" ? "deleted" : "live"
   channel.lastPostAt = alloChannelTime(object["lastPostAt"])
   channel.url = channel.kind == "private" ? none : (alloChannelString(object, "url") ?? "\(ALLO_CHANNELS_WEB_URL)/\(handle)")
+  channel.conversationId = channel.kind == "private" ? alloChannelString(object, "conversationId") : none
   if let viewer = object["viewer"]?.object {
     channel.viewer = AlloChannelViewer(
       following: viewer["following"]?.bool == true,
@@ -251,6 +254,17 @@ public func alloChannelHandleValid(_ text: String) -> Bool {
   return true
 }
 
+/// Where a private channel stands in the reader's chats, from the device's conversation: what is unread and its newest post.
+public struct AlloPrivateChannelSummary: Equatable {
+  public var unread: Int = 0
+  public var lastPost: AlloChannelLastPost? = none
+
+  public init(unread: Int = 0, lastPost: AlloChannelLastPost? = none) {
+    self.unread = unread
+    self.lastPost = lastPost
+  }
+}
+
 /// A private channel's posts, from the host's device of the reader's chats (end to end, ADR 0004 §5).
 public struct AlloPrivateChannelFeed {
   /// The posts this device holds for the channel, newest first.
@@ -261,17 +275,26 @@ public struct AlloPrivateChannelFeed {
   public let publish: (AlloChannel, String) async -> Bool
   /// Seals the reader's reaction (none takes it away); false when it failed.
   public let react: (AlloChannel, AlloChannelPost, String?) async -> Bool
+  /// Its unread count and newest post, as the device's conversation counts them (the same count as a chat's); none when the
+  /// device is not in it.
+  public let summary: (AlloChannel) -> AlloPrivateChannelSummary?
+  /// The reader opened it: nothing unread.
+  public let read: (AlloChannel) -> Void
 
   public init(
     posts: (AlloChannel) -> [AlloChannelPost],
     load: (AlloChannel) async -> Void,
     publish: (AlloChannel, String) async -> Bool,
     react: (AlloChannel, AlloChannelPost, String?) async -> Bool,
+    summary: (AlloChannel) -> AlloPrivateChannelSummary?,
+    read: (AlloChannel) -> Void,
   ) {
     self.posts = posts
     self.load = load
     self.publish = publish
     self.react = react
+    self.summary = summary
+    self.read = read
   }
 }
 
@@ -483,15 +506,28 @@ public final class AlloChannels {
 
   /// The channels that are rows of the reader's chats: the ones they follow (not a request still waiting) and the ones they run,
   /// each once, live.
+  /// A private channel's unread count and newest post are the device's (its posts are the engine's); a standard one's the API's.
   public var inChats: [AlloChannel] {
     let theirs = yours.filter { $0.state == "live" }
     let ids = theirs.map { $0.id }
-    return theirs + followed.filter { $0.viewer.following && $0.state == "live" && !ids.contains($0.id) }
+    let listed = theirs + followed.filter { $0.viewer.following && $0.state == "live" && !ids.contains($0.id) }
+    return listed.map { channel in
+      guard channel.isPrivate, let source = host.privateFeed, let held = source.summary(channel) else { return channel }
+      var next = channel
+      next.viewer.unread = channel.viewer.admin ? 0 : held.unread
+      next.lastPost = held.lastPost
+      return next
+    }
   }
 
   /// The reader opened the channel: its posts are read in their chats (`PUT /v1/channels/:id/read`, a follower's only). The count
   /// goes to zero at once.
   public func markRead(_ channel: AlloChannel) async {
+    // A private channel's place is the device's conversation, as a chat's.
+    if channel.isPrivate {
+      host.privateFeed?.read(channel)
+      return
+    }
     guard signedIn, channel.viewer.following else { return }
     if let held = known[channel.id], held.viewer.unread > 0 {
       var next = held
