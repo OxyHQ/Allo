@@ -14,7 +14,6 @@
     },
     "inbox": {
       "you": "Tú",
-      "newDevice": "Un dispositivo nuevo empezó a usar tus chats",
       "empty": "Aún no hay mensajes",
       "emptyHint": "Los mensajes que envías y recibes aparecen aquí, cifrados de extremo a extremo.",
       "title": "Chat",
@@ -124,6 +123,7 @@
       "open": "Abrir Allo"
     },
     "devices": {
+      "title": "Tus dispositivos",
       "waiting": "Esperando para unirse",
       "lastSeen": "Visto {when}",
       "web": "Web",

@@ -14,7 +14,6 @@
     },
     "inbox": {
       "you": "Sen",
-      "newDevice": "Yeni bir cihaz sohbetlerini kullanmaya başladı",
       "empty": "Henüz mesaj yok",
       "emptyHint": "Gönderdiğin ve aldığın mesajlar uçtan uca şifreli olarak burada görünür.",
       "title": "Sohbet",
@@ -124,6 +123,7 @@
       "discoverTitle": "Kanalları keşfet"
     },
     "devices": {
+      "title": "Cihazların",
       "waiting": "Katılmayı bekliyor",
       "lastSeen": "Son görülme {when}",
       "web": "Web",

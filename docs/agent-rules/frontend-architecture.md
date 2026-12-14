@@ -5,7 +5,7 @@ The app is `packages/frontend`, 100% Bloom (no React Native, Expo or JavaScript 
 `*.test.bloom` beside it), `assets/`, `locales/` and `public/`. The plan and its phases: [`docs/allo-bloom-app.md`](../allo-bloom-app.md).
 The Expo app it replaced was never launched and is in git history only.
 
-- **A thin host over AlloSDK.** The chats, the conversation, the channels, the channel form, the device notice and the devices list
+- **A thin host over AlloSDK.** The chats, the conversation, the channels, the channel form and the devices list (Settings → Devices; never a device notice in the chats)
   are AlloSDK's screens (`packages/sdk/bloom`), the same ones Mention shows. The app hands them its navigation (callbacks), its
   session (`AlloChatHost`, `AlloPeople`, `AlloChannelsHost`) and its theme. A screen never lives twice: what another host could use
   goes in the SDK, with an option for what differs (`root`, `leading`), never an app-specific branch.

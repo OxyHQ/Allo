@@ -14,7 +14,6 @@
     },
     "inbox": {
       "you": "你",
-      "newDevice": "有新设备开始使用你的聊天",
       "empty": "还没有消息",
       "emptyHint": "你发送和接收的消息会显示在这里，并经过端到端加密。",
       "title": "聊天",
@@ -124,6 +123,7 @@
       "discoverTitle": "发现频道"
     },
     "devices": {
+      "title": "你的设备",
       "waiting": "等待加入",
       "lastSeen": "上次在线 {when}",
       "web": "网页",

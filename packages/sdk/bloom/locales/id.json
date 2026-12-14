@@ -14,7 +14,6 @@
     },
     "inbox": {
       "you": "Anda",
-      "newDevice": "Perangkat baru mulai menggunakan chat Anda",
       "empty": "Belum ada pesan",
       "emptyHint": "Pesan yang Anda kirim dan terima muncul di sini, terenkripsi end-to-end.",
       "title": "Chat",
@@ -124,6 +123,7 @@
       "discoverTitle": "Temukan saluran"
     },
     "devices": {
+      "title": "Perangkat Anda",
       "waiting": "Menunggu bergabung",
       "lastSeen": "Terakhir terlihat {when}",
       "web": "Web",

@@ -5,21 +5,25 @@
 //       appAssertion: { await account.appAssertion()?.assertion }, clientId: mentionOxyClientId))
 //     .task { _ = await chat.start() }                    // registers the device the first time, silently
 //     let outcome = await chat.send("look https://mention.earth/p/1", to: personId)   // .sent, or .noDevice: hand Allo a link
-//     ForEach(chat.alerts) { alert in ... chat.remove(alert) }   // "Mention en Pixel empezó a usar tus chats" · Quitar
 //
 // What it does, with the engine (`MlsEngine`, the Rust OpenMLS core) holding every key:
 //
-// - **The device**: the first start makes the device's keys, registers them (`POST /v1/devices`, the Oxy session and the
-//   app's Oxy assertion on the web, its public Oxy client id on Android: no PIN, no approval) and uploads key packages. The engine's state, the verified device lists and
-//   this device's record of its chats are sealed (AES-256-GCM) under a storage key kept in a `SecretVault`
-//   (`allo.<accountId>`); only the sealed bytes reach `KeyValueStore`.
+// - **The device**: one installation is one device, for good (ADR 0003, 3.1). The first start makes the device's keys,
+//   registers them (`POST /v1/devices`, the Oxy session and the app's Oxy assertion on the web, its public Oxy client id on
+//   Android: no PIN, no approval) and uploads key packages; every later start opens the same device. The engine's state, the
+//   verified device lists and this device's record of its chats are sealed (AES-256-GCM) under a storage key, and kept in a
+//   `SecretVault` (`allo.<accountId>`: IndexedDB under a non-extractable key on the web, the Keystore or Keychain on a phone)
+//   with that key. One tab of a web origin changes them at a time (`withExclusiveLock`), reading first what another tab
+//   saved. A state that no longer opens is logged and registers again in place of the device it was (`replaces`), never
+//   beside it.
 // - **Trust**: every device it encrypts to is checked against Key Transparency first (`GET /v1/kt/epoch`, then the
-//   lookup proof of each account), never the server's word. A new device of the person's own account seen in their
-//   verified list after the first look is an alert, with Quitar (`DELETE /v1/instances/:id`).
+//   lookup proof of each account), never the server's word. Nothing about devices is said in the chats: the account's
+//   devices are a list in the host's settings (`devices()`, `removeDevice`; `AlloDevicesList`).
 // - **Sending**: a 1:1 conversation with every verified device of both people, created when there is none, joined by
-//   external commit when this device is not in it yet, then the message, sealed.
+//   external commit when this device is not in it yet, then the message, sealed. One conversation per person: a message
+//   waits (pending) only while there is no chat with them, and what waited moves into their chat when it appears.
 // - **Receiving**: the sync stream (`GET /v1/sync`), opened in order and acked; the socket (`/v1`, its handshake signed by
-//   the device on every connect) nudges it and says when a device of the account appeared.
+//   the device on every connect) nudges it.
 // - **Private channels** (ADR 0004, 5): a `channel` conversation whose group holds every verified device of its admins and
 //   of each approved follower. An admin creates it (`createChannel`), publishes (`publishPost`) and writes Oxy's admins into it
 //   (`syncChannelAdmins`); an approved follower's device joins by itself (`joinChannel`); anyone in it reacts (`react`).
@@ -73,6 +77,11 @@ public let ALLO_PENDING_PREFIX = "pending:"
 /// Whether `conversationId` is a conversation waiting for its person's first device.
 public func alloIsPending(_ conversationId: String) -> Bool {
   conversationId.hasPrefix(ALLO_PENDING_PREFIX)
+}
+
+/// Whether `message` is one of this device's own that waits for its person (sent once they can read it).
+public func alloIsQueued(_ message: AlloMessage) -> Bool {
+  message.pending && message.id.hasPrefix("queued:")
 }
 
 /// One request to Allo's API: its method, path, query, the headers it carries and its JSON body.
@@ -235,17 +244,6 @@ public struct AlloMessage: Codable, Equatable, Identifiable {
   public var attachment: AlloAttachment? = none
 }
 
-/// A device that appeared on the person's account, seen in their verified list: shown until Quitar or dismissed.
-public struct AlloDeviceAlert: Codable, Equatable, Identifiable {
-  /// The device's id.
-  public let id: String
-  /// The Oxy application it is.
-  public let app: String
-  public let platform: String
-  /// Its name when the socket told it ("Mention en Pixel"), else empty.
-  public var name: String = ""
-}
-
 /// One device of the person's account, as the account's own list says it (`GET /v1/instances`).
 public struct AlloDevice: Equatable, Identifiable {
   public let id: String
@@ -312,13 +310,20 @@ struct AlloChatRecord: Codable, Equatable {
   var cursor: String = "MA"
   var conversations: [AlloConversation] = []
   var messages: [AlloMessage] = []
-  var alerts: [AlloDeviceAlert] = []
   var reactions: [AlloSealedReaction] = []
 }
 
-/// Where the sealed state is kept between launches (only sealed bytes).
+/// Where the sealed state was kept before it moved to the vault: `KeyValueStore` (the web's `localStorage`). Read once, moved,
+/// removed.
 struct AlloSealedState: Codable, Equatable {
   let sealed: String
+}
+
+/// The vault's key of the sealed state (the engine's state and this device's record, sealed under `storage-key`).
+let ALLO_STATE_KEY = "state"
+/// The lock one tab of an origin holds while it changes the device's state.
+func alloDeviceLock(_ accountId: String) -> String {
+  "allo.device.\(accountId)"
 }
 
 /// A failure of one step, with Allo's error code or the engine's.
@@ -335,7 +340,34 @@ public func alloStandardBase64(_ url: String) -> String {
   return out
 }
 
-/// The name of the app a device is, for an alert.
+/// The bytes of a base64 text, standard or url-safe, padded or not (the engine's sealed state, kept in the vault as bytes).
+public func alloBase64Bytes(_ text: String) -> [Int] {
+  var values: [String: Int] = [:]
+  var n = 0
+  for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".characters {
+    values[String(c)] = n
+    n += 1
+  }
+  values["-"] = 62
+  values["_"] = 63
+  var out: [Int] = []
+  var buffer = 0
+  var bits = 0
+  for c in text.characters {
+    guard let v = values[String(c)] else {
+      continue
+    }
+    buffer = ((buffer << 6) | v) & 0xFFFFFF
+    bits += 6
+    if bits >= 8 {
+      bits -= 8
+      out.append((buffer >> bits) & 255)
+    }
+  }
+  return out
+}
+
+/// The name of the app a device is, for a devices list.
 public func alloAppName(_ app: String) -> String {
   if app == ALLO_APP_MENTION { return "Mention" }
   if app == ALLO_APP_ALLO { return "Allo" }
@@ -356,8 +388,6 @@ public final class AlloChat {
   public private(set) var channels: [AlloConversation] = []
   /// Every message this device holds, oldest first (`thread(_:)` for one conversation).
   public private(set) var messages: [AlloMessage] = []
-  /// Devices that appeared on the account since this device first looked.
-  public private(set) var alerts: [AlloDeviceAlert] = []
   /// This device's id once registered.
   public private(set) var deviceId: String? = none
 
@@ -375,7 +405,11 @@ public final class AlloChat {
   @ObservationIgnored var delivering = false
   @ObservationIgnored var syncAgain = false
   @ObservationIgnored var trustedEpoch = 0
-  @ObservationIgnored var names: [String: String] = [:]
+  /// The generation of the state this device holds in memory: another tab's save changes the stored one.
+  @ObservationIgnored var generation = ""
+  /// The device this installation was when its stored state did not open: the next registration replaces it.
+  @ObservationIgnored var lostDevice: String? = none
+  @ObservationIgnored let log = Logger(subsystem: "allo", category: "device")
   /// Attachments on their way out: the pending bubble's id and how far (0 to 1).
   var sending: [String: Double] = [:]
   /// Attachments being opened or opened (ADR 0005), by message id.
@@ -383,11 +417,13 @@ public final class AlloChat {
   /// The opened copies, oldest first.
   @ObservationIgnored var openedFiles: [AlloOpenedFile] = []
 
-  public init(host: AlloChatHost, transport: AlloTransport? = none, store: KeyValueStore = KeyValueStore(name: "allo.chat"), fixedKey: (String, String)? = none) {
+  /// `store` keeps what is not secret (which device this installation is, the state's generation); `vault` the keys and the
+  /// sealed state (a test gives its own of each).
+  public init(host: AlloChatHost, transport: AlloTransport? = none, store: KeyValueStore = KeyValueStore(name: "allo.chat"), vault: SecretVault? = none, fixedKey: (String, String)? = none) {
     self.host = host
     self.transport = transport ?? AlloTransport.http(host.apiURL)
     self.store = store
-    self.vault = SecretVault(name: "allo.\(host.accountId)")
+    self.vault = vault ?? SecretVault(name: "allo.\(host.accountId)")
     self.fixedKey = fixedKey
   }
 
@@ -432,7 +468,7 @@ public final class AlloChat {
     if let running = self.starting {
       return (try? await running.value()) ?? false
     }
-    let run = Task.run { _ in await self.boot() }
+    let run = Task.run { _ in (try? await self.exclusive { await self.boot() }) ?? false }
     self.starting = run
     let ok = (try? await run.value()) ?? false
     self.starting = none
@@ -447,12 +483,11 @@ public final class AlloChat {
       if self.deviceId == none {
         try await self.register(engine)
       }
-      await self.topUpKeyPackages()
+      await self.topUpNow()
       self.phase = AlloChatPhase.ready
-      await self.checkOwnDevices()
-      await self.sync()
-      await self.refreshRequests()
-      await self.deliverPending()
+      await self.syncNow()
+      await self.refreshRequestsNow()
+      await self.deliverPendingNow()
       return true
     } catch let failure as AlloStepError {
       self.phase = AlloChatPhase.unavailable(failure.code)
@@ -464,34 +499,145 @@ public final class AlloChat {
     return false
   }
 
-  /// The engine from the sealed state, or a new one; the storage key from the vault, or a new one kept there.
+  // MARK: The device's state
+
+  /// The key of `store` that names which device this installation is (not a secret: what `replaces` names when the state is
+  /// lost).
+  var deviceKey: String {
+    "\(self.host.accountId).device"
+  }
+
+  /// The key of `store` that names the generation of the saved state (another tab's save changes it).
+  var generationKey: String {
+    "\(self.host.accountId).generation"
+  }
+
+  /// `work` while this installation holds its device alone (`withExclusiveLock`: one tab of a web origin, one process on a
+  /// phone), after reading what another tab saved since this one last did. Every step that changes the engine's state or
+  /// this device's record runs in it, and none calls another such step's public form (the lock is not re-entrant).
+  func exclusive<T>(_ work: () async throws -> T) async throws -> T {
+    try await withExclusiveLock(alloDeviceLock(self.host.accountId)) {
+      await self.catchUp()
+      return try await work()
+    }
+  }
+
+  /// Opens the state another tab saved since this one last read or wrote it (nothing when none did).
+  func catchUp() async {
+    if self.engine == none || (self.store.string(self.generationKey) ?? "") == self.generation {
+      return
+    }
+    do {
+      guard let sealed = try await self.readSealed() else {
+        return
+      }
+      let engine = try await MlsEngine.create()
+      try await engine.restoreSealed(storageKey: self.storageKey, sealed: sealed)
+      try await self.adopt(engine)
+      self.generation = self.store.string(self.generationKey) ?? ""
+    } catch {
+      self.log.error("another tab's saved chat state did not open here; keeping this tab's: \(error.localizedDescription)")
+    }
+  }
+
+  /// The engine from the vault's sealed state (or, once, from where it was kept before), or a new one. The storage key from
+  /// the vault, or a new one kept there. A state that is there but does not open is never dropped in silence: it is logged,
+  /// and the device it was is what the next registration replaces.
   func openEngine() async throws -> MlsEngine {
-    var key = try await self.vault.get("storage-key")
+    let known = self.store.string(self.deviceKey)
+    var key: [Int]? = none
+    var sealed: String? = none
+    do {
+      key = try await self.vault.get("storage-key")
+      sealed = try await self.readSealed()
+    } catch SecretVaultError.unreadable {
+      // The vault's wrapping key is gone (the site's storage partly cleared, an app restored without its Keystore key).
+      self.log.error("the chat device's vault no longer opens; this installation registers again in place of its device")
+      self.lose(known)
+      try await self.vault.wipe()
+      key = none
+      sealed = none
+    }
+    var moved = false
+    if sealed == none, let before = self.store.value(AlloSealedState.self, for: self.host.accountId) {
+      // Kept in `KeyValueStore` before (the web's `localStorage`): read once, then kept in the vault.
+      sealed = before.sealed
+      moved = true
+    }
     if key == none {
+      if sealed != none || known != none {
+        self.log.error("the chat device's storage key is gone; this installation registers again in place of its device")
+        self.lose(known)
+        sealed = none
+      }
       let fresh = SecureRandom.bytes(32)
       try await self.vault.put(fresh, for: "storage-key", policy: .thisDeviceOnly)
       key = fresh
     }
     self.storageKey = alloStandardBase64(base64URLEncoded(key ?? []))
     let engine = try await MlsEngine.create()
-    if let saved = self.store.value(AlloSealedState.self, for: self.host.accountId) {
-      do {
-        try await engine.restoreSealed(storageKey: self.storageKey, sealed: saved.sealed)
-        let text = try await engine.appData()
-        if !text.isEmpty {
-          self.record = try JSON.decode(AlloChatRecord.self, from: text)
-          // An attachment's bubble whose send the app did not live to finish: nothing was sent.
-          self.record.messages = self.record.messages.filter { !$0.id.hasPrefix("sending:") }
-        }
-        self.deviceId = try await self.identityOf(engine)
-        self.publish()
-      } catch {
-        // A state that no longer opens (its key gone with the app's data): start as a new device.
-        self.store.remove(self.host.accountId)
-        return try await MlsEngine.create()
+    guard let held = sealed else {
+      if known != none && self.lostDevice == none {
+        self.log.error("the chat device's saved state is gone; this installation registers again in place of its device")
+        self.lose(known)
       }
+      return engine
+    }
+    do {
+      try await engine.restoreSealed(storageKey: self.storageKey, sealed: held)
+      try await self.adopt(engine)
+      self.generation = self.store.string(self.generationKey) ?? ""
+    } catch {
+      self.log.error("the chat device's saved state did not open (\(error.localizedDescription)); this installation registers again in place of its device")
+      self.lose(known)
+      let _ = try? await self.vault.delete(ALLO_STATE_KEY)
+      self.store.remove(self.host.accountId)
+      return try await MlsEngine.create()
+    }
+    if moved {
+      self.engine = engine
+      try await self.save()
+      self.store.remove(self.host.accountId)
     }
     return engine
+  }
+
+  /// Takes `engine`'s state as this device's: its record (one row per person: what waited for someone with a chat now is
+  /// in that chat), its identity, and which device this installation is.
+  func adopt(_ engine: MlsEngine) async throws {
+    let text = try await engine.appData()
+    var record = AlloChatRecord()
+    if !text.isEmpty {
+      record = try JSON.decode(AlloChatRecord.self, from: text)
+      // An attachment's bubble whose send the app did not live to finish: nothing was sent.
+      record.messages = record.messages.filter { !$0.id.hasPrefix("sending:") }
+    }
+    let id = try await self.identityOf(engine)
+    self.engine = engine
+    self.record = record
+    self.deviceId = id
+    if let device = id {
+      self.store.set(device, for: self.deviceKey)
+    }
+    for conversation in self.record.conversations.filter({ !alloIsPending($0.id) && !$0.peer.isEmpty }) {
+      self.takeWaiting(into: conversation)
+    }
+    self.publish()
+  }
+
+  /// This installation's device is lost with its state: the next registration names it (`replaces`), so the server revokes
+  /// it in the same step.
+  func lose(_ known: String?) {
+    self.lostDevice = known
+    self.store.remove(self.deviceKey)
+  }
+
+  /// The sealed state in the vault, none when there is none.
+  func readSealed() async throws -> String? {
+    guard let bytes = try await self.vault.get(ALLO_STATE_KEY) else {
+      return none
+    }
+    return alloStandardBase64(base64URLEncoded(bytes))
   }
 
   /// The instance id the engine holds, none before registration.
@@ -501,7 +647,8 @@ public final class AlloChat {
   }
 
   /// `POST /v1/devices` with the Oxy session and the app's assertion, or on Android with no assertion its client id (B6), then
-  /// the identity the server named.
+  /// the identity the server named. An installation whose state was lost names the device it was (`replaces`), which the
+  /// server revokes in the same step; one the server no longer knows as the account's is logged and left out.
   func register(_ engine: MlsEngine) async throws {
     var signing = ""
     var transfer = ""
@@ -531,13 +678,26 @@ public final class AlloChat {
     } else {
       throw AlloStepError(code: "no_app_assertion")
     }
-    let reply = await self.transport.send(AlloRequest(method: "POST", path: "/v1/devices", query: [:], headers: headers, body: jsonObject(fields)))
+    if let lost = self.lostDevice {
+      fields["replaces"] = String.encode(lost)
+    }
+    var reply = await self.transport.send(AlloRequest(method: "POST", path: "/v1/devices", query: [:], headers: headers, body: jsonObject(fields)))
+    if reply.status == 404 && fields["replaces"] != none {
+      self.log.warning("Allo no longer knows the lost chat device as this account's; registering without replacing it")
+      fields.removeValue(forKey: "replaces")
+      reply = await self.transport.send(AlloRequest(method: "POST", path: "/v1/devices", query: [:], headers: headers, body: jsonObject(fields)))
+    }
     let answer = try self.answer(reply)
     guard let id = answer["device"]?["id"]?.string else {
       throw AlloStepError(code: "invalid_answer")
     }
+    if let replaced = answer["replaced"]?.string {
+      self.log.notice("this installation's chat device was registered again in place of \(replaced)")
+    }
+    self.lostDevice = none
     let _ = try await engine.createIdentity(accountId: self.host.accountId, instanceId: id, signingKey: self.fixedKey)
     self.deviceId = id
+    self.store.set(id, for: self.deviceKey)
     try await self.save()
   }
 
@@ -596,7 +756,12 @@ public final class AlloChat {
   /// This device was removed (from another device, or the Oxy session): its keys and chats go, and the next start
   /// registers a new device.
   func forgetDevice() async {
+    // Revoked already: nothing for a later registration to replace.
     self.store.remove(self.host.accountId)
+    self.store.remove(self.deviceKey)
+    self.store.remove(self.generationKey)
+    self.lostDevice = none
+    self.generation = ""
     let _ = try? await self.vault.wipe()
     self.engine = none
     self.deviceId = none
@@ -606,14 +771,23 @@ public final class AlloChat {
     self.phase = AlloChatPhase.unavailable("removed")
   }
 
-  /// The engine's state and this device's record, sealed, kept.
+  /// The engine's state and this device's record, sealed, kept in the vault (IndexedDB on the web, never `localStorage`), with
+  /// a new generation first so another tab reads it before its next step. Called inside `exclusive`.
   func save() async throws {
     guard let engine = self.engine else {
       return
     }
     try await engine.setAppData(JSON.encode(AlloChatRecord.self, self.record))
     let sealed = try await engine.exportSealed(storageKey: self.storageKey)
-    self.store.setValue(AlloSealedState.self, AlloSealedState(sealed: sealed), for: self.host.accountId)
+    let next = SecureRandom.hex(byteCount: 8)
+    self.store.set(next, for: self.generationKey)
+    do {
+      try await self.vault.put(alloBase64Bytes(sealed), for: ALLO_STATE_KEY, policy: .thisDeviceOnly)
+    } catch {
+      self.log.error("the chat device's state could not be saved: \(error.localizedDescription)")
+      throw error
+    }
+    self.generation = next
   }
 
   func publish() {
@@ -623,11 +797,15 @@ public final class AlloChat {
     self.requests = self.conversations.filter { $0.request }
     self.channels = sorted.filter { !$0.channelId.isEmpty }
     self.messages = self.record.messages
-    self.alerts = self.record.alerts
+  }
+
+  /// Keeps `ALLO_KEY_PACKAGE_TARGET` key packages on the server (the socket's `keypackages.low`).
+  func topUpKeyPackages() async {
+    let _ = try? await self.exclusive { await self.topUpNow() }
   }
 
   /// Keeps `ALLO_KEY_PACKAGE_TARGET` key packages on the server, reading the stock first.
-  func topUpKeyPackages() async {
+  func topUpNow() async {
     guard let engine = self.engine else {
       return
     }
@@ -668,41 +846,6 @@ public final class AlloChat {
       }
       throw failure
     }
-  }
-
-  /// The account's own list, verified: a device in it that was not before (after this device's first look) is an alert
-  /// ("… empezó a usar tus chats"). Run at start, and when the socket says a device appeared or the log moved.
-  public func checkOwnDevices() async {
-    do {
-      try await self.trustEpoch()
-      guard let seen = try await self.lookUp(self.host.accountId) else {
-        return
-      }
-      if !seen.change.first {
-        for device in seen.change.added {
-          if device.id != self.deviceId && !self.record.alerts.contains(where: { $0.id == device.id }) {
-            self.record.alerts.append(AlloDeviceAlert(id: device.id, app: device.app, platform: device.platform, name: self.names[device.id] ?? ""))
-          }
-        }
-      }
-      for gone in seen.change.removed {
-        self.record.alerts = self.record.alerts.filter { $0.id != gone }
-      }
-      self.publish()
-      try await self.save()
-    } catch {
-      // The next socket event or start looks again.
-    }
-  }
-
-  /// Quitar: removes the device the alert names from the account (`DELETE /v1/instances/:id`, the Oxy session), which
-  /// re-keys every conversation it was in.
-  public func remove(_ alert: AlloDeviceAlert) async -> Bool {
-    if await self.removeDevice(alert.id) {
-      self.dismiss(alert)
-      return true
-    }
-    return false
   }
 
   /// Every device of the account, active first and then by when it was last seen (`GET /v1/instances`, the Oxy session): what
@@ -754,33 +897,34 @@ public final class AlloChat {
     }
   }
 
-  /// The person saw the alert and keeps the device.
-  public func dismiss(_ alert: AlloDeviceAlert) {
-    self.record.alerts = self.record.alerts.filter { $0.id != alert.id }
-    self.publish()
-    Task.run { _ in try? await self.save() }
-  }
-
   // MARK: Sending
 
   /// `text` to `person`, at once: in the conversation with them, made or joined first when this device is not in one.
-  /// `.noDevice` when they have no device yet, `.unavailable` when this installation cannot be a device: hand Allo a link.
+  /// Held as pending (`.queued`) only while there is no chat with them and the log lists no device of theirs: one
+  /// conversation per person, never a second row. `.unavailable` when this installation cannot be a device.
   public func send(_ text: String, to person: String) async -> AlloSendOutcome {
     if !(await self.start()) {
       return AlloSendOutcome.unavailable
     }
     do {
+      return try await self.exclusive { await self.sendNow(text, to: person) }
+    } catch {
+      return AlloSendOutcome.failed("failed")
+    }
+  }
+
+  func sendNow(_ text: String, to person: String) async -> AlloSendOutcome {
+    do {
       try await self.trustEpoch()
-      guard let theirs = try await self.lookUp(person) else {
+      let theirs = try await self.lookUp(person)
+      let existing = try await self.existingConversation(with: person)
+      if existing == none && (theirs?.list.devices.isEmpty ?? true) {
         return await self.queue(text, to: person)
       }
-      if theirs.list.devices.isEmpty {
-        return await self.queue(text, to: person)
-      }
-      if self.record.conversations.contains(where: { $0.id == ALLO_PENDING_PREFIX + person }) {
+      if !self.waiting(for: person).isEmpty {
         // Earlier messages still wait for them: this one goes after them, in order.
         await self.deliver(to: person)
-        if self.record.conversations.contains(where: { $0.id == ALLO_PENDING_PREFIX + person }) {
+        if !self.waiting(for: person).isEmpty {
           return await self.queue(text, to: person)
         }
       }
@@ -816,12 +960,16 @@ public final class AlloChat {
     } catch {
       // Asked again when it is delivered.
     }
-    let waiting = ALLO_PENDING_PREFIX + person
-    if !self.record.conversations.contains(where: { $0.id == waiting }) {
-      self.record.conversations.append(AlloConversation(id: waiting, groupId: "", peer: person))
+    // In their chat when this device holds one (its earlier messages still on their way); else in the waiting conversation,
+    // which becomes their chat when it appears (`takeWaiting`).
+    var into = ALLO_PENDING_PREFIX + person
+    if let chat = self.heldConversation(with: person) {
+      into = chat.id
+    } else if !self.record.conversations.contains(where: { $0.id == into }) {
+      self.record.conversations.append(AlloConversation(id: into, groupId: "", peer: person))
     }
     let id = "queued:" + base64URLEncoded(SecureRandom.bytes(12))
-    self.remember(AlloMessage(id: id, conversationId: waiting, sender: self.host.accountId, text: text, at: Date.now.millisecondsSince1970, pending: true), unread: false)
+    self.remember(AlloMessage(id: id, conversationId: into, sender: self.host.accountId, text: text, at: Date.now.millisecondsSince1970, pending: true), unread: false)
     do {
       try await self.save()
     } catch {
@@ -835,13 +983,23 @@ public final class AlloChat {
 
   /// Delivers what waits for every person whose first device is in the log now (`GET /v1/pending-chats/ready`): at start,
   /// when the socket says one is (`pending.ready`) and on every reconnect, so a device that was offline delivers when it
-  /// is back. A person not ready yet keeps waiting.
+  /// is back. A person not ready yet keeps waiting, unless a chat with them exists: then it goes into that chat.
   public func deliverPending() async {
+    let _ = try? await self.exclusive { await self.deliverPendingNow() }
+  }
+
+  func deliverPendingNow() async {
     if self.phase != AlloChatPhase.ready || self.delivering {
       return
     }
-    let waiting = self.record.conversations.filter { alloIsPending($0.id) }.map { $0.peer }
-    if waiting.isEmpty {
+    var people: [String] = []
+    for message in self.record.messages.filter({ alloIsQueued($0) }) {
+      let peer = self.record.conversations.first(where: { $0.id == message.conversationId })?.peer ?? ""
+      if !peer.isEmpty && !people.contains(peer) {
+        people.append(peer)
+      }
+    }
+    if people.isEmpty {
       return
     }
     self.delivering = true
@@ -853,25 +1011,31 @@ public final class AlloChat {
     } catch {
       return
     }
-    for person in waiting {
-      if ready.contains(person) {
+    for person in people {
+      if ready.contains(person) || self.heldConversation(with: person) != none {
         await self.deliver(to: person)
       }
     }
   }
 
-  /// Sends what waits for `person`, oldest first, into the conversation made with every verified device of both people,
-  /// each message leaving the waiting conversation as it goes; once none is left the waiting conversation goes and the wait
-  /// on Allo closes. A failure leaves the rest waiting for the next try.
+  /// What waits for `person` on this device (in their waiting conversation, or in their chat), oldest first.
+  func waiting(for person: String) -> [AlloMessage] {
+    let chat = self.heldConversation(with: person)?.id ?? ""
+    let waiting = ALLO_PENDING_PREFIX + person
+    return self.record.messages.filter { alloIsQueued($0) && ($0.conversationId == waiting || $0.conversationId == chat) }
+  }
+
+  /// Sends what waits for `person`, oldest first, into their chat (made with every verified device of both people when there
+  /// is none), each message replaced by the one sent as it goes; once none is left the waiting conversation goes and the
+  /// wait on Allo closes. A failure leaves the rest waiting for the next try.
   func deliver(to person: String) async {
     let waiting = ALLO_PENDING_PREFIX + person
-    let queued = self.record.messages.filter { $0.conversationId == waiting }
+    let queued = self.waiting(for: person)
     do {
       try await self.trustEpoch()
-      guard let theirs = try await self.lookUp(person) else {
-        return
-      }
-      if theirs.list.devices.isEmpty {
+      let theirs = try await self.lookUp(person)
+      let existing = try await self.existingConversation(with: person)
+      if existing == none && (theirs?.list.devices.isEmpty ?? true) {
         return
       }
       let _ = try await self.lookUp(self.host.accountId)
@@ -891,14 +1055,44 @@ public final class AlloChat {
     }
   }
 
-  /// The conversation to show for `conversationId`: a waiting one whose messages were delivered is the person's real
-  /// conversation now.
+  /// The conversation to show for `conversationId`: a waiting one whose messages are in the person's chat now is that chat.
   public func resolve(_ conversationId: String) -> String {
     if !alloIsPending(conversationId) || self.record.conversations.contains(where: { $0.id == conversationId }) {
       return conversationId
     }
     let person = String(conversationId.dropFirst(ALLO_PENDING_PREFIX.count))
-    return self.record.conversations.first(where: { $0.peer == person && !alloIsPending($0.id) })?.id ?? conversationId
+    return self.heldConversation(with: person)?.id ?? conversationId
+  }
+
+  /// The chat with `person` this device holds (never the waiting one).
+  func heldConversation(with person: String) -> AlloConversation? {
+    self.record.conversations.first(where: { $0.peer == person && !alloIsPending($0.id) && $0.channelId.isEmpty })
+  }
+
+  /// One row per person: what waited for `conversation`'s person moves into it, still pending, and the waiting conversation
+  /// goes. Run whenever this device comes to hold a chat (created, joined, a Welcome) and when its state opens.
+  func takeWaiting(into conversation: AlloConversation) {
+    if conversation.peer.isEmpty || !conversation.channelId.isEmpty || alloIsPending(conversation.id) {
+      return
+    }
+    let waiting = ALLO_PENDING_PREFIX + conversation.peer
+    guard let held = self.record.conversations.first(where: { $0.id == waiting }) else {
+      return
+    }
+    self.record.messages = self.record.messages.map { message in
+      if message.conversationId != waiting {
+        return message
+      }
+      return AlloMessage(id: message.id, conversationId: conversation.id, sender: message.sender, text: message.text, at: message.at, pending: message.pending, attachment: message.attachment)
+    }
+    self.record.conversations = self.record.conversations.filter { $0.id != waiting }.map { c in
+      if c.id != conversation.id {
+        return c
+      }
+      var next = c
+      next.lastAt = max(c.lastAt, held.lastAt)
+      return next
+    }
   }
 
   /// Seals and posts one text message, looking up any account the engine cannot vouch for once.
@@ -935,7 +1129,16 @@ public final class AlloChat {
   /// The conversation with `person` this device can seal into: held, else the server's (joined by external commit), else
   /// a new one with every verified device of both people.
   func conversationReady(with person: String) async throws -> AlloConversation {
-    if let held = self.record.conversations.first(where: { $0.peer == person && !alloIsPending($0.id) }) {
+    if let found = try await self.existingConversation(with: person) {
+      return found
+    }
+    return try await self.create(with: person)
+  }
+
+  /// The chat with `person` that exists: held on this device, else the server's (joined now by external commit). None when
+  /// there is none yet.
+  func existingConversation(with person: String) async throws -> AlloConversation? {
+    if let held = self.heldConversation(with: person) {
       return held
     }
     let listed = try await self.signed("GET", "/v1/conversations")
@@ -944,7 +1147,7 @@ public final class AlloChat {
         return try await self.join(found)
       }
     }
-    return try await self.create(with: person)
+    return none
   }
 
   /// A 1:1 conversation summary with `person`: its id and group.
@@ -1054,6 +1257,7 @@ public final class AlloChat {
     if !self.record.conversations.contains(where: { $0.id == conversation.id }) {
       self.record.conversations.append(conversation)
     }
+    self.takeWaiting(into: conversation)
     self.publish()
   }
 
@@ -1083,6 +1287,18 @@ public final class AlloChat {
 
   /// The person opened the conversation: nothing unread in it.
   public func markRead(_ conversationId: String) {
+    self.clearUnread(conversationId)
+    Task.run { _ in
+      let _ = try? await self.exclusive { try await self.markReadNow(conversationId) }
+    }
+  }
+
+  func markReadNow(_ conversationId: String) async throws {
+    self.clearUnread(conversationId)
+    try await self.save()
+  }
+
+  func clearUnread(_ conversationId: String) {
     self.record.conversations = self.record.conversations.map { c in
       if c.id != conversationId {
         return c
@@ -1092,7 +1308,6 @@ public final class AlloChat {
       return next
     }
     self.publish()
-    Task.run { _ in try? await self.save() }
   }
 
   /// Sends `text` in a conversation this device is in (the inbox's composer).
@@ -1116,6 +1331,10 @@ public final class AlloChat {
     if !(await self.start()) {
       throw AlloStepError(code: "unavailable")
     }
+    return try await self.exclusive { try await self.createChannelNow(channelId, admins: admins) }
+  }
+
+  func createChannelNow(_ channelId: String, admins: [String]) async throws -> AlloConversation {
     guard let engine = self.engine else {
       throw AlloStepError(code: "not_started")
     }
@@ -1167,6 +1386,10 @@ public final class AlloChat {
     if !(await self.start()) {
       throw AlloStepError(code: "unavailable")
     }
+    return try await self.exclusive { try await self.joinChannelNow(conversationId: conversationId) }
+  }
+
+  func joinChannelNow(conversationId: String) async throws -> AlloConversation {
     guard let engine = self.engine else {
       throw AlloStepError(code: "not_started")
     }
@@ -1195,7 +1418,7 @@ public final class AlloChat {
     guard let conversation = self.record.conversations.first(where: { $0.id == conversationId && !$0.channelId.isEmpty }) else {
       return AlloSendOutcome.failed("not_found")
     }
-    return await self.attempt { try await self.post(text, in: conversation) }
+    return (try? await self.exclusive { await self.attempt { try await self.post(text, in: conversation) } }) ?? AlloSendOutcome.failed("failed")
   }
 
   /// This person's reaction (`key`, an emoji) to a private channel's message, encrypted; `remove` takes it back.
@@ -1210,9 +1433,13 @@ public final class AlloChat {
       "key": String.encode(key),
       "op": String.encode(remove ? "remove" : "add"),
     ])
+    return (try? await self.exclusive { await self.reactNow(body, in: conversation) }) ?? AlloSendOutcome.failed("failed")
+  }
+
+  func reactNow(_ body: JSONValue, in conversation: AlloConversation) async -> AlloSendOutcome {
     let outcome = await self.attempt { let _ = try await self.postSealed(JSON.stringify(body), in: conversation) }
     if outcome == AlloSendOutcome.sent {
-      self.rememberReaction(conversationId, body, from: self.host.accountId)
+      self.rememberReaction(conversation.id, body, from: self.host.accountId)
       try? await self.save()
     }
     return outcome
@@ -1257,6 +1484,10 @@ public final class AlloChat {
   /// An admin's device writes `admins` (Oxy's current answer for the owner account) into the channel's group when they
   /// differ from what it names: true when the group says so afterwards.
   public func syncChannelAdmins(_ conversationId: String, admins: [String]) async -> Bool {
+    (try? await self.exclusive { await self.syncChannelAdminsNow(conversationId, admins: admins) }) ?? false
+  }
+
+  func syncChannelAdminsNow(_ conversationId: String, admins: [String]) async -> Bool {
     guard let engine = self.engine else {
       return false
     }
@@ -1325,6 +1556,10 @@ public final class AlloChat {
   /// Reads the sync stream from the saved cursor, opens each event in order and acks what was read. A call while one runs
   /// asks for one more pass after it.
   public func sync() async {
+    let _ = try? await self.exclusive { await self.syncNow() }
+  }
+
+  func syncNow() async {
     if self.phase != AlloChatPhase.ready {
       return
     }
@@ -1454,6 +1689,10 @@ public final class AlloChat {
   /// Reads which conversations are requests to this account (`GET /v1/conversations`, each summary's own member): at start,
   /// on every reconnect, and when a requests screen opens, so one accepted on another device moves here too.
   public func refreshRequests() async {
+    let _ = try? await self.exclusive { await self.refreshRequestsNow() }
+  }
+
+  func refreshRequestsNow() async {
     if self.phase != AlloChatPhase.ready {
       return
     }
@@ -1487,6 +1726,10 @@ public final class AlloChat {
 
   /// Accept: the request moves to the chats (`POST /v1/conversations/:id/accept`). False when it could not.
   public func accept(_ conversationId: String) async -> Bool {
+    (try? await self.exclusive { await self.acceptNow(conversationId) }) ?? false
+  }
+
+  func acceptNow(_ conversationId: String) async -> Bool {
     do {
       let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversationId))/accept")
       self.record.conversations = self.record.conversations.map { conversation in
@@ -1508,6 +1751,10 @@ public final class AlloChat {
   /// Delete a request: this account leaves the conversation (`POST /v1/conversations/:id/leave`) and it goes from this
   /// device, its messages with it. Nothing more reaches the account from it. False when it could not.
   public func deleteRequest(_ conversationId: String) async -> Bool {
+    (try? await self.exclusive { await self.deleteRequestNow(conversationId) }) ?? false
+  }
+
+  func deleteRequestNow(_ conversationId: String) async -> Bool {
     guard let conversation = self.record.conversations.first(where: { $0.id == conversationId }) else {
       return false
     }
@@ -1584,20 +1831,13 @@ public final class AlloChat {
   }
 
   /// Listens on Allo's socket (`/v1`), its handshake signed by this device on every connect: a nudge reads the stream, a
-  /// new device of the account or a new epoch checks the account's own list, a low stock tops the key packages up.
+  /// low stock tops the key packages up, a person who has a device now gets what waited for them.
   /// Returns the call that stops it.
   public func listen() -> () -> Void {
     let socket = SocketIOClient.shared(self.host.apiURL)
     socket.auth = { await self.socketAuth() }
     let stops = [
       socket.on("sync.nudge", namespace: "/v1") { _ in Task.run { _ in await self.sync() } },
-      socket.on("device.added", namespace: "/v1") { data in
-        if let id = data["instanceId"]?.string {
-          self.names[id] = data["displayName"]?.string ?? ""
-        }
-        Task.run { _ in await self.checkOwnDevices() }
-      },
-      socket.on("kt.epoch", namespace: "/v1") { _ in Task.run { _ in await self.checkOwnDevices() } },
       // Someone this device waited for has a device in the log now: deliver what waits for them.
       socket.on("pending.ready", namespace: "/v1") { _ in Task.run { _ in await self.deliverPending() } },
       socket.on("keypackages.low", namespace: "/v1") { _ in Task.run { _ in await self.topUpKeyPackages() } },

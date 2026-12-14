@@ -75,6 +75,8 @@ final class FakeAllo {
   var later = false
   var removed: [String] = []
   var registrations = 0
+  /// The devices registrations named as the ones they replace (`replaces`).
+  var replaced: [String] = []
   /// What each registration named its app by: the assertion, or an Android device's client id.
   var registeredBy: [String] = []
   var unsigned: [String] = []
@@ -181,7 +183,12 @@ final class FakeAllo {
       }
       self.registrations += 1
       self.accountOf[id] = id.hasPrefix("a-") ? "alice" : "bob"
-      return reply(201, jsonObject(["device": jsonObject(["id": String.encode(id)]), "applicationId": String.encode("app"), "directoryUpdateId": String.encode("u1")]))
+      var answer: [String: JSONValue] = ["device": jsonObject(["id": String.encode(id)]), "applicationId": String.encode("app"), "directoryUpdateId": String.encode("u1")]
+      if let lost = request.body?["replaces"]?.string {
+        self.replaced.append(lost)
+        answer["replaced"] = String.encode(lost)
+      }
+      return reply(201, jsonObject(answer))
     }
     if path.hasPrefix("/v1/instances/") && request.method == "DELETE" {
       self.removed.append(path.replacingOccurrences(of: "/v1/instances/", with: ""))
@@ -374,7 +381,7 @@ func chat(_ server: FakeAllo, _ account: String, _ device: String, store: String
     appAssertion: { assertion ? "assertion-\(device)" : none },
     clientId: clientId,
   )
-  return AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: store), fixedKey: seed(device))
+  return AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: store), vault: SecretVault(name: "vault." + store), fixedKey: seed(device))
 }
 
 @MainActor
@@ -384,8 +391,8 @@ func sendAndRead() async -> [String] {
   let bob = chat(server, "bob", "b-allo", store: "test.chat.send.bob")
   var out: [String] = []
   out.append("\(await bob.start()) \(await mention.start()) \(mention.deviceId ?? "-") \(mention.phase == AlloChatPhase.ready)")
-  // Each device keeps key packages on the server, and nobody's first look at their own list is an alert.
-  out.append("\((server.keyPackages["a-mention"] ?? []).count) \(mention.alerts.count)")
+  // Each device keeps key packages on the server.
+  out.append("\((server.keyPackages["a-mention"] ?? []).count)")
   out.append("\(await mention.send("mira https://mention.earth/p/1", to: "bob") == AlloSendOutcome.sent)")
   out.append("\(mention.conversations.count) " + mention.thread(mention.conversations[0].id).map { $0.text }.joined("|"))
   await bob.sync()
@@ -401,7 +408,7 @@ func sendAndRead() async -> [String] {
 test("Mention's device registers itself and sends at once; the other person's device reads it") {
   #expect(await sendAndRead() == [
     "true true a-mention true",
-    "\(ALLO_KEY_PACKAGE_TARGET) 0",
+    "\(ALLO_KEY_PACKAGE_TARGET)",
     "true",
     "1 mira https://mention.earth/p/1",
     "1 alice 1 alice:mira https://mention.earth/p/1",
@@ -451,7 +458,7 @@ func deferredDelivery() async -> [String] {
     appAssertion: { "assertion-a-mention" },
     tellRecipient: { person in told.append(person) },
   )
-  let mention = AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.deferred.alice"), fixedKey: seed("a-mention"))
+  let mention = AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.deferred.alice"), vault: SecretVault(name: "vault.test.chat.deferred.alice"), fixedKey: seed("a-mention"))
   let bob = chat(server, "bob", "b-allo", store: "test.chat.deferred.bob")
   var out: [String] = []
   // Bob has no device: the message waits on Mention's device, in a waiting conversation, shown pending; Allo keeps only
@@ -461,8 +468,8 @@ func deferredDelivery() async -> [String] {
   let waiting = mention.conversations.first?.id ?? ""
   out.append("\(alloIsPending(waiting)) " + mention.thread(waiting).map { "\($0.text):\($0.pending)" }.joined("|"))
   out.append(server.pending.joined(",") + " told " + told.joined(","))
-  let saved = KeyValueStore(name: "test.chat.deferred.alice").string("alice") ?? ""
-  out.append("sealed \(!saved.isEmpty && !saved.contains("hola"))")
+  let saved = (try? await SecretVault(name: "vault.test.chat.deferred.alice").get("state")) ?? none
+  out.append("sealed \(saved != none && KeyValueStore(name: "test.chat.deferred.alice").string("alice") == none)")
   // Nothing is ready while Bob has no device.
   await mention.deliverPending()
   out.append("\(mention.thread(waiting).count) \(server.pending.count)")
@@ -494,21 +501,19 @@ test("a message to someone with no device waits sealed on the sender's device an
 }
 
 @MainActor
-func alertAndRemove() async -> [String] {
+func newDeviceSaysNothing() async -> [String] {
   let server = FakeAllo()
-  let mention = chat(server, "alice", "a-mention", store: "test.chat.alert.alice")
-  var out: [String] = ["\(await mention.start()) \(mention.alerts.count)"]
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.silent.alice")
+  var out: [String] = ["\(await mention.start())"]
+  // Another device of Alice's appears in the log: signing in there just works, and nothing about it reaches the chats.
   server.later = true
-  await mention.checkOwnDevices()
-  out.append(mention.alerts.map { "\($0.id) \(alloAppName($0.app))" }.joined("|"))
-  if let alert = mention.alerts.first {
-    out.append("\(await mention.remove(alert)) " + server.removed.joined(",") + " \(mention.alerts.count)")
-  }
+  await mention.sync()
+  out.append("\(mention.inbox.count) \(mention.conversations.count) \(mention.messages.count)")
   return out
 }
 
-test("a device that appears on the account is an alert, and Quitar removes it") {
-  #expect(await alertAndRemove() == ["true 0", "a-new Allo", "true a-new 0"])
+test("a device added to the account says nothing in the chats (its list is in the host's settings)") {
+  #expect(await newDeviceSaysNothing() == ["true", "0 0 0"])
 }
 
 @MainActor
@@ -527,14 +532,126 @@ func restart() async -> [String] {
   out.append(outcomeName(after))
   await bob.sync()
   out.append(bob.messages.map { $0.text }.joined("|"))
-  // What reached the store is sealed: no message text in it.
-  let saved = KeyValueStore(name: "test.chat.restart.alice").string("alice") ?? ""
-  out.append("\(!saved.isEmpty) \(!saved.contains("antes"))")
+  // The state is in the vault (IndexedDB on the web), never in the key-value store (`localStorage`): only which device this is.
+  let vaulted = (try? await SecretVault(name: "vault.test.chat.restart.alice").keys()) ?? []
+  let store = KeyValueStore(name: "test.chat.restart.alice")
+  out.append(vaulted.joined(",") + " \(store.string("alice") == none) \(store.string("alice.device") ?? "-")")
   return out
 }
 
-test("the device and its chats survive a restart, sealed: no second registration") {
-  #expect(await restart() == ["true sent", "true true a-mention antes", "sent", "antes|después", "true true"])
+test("the device and its chats survive a restart, kept in the vault: no second registration") {
+  #expect(await restart() == ["true sent", "true true a-mention antes", "sent", "antes|después", "state,storage-key true a-mention"])
+}
+
+/// Every line a `Logger` wrote while a test ran.
+final class LogLines {
+  var lines: [String] = []
+}
+
+@MainActor
+func movedFromLocalStorage() async -> [String] {
+  let server = FakeAllo()
+  let name = "test.chat.moved.alice"
+  let first = chat(server, "alice", "a-mention", store: name)
+  let _ = await first.start()
+  // A device from before the vault kept its sealed state in the key-value store (the web's `localStorage`).
+  let vault = SecretVault(name: "vault." + name)
+  let bytes = (try? await vault.get("state")) ?? none
+  KeyValueStore(name: name).set(JSON.stringify(jsonObject(["sealed": String.encode(alloStandardBase64(base64URLEncoded(bytes ?? [])))])), for: "alice")
+  let _ = try? await vault.delete("state")
+  let registered = server.registrations
+  let again = chat(server, "alice", "a-mention", store: name)
+  let ok = await again.start()
+  let moved = (try? await vault.get("state")) ?? none
+  return ["\(ok) \(server.registrations == registered) \(again.deviceId ?? "-") \(moved != none) \(KeyValueStore(name: name).string("alice") == none) \(server.replaced.count)"]
+}
+
+test("a state kept in localStorage before is read once, moved to the vault, and is the same device") {
+  #expect(await movedFromLocalStorage() == ["true true a-mention true true 0"])
+}
+
+@MainActor
+func lostStateReplaces() async -> [String] {
+  let logged = LogLines()
+  Logger.setSink { level, subsystem, category, message in
+    if level == LogLevel.error && subsystem == "allo" {
+      logged.lines.append(message)
+    }
+  }
+  let server = FakeAllo()
+  let name = "test.chat.lost.alice"
+  let _ = await chat(server, "alice", "a-mention", store: name).start()
+  // The saved state stops opening (altered, or sealed under a key that is gone): never a silent new device.
+  let vault = SecretVault(name: "vault." + name)
+  let _ = try? await vault.put([1, 2, 3, 4], for: "state")
+  let again = chat(server, "alice", "a-mention", store: name)
+  var out = ["\(await again.start()) \(server.registrations) " + server.replaced.joined(",") + " \(logged.lines.count)"]
+  // The storage key itself is gone (the site's storage partly cleared): the same.
+  let _ = try? await vault.delete("storage-key")
+  let third = chat(server, "alice", "a-mention", store: name)
+  out.append("\(await third.start()) \(server.registrations) " + server.replaced.joined(",") + " \(logged.lines.count)")
+  Logger.setSink { _, _, _, _ in }
+  return out
+}
+
+test("a state that does not open is logged and registers in place of its device (replaces), never beside it") {
+  #expect(await lostStateReplaces() == ["true 2 a-mention 1", "true 3 a-mention,a-mention 2"])
+}
+
+@MainActor
+func twoTabs() async -> [String] {
+  let server = FakeAllo()
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.tabs.bob")
+  let _ = await bob.start()
+  // Two tabs of the same origin: the same store and vault, two `AlloChat`s, started at once.
+  let one = chat(server, "alice", "a-mention", store: "test.chat.tabs.alice")
+  let two = chat(server, "alice", "a-mention", store: "test.chat.tabs.alice")
+  let started = Task.run { _ in await one.start() }
+  let alsoStarted = await two.start()
+  let oneStarted = (try? await started.value()) ?? false
+  var out = ["\(oneStarted) \(alsoStarted) \(server.registrations) \(one.deviceId ?? "-") \(two.deviceId ?? "-")"]
+  // Each tab sends in turn; the second reads what the first saved before it seals, so the group never forks.
+  out.append(outcomeName(await one.send("uno", to: "bob")) + " " + outcomeName(await two.send("dos", to: "bob")) + " " + outcomeName(await one.send("tres", to: "bob")))
+  await bob.sync()
+  out.append(bob.messages.map { $0.text }.joined("|"))
+  out.append("\(server.conversations.count)")
+  return out
+}
+
+test("two tabs are one device: one registration, one writer at a time, each reading what the other saved") {
+  #expect(await twoTabs() == ["true true 2 a-mention a-mention", "sent sent sent", "uno|dos|tres", "1"])
+}
+
+@MainActor
+func oneRowPerPerson() async -> [String] {
+  let server = FakeAllo()
+  server.hidden = ["bob"]
+  let alice = chat(server, "alice", "a-mention", store: "test.chat.onerow.alice")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.onerow.bob")
+  var out = [outcomeName(await alice.send("hola", to: "bob"))]
+  // Bob signs in and writes first: his chat reaches Alice, and what waited for him is in it, one row, still pending.
+  server.hidden = []
+  let _ = await bob.start()
+  out.append(outcomeName(await bob.send("¿alice?", to: "alice")))
+  await alice.sync()
+  let row = alice.inbox.first?.id ?? "-"
+  out.append("\(alice.inbox.count) \(alloIsPending(row)) " + alice.thread(row).map { "\($0.text):\($0.pending)" }.joined("|"))
+  await alice.deliverPending()
+  out.append("\(alice.inbox.count) " + alice.thread(row).map { "\($0.text):\($0.pending)" }.joined("|"))
+  // With a chat there, nothing is held as pending, even while the log lists no device of Bob's.
+  server.hidden = ["bob"]
+  out.append(outcomeName(await alice.send("sigo aquí", to: "bob")) + " \(alice.inbox.count) \(server.conversations.count)")
+  return out
+}
+
+test("one row per person: what waited moves into their chat, and nothing waits while a chat exists") {
+  #expect(await oneRowPerPerson() == [
+    "queued",
+    "sent",
+    "1 false hola:true|¿alice?:false",
+    "1 ¿alice?:false|hola:false",
+    "sent 1 1",
+  ])
 }
 func phaseName(_ phase: AlloChatPhase) -> String {
   switch phase {
@@ -706,10 +823,10 @@ func attachmentEndToEnd() async -> [String] {
   let alice = chat(server, "alice", "a-mention", store: "test.chat.attach.alice")
   var bobHost = AlloChatHost(accountId: "bob", apiURL: "https://allo.test", platform: "android", deviceName: "Allo en Pixel", authorization: { "Bearer token-bob" }, appAssertion: { "assertion-b-allo" })
   bobHost.attachments = oxy.host()
-  let bob = AlloChat(host: bobHost, transport: server.transport, store: KeyValueStore(name: "test.chat.attach.bob"), fixedKey: seed("b-allo"))
+  let bob = AlloChat(host: bobHost, transport: server.transport, store: KeyValueStore(name: "test.chat.attach.bob"), vault: SecretVault(name: "vault.test.chat.attach.bob"), fixedKey: seed("b-allo"))
   var aliceHost = AlloChatHost(accountId: "alice", apiURL: "https://allo.test", platform: "android", deviceName: "Mention en Pixel", authorization: { "Bearer token-alice" }, appAssertion: { "assertion-a-mention" })
   aliceHost.attachments = oxy.host()
-  let sender = AlloChat(host: aliceHost, transport: server.transport, store: KeyValueStore(name: "test.chat.attach.alice2"), fixedKey: seed("a-mention"))
+  let sender = AlloChat(host: aliceHost, transport: server.transport, store: KeyValueStore(name: "test.chat.attach.alice2"), vault: SecretVault(name: "vault.test.chat.attach.alice2"), fixedKey: seed("a-mention"))
   var out: [String] = []
   let _ = await bob.start()
   let _ = await sender.start()
@@ -779,7 +896,7 @@ func brokenAttachmentSkipped() async -> [String] {
   oxy.answer = sampleBytes(40)
   var aliceHost = AlloChatHost(accountId: "alice", apiURL: "https://allo.test", platform: "android", deviceName: "Mention en Pixel", authorization: { "Bearer token-alice" }, appAssertion: { "assertion-a-mention" })
   aliceHost.attachments = oxy.host()
-  let alice = AlloChat(host: aliceHost, transport: server.transport, store: KeyValueStore(name: "test.chat.kinds.alice"), fixedKey: seed("a-mention"))
+  let alice = AlloChat(host: aliceHost, transport: server.transport, store: KeyValueStore(name: "test.chat.kinds.alice"), vault: SecretVault(name: "vault.test.chat.kinds.alice"), fixedKey: seed("a-mention"))
   let bob = chat(server, "bob", "b-allo", store: "test.chat.kinds.bob")
   let _ = await bob.start()
   let _ = await alice.start()
@@ -871,7 +988,7 @@ func refusedAndQuiet() async -> [String] {
     appAssertion: { "assertion-a-mention" },
     tellRecipient: { person in told.append(person) },
   )
-  let mention = AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.refused.alice"), fixedKey: seed("a-mention"))
+  let mention = AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.refused.alice"), vault: SecretVault(name: "vault.test.chat.refused.alice"), fixedKey: seed("a-mention"))
   var out: [String] = []
   // Carol takes no chat from Alice: refused, nothing kept, nobody told.
   out.append(outcomeName(await mention.send("hola", to: "carol")))
@@ -937,7 +1054,7 @@ func pushRegistration() async -> [String] {
   let allo = chat(server, "bob", "b-allo", store: "test.chat.push.bob")
   var quiet = AlloChatHost(accountId: "alice", apiURL: "https://allo.test", platform: "android", deviceName: "Mention en Pixel", authorization: { "Bearer token-alice" }, appAssertion: { "assertion-a-mention" })
   quiet.notify = false
-  let mention = AlloChat(host: quiet, transport: server.transport, store: KeyValueStore(name: "test.chat.push.alice"), fixedKey: seed("a-mention"))
+  let mention = AlloChat(host: quiet, transport: server.transport, store: KeyValueStore(name: "test.chat.push.alice"), vault: SecretVault(name: "vault.test.chat.push.alice"), fixedKey: seed("a-mention"))
   let given = await allo.registerPush(service: "fcm", token: "tok-1")
   let wrongService = await allo.registerPush(service: "webpush", token: "tok-2")
   let notHere = await mention.registerPush(service: "fcm", token: "tok-3")
