@@ -2,7 +2,7 @@ name: Allo app Android (Bloom)
 
 # The Allo app's Android build, compiled: `bloom build android --check-only` writes the Gradle project of `packages/frontend` and
 # compiles its Kotlin (`:app:compileDebugKotlin`, no APK). `bloom check --platform android` runs no kotlinc, so a change could pass CI
-# and still break the APK. It builds against the HEAD of OxyHQ/Bloom's and OxyHQ/oxy's `main`, laid out as the owner's tree,
+# and still break the APK. It builds against the Bloom commit `packages/frontend/bloom.pin` names and the HEAD of OxyHQ/oxy's `main`, laid out as the owner's tree,
 # with a compiler built from that Bloom (cached by its commit), as Mention's android-kotlin-bloom.yml does. The engine's `.so` is
 # not needed to compile the Kotlin. Gradle's dependencies and build cache are kept by setup-gradle (written on pushes to main, read
 # by pull requests).
@@ -83,10 +83,17 @@ jobs:
         with:
           path: Allo
           persist-credentials: false
+      - name: The Bloom commit the app pins
+        id: pin
+        run: |
+          set -euo pipefail
+          sha="$(tr -d '[:space:]' <Allo/packages/frontend/bloom.pin)"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Allo/packages/frontend/bloom.pin holds no Bloom commit"; exit 1; }
+          echo "bloom=$sha" >>"$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
           repository: OxyHQ/Bloom
-          ref: main
+          ref: ${{ steps.pin.outputs.bloom }}
           path: Bloom
           persist-credentials: false
       - uses: actions/checkout@v7
