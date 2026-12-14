@@ -1,8 +1,9 @@
 # ADR 0004: Channels: one account publishes, people follow and react
 
-Status: Accepted (feature approved by the owner, 2026-12-11). Being built on `bloom`; nothing reaches production until
-`main` (the new tables need the owner's approval before they merge there). Extends ADR 0003 (private channels are MLS
-groups of its engine) and is bound by `docs/platform/threat-model.md`.
+Status: Accepted (feature approved by the owner, 2026-12-11; live in production since migration `0015_channels`).
+Revised 2026-12-14 (the owner): Mention keeps nothing of channels, channel posts notify followers by default, and the
+admin screens below are approved. Extends ADR 0003 (private channels are MLS groups of its engine) and is bound by
+`docs/platform/threat-model.md`.
 
 ## Resumen para el dueño
 
@@ -15,14 +16,17 @@ groups of its engine) and is bound by `docs/platform/threat-model.md`.
 4. **Privado**: cifrado de extremo a extremo con el mismo motor MLS de los chats; para seguirlo hay que pedirlo y un
    administrador aprueba; no está en la web ni en Descubrir ni tiene vista previa. Límite: **2.000 seguidores**.
 5. Publicaciones: texto, fotos y vídeos (en el almacenamiento de Oxy) y enlaces. Reacciones con su recuento (en los
-   privados, cifradas). Los administradores editan y borran. Cada seguidor puede silenciar un canal. Se ve el número de
-   seguidores.
-6. Las pantallas viven una sola vez en **AlloSDK** (`AlloChannelsScreen`, `AlloChannelScreen`, el compositor) y Allo y
-   Mention (`/channels`) solo las envuelven.
-7. **Mudanza del canal de Mention** (preparada, sin ejecutar): cada publicación pasa, en orden y con su fecha, a un canal
-   estándar de Allo; después se borra de Mention, corte limpio: los enlaces antiguos `/p/<id>` dan 404, sin
-   redirecciones. Solo se ejecuta cuando los canales estén en producción y tú lo digas.
-8. Coste extra: cero (el Postgres y el backend que Allo ya tiene; los medios en Oxy).
+   privados, cifradas). Los administradores editan y borran. Se ve el número de seguidores.
+6. **Notificaciones**: cada publicación nueva avisa a los seguidores, activado por defecto; cada seguidor las apaga
+   por canal ("Silenciar notificaciones"). Una importación con su fecha antigua no avisa a nadie.
+7. Las pantallas viven una sola vez en **AlloSDK** (la lista, el canal, el compositor, los ajustes del canal, las
+   solicitudes de un canal privado y la página de una publicación) y la app de Allo las aloja. **Mention no tiene nada
+   de canales** (decisión del dueño, 2026-12-14): ni `/channels` ni pantallas de Allo dentro.
+8. **Mudanza del canal de Mention** (`@notasdenate`, 99 publicaciones): cada publicación pasa, en orden y con su fecha,
+   a un canal estándar de Allo (aprobada el 2026-12-14, desde el CI de Mention). Borrarlas de Mention necesita otro "sí"
+   tuyo después de revisar el canal en Allo; entonces sus enlaces `/p/<id>` dan 404, sin redirecciones. `@notasdenate`
+   sigue en Mention como un perfil normal (diseño Publicación), sin esas publicaciones.
+9. Coste extra: cero (el Postgres y el backend que Allo ya tiene; los medios en Oxy).
 
 ## 1. What a channel is
 
@@ -67,7 +71,11 @@ Links are kept in the text and detected by the client; the server never fetches 
 
 ## 3. API (`/v1/channels`, the Oxy session; public reads under `/public/channels`, no session)
 
-Standard channels need no device: Mention web, which is not a device, follows and reads them. The instance signature
+Standard channels need no device: a signed-in reader with no chat device (the web before its device registers) follows
+and reads them. Every route takes the reader's Oxy session alone, except three that also take an Oxy first-party
+service acting for a person (oxy ADR 0066 `actingFor`, verified by Oxy; the admin check then runs on that person):
+`GET /v1/channels/:id`, `POST /v1/channels` and `POST /v1/channels/:id/posts`, the ones the move of Mention's channel
+(§8) calls. The instance signature
 stays for the messaging platform; a private channel's posts travel through the signed conversation routes.
 
 | Route | Who | What |
@@ -89,8 +97,16 @@ stays for the messaging platform; a private channel's posts travel through the s
 | `PUT /v1/channels/:id/posts/:postId/reaction` · `DELETE …` | Follower or any signed-in reader (standard) | `{ emoji }`, one per person |
 | `GET /public/channels/:handle` · `/public/channels/:handle/posts?cursor=` · `/public/channels/:handle/posts/:postId` · `/public/channels?q=` | Anyone | Standard channels only (a private or deleted one: 404 / 410), `Cache-Control: public, max-age=60` |
 
-Socket: `channel.post` (`{ channelId, postId }`) to connected devices of followers who are not muted; push of channel
-posts waits for the `notify` rule (ADR 0003, 5.2) and is a later step.
+Socket: `channel.post` (`{ channelId, postId }`) to connected devices of followers who are not muted.
+
+**Push (owner, 2026-12-14): on by default, off per channel.** A new standard post (not an import: one with
+`publishedAt` is never announced) is pushed to every active device of each follower who has not muted the channel and
+that holds a push token, through the one push service (`services/push`, FCM on the shared `oxy-apps` project): the
+channel's name as the title, the post's opening words (or "Photo", "Video") as the body, and `{ channelId, handle,
+postId, url }` as data, so a tap opens `/ch/<handle>/<postId>`. A standard channel is public, so its words may travel
+in a push. `muted` on the follow is the one switch ("Turn off notifications"); there is no second flag. A private
+channel's posts are conversation messages and take the chats' generic push ("New message", ADR 0003 8.4), which also
+skips a follower who muted it.
 
 ## 4. The web page (`allo.you/ch/…`)
 
@@ -143,24 +159,29 @@ every verified device of its admins (role `admin`) and of each approved follower
 - **Logic** (`state/allo-channels`): `AlloChannels`, over the host's Oxy session (`AlloPeople.fetch`-style host
   functions for Allo's API), the followed list, Discover, one channel's feed, follow, mute, react, and the admin's
   publish, edit and delete; private channels read their posts through host functions (`AlloPrivateChannelFeed`,
-  the host's `AlloChat`), so the module never imports the engine and Mention web builds without it.
+  the host's `AlloChat`), so the module never imports the engine and a host with no chat device builds without it.
 - **Screens** (`components/allo-channel-screens`, a folder name of its own: two folders of one name are one module): `AlloChannelsScreen` (followed + Discover), `AlloChannelScreen` (header,
   follower count, Follow / Following, mute, the feed, reactions; the composer for admins), `AlloChannelComposer`.
   Bloom's bases only (Button, Surface, TopToolbar, ListItem, Avatar, Skeleton, EmptyState); pure flow layout; the theme
   is the host's; no shadows; strings in the SDK's locales.
-- **Hosts** own navigation and theme: Mention's `/channels` and `/channels/<handle>` are thin route wrappers, and so is
-  the future Allo app. No app-specific branch inside the SDK; the screens load lazily.
-- **Built** (2026-12-11): the screens and the logic, 17 `bloom test` cases over a fake host; Mention's `/channels`
-  (a root destination: the drawer's button, no Back) and `/channels/<handle>` (pushed, Back) wrap them; its own
-  channel-account management stays behind a toolbar button until the Publication profile type lands. The create form
+- **Admin screens** (approved 2026-12-14): `AlloChannelSettingsScreen` (name, about and picture, `PATCH`; delete the
+  channel behind a confirmation, `DELETE`, then the host goes back to the list), `AlloChannelRequestsScreen` (a
+  private channel's follow requests, approve or decline; an approved account's devices join the group by themselves,
+  ADR 0003 3.1, so approving needs no device call) and `AlloChannelPostScreen` (one post, `/ch/<handle>/<postId>`,
+  with its reactions: where a post's time and a push open).
+- **Hosts** own navigation and theme. The Allo app is the host: `/channels` (a root destination), `/ch/<handle>`,
+  `/ch/<handle>/<postId>`, and the admin screens pushed from the channel's toolbar. **Mention hosts nothing of
+  channels** (owner, 2026-12-14): its `/channels` wrappers are removed and its addresses answer 404. No app-specific
+  branch inside the SDK; the screens load lazily.
+- **Built** (2026-12-11): the screens and the logic, 17 `bloom test` cases over a fake host. The create form
   (`AlloChannelCreateForm`, from the list's toolbar): the owner (the reader or an account they operate), name, handle
   checked as typed (`handle_taken` said on the field), about, picture, standard or private; private is offered only
   with a private-channel maker and says why otherwise.
-- **How a host wires the screens** (Mention today, the Allo app later, the same way): `AlloChannelsHost.http` with the
+- **How a host wires the screens** (the Allo app): `AlloChannelsHost.http` with the
   Oxy session's `Authorization`; `operatedAccounts` from Oxy's `GET /accounts` with the reader first; `media` as
   Oxy services' file selector (`FileManagementScreen`, `use: .pick`, Oxy Files, public visibility: `OXY_AVATAR_PICK`
   for a picture, images and videos for a post) handed back as `https://cloud.oxy.so/…` URLs; `privateMaker` from the
-  host's `AlloChat.createChannel` (the Allo app on Android and iOS; Mention gives none yet); `root` and `leading` for
+  host's `AlloChat.createChannel` (on Android and iOS; the web gives none); `root` and `leading` for
   a root destination (its shell's menu instead of Back). The SDK imports nothing of Oxy's or the host's.
 
 ## 7. Threat model additions
@@ -172,30 +193,35 @@ send a non-reaction message of one block; every other device drops it. MLS crede
 a private channel's followers see one another (WhatsApp hides its channels' followers; a private channel here is a
 group, and says so in its screen). Listed in `threat-model.md` §5.
 
-## 8. The migration of Mention's channel (prepared, not run)
+## 8. The migration of Mention's channel
 
-The owner's single Mention channel moves to an Allo standard channel owned by the same Oxy account. The script lives in
-Mention (`packages/backend/src/scripts/moveChannelToAllo.ts`) because Mention's database is the source.
-
-Built in Mention's draft pull request #2634 (branch `channel-move-to-allo`, not merged); the procedure is
-`docs/channel-move-to-allo.md` there. Three passes, each its own run with its own JSON report:
+The owner's single Mention channel (`@notasdenate`: 99 posts, 3 followers, all local; none on the fediverse or
+Bluesky) moves to an Allo standard channel owned by the same Oxy account. The script lives in Mention
+(`packages/backend/src/scripts/moveChannelToAllo.ts`) because Mention's database is the source; the procedure is
+Mention's `docs/channel-move-to-allo.md`. It runs only from Mention's CI, never from a laptop: the plan
+(`run-channel-move-plan.yml`, run 2026-12-14: 99 posts to move, 0 skipped, 24 media re-linked) and the apply
+(`run-channel-move.yml`, approved by the owner 2026-12-14, a dry run first). The delete pass still needs the owner's
+separate go, after he has checked the channel in Allo. Three passes, each its own run with its own JSON report:
 
 1. **Plan** (`--mode=plan`, the default): read the channel account's posts (oldest first; replies, boosts and deleted
    posts excluded) and say what each becomes (text, links, media to re-link or copy) and what is skipped and why.
    Nothing is written anywhere.
-2. **Apply** (`--mode=apply --confirm=moveChannelToAllo --allo-api-url=…`, the operator's Oxy bearer in
-   `ALLO_OPERATOR_TOKEN`; only when Allo channels are live in production and the owner says go): find or create the
+2. **Apply** (`--mode=apply --confirm=moveChannelToAllo --allo-api-url=…`; approved 2026-12-14). Mention's backend
+   calls Allo as itself, acting for the operating person (oxy ADR 0066 `actingFor`: Mention declares Allo, `write`,
+   in oxy's first-party registry, oxy#2690); no person's session is handed over (`ALLO_OPERATOR_TOKEN` is gone).
+   Find or create the
    Allo channel, then for each post `POST /v1/channels/:id/posts` with `sourceRef = mention:<postId>` and `publishedAt`
    = its original date. A rerun answers the same posts (200). Media already on Oxy Cloud is re-linked by URL; anything
-   else is copied to Oxy storage first. Each success is a row of Mention's `channel_moves` (migration `0190`, `pre`:
+   else is copied to Oxy storage first. Each success is a row of Mention's `channel_moves` (migration `0198`, `pre`:
    `mention_post_id` → `allo_channel_handle`, `allo_post_id`, `moved_at`): the move's own record, for the report, the
    rerun and the rollback, never a redirect table.
 3. **Delete** (`--mode=delete --confirm=moveChannelToAllo`, a separate go): only posts with a `channel_moves` row, through
    Mention's own deletion path (`DELETE /posts/:id`'s), so caches and federation tombstones behave.
 
-**No redirects (owner, 2026-12-11: a clean cut)**: a moved post is deleted from Mention and its old `/p/<id>` answers
-Mention's ordinary 404 for a deleted post. Nothing in Mention points readers to Allo; the channel's own Mention profile
-can say where it went, if the owner wants.
+**No redirects (owner, 2026-12-11, confirmed 2026-12-14: a clean cut)**: a moved post is deleted from Mention and its
+old `/p/<id>` answers Mention's ordinary 404 for a deleted post; Mention's `/channels` and `/c/…` addresses answer 404
+too. Nothing in Mention points readers to Allo. `@notasdenate` stays in Mention as an ordinary profile laid out as a
+Publication, without the moved posts; its ActivityPub actor is kept (no actor Delete).
 
 **Rollback**: before the delete pass nothing is lost (delete the Allo posts by their `sourceRef`, drop the rows). After
 it the posts can be restored from the Allo copies and the reports (text, media URLs, dates), but their likes, replies
@@ -212,12 +238,11 @@ the Allo channel.
 | 4 | Private = an MLS `channel` group, server + engine enforce who sends what | Reuses ADR 0003 whole; the server cannot read the kind, the engine can |
 | 5 | 2,000 followers for private | Tree size and joins on a phone (5) |
 | 6 | No server-side link unfurling | No SSRF surface; pages carry their own Open Graph |
-| 7 | Screens once in AlloSDK, hosts wrap them | The owner's SDK rules |
+| 7 | Screens once in AlloSDK, the Allo app hosts them; Mention keeps nothing of channels | The owner's SDK rules; channels belong to Allo (2026-12-14) |
 | 8 | Mention's channel moves (not copies), a clean cut with no redirects | The owner chose "move" and prefers clean cuts; old links 404 |
+| 9 | Push of new posts on by default, `muted` turns it off per channel | WhatsApp's channels notify; one switch, no second flag (2026-12-14) |
 
 ## 10. What needs the owner
 
-- Approval of migration `0015_channels` before it reaches `main` (and so production).
-- The go for the Mention move, after channels are live in production; then a separate go for the delete pass.
-- Approval of Mention's draft pull request #2634 (the script and its `channel_moves` migration) before it
-  merges into Mention's `main`.
+- Done: migration `0015_channels` (in production), the move's apply (2026-12-14), the admin screens and push.
+- Open: the go for the delete pass in Mention, after he has checked the channel in Allo.
