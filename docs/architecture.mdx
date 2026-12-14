@@ -47,12 +47,13 @@ bun run dev                # every workspace
 bun run dev:frontend       # @allo/frontend only
 bun run dev:backend        # @allo/backend only
 bun run build              # every workspace
-bun run typecheck          # backend then frontend, no emit
-bun run test               # every workspace
+bun run typecheck          # backend, SDK packages, the app (bloom check)
+bun run test               # backend, SDK packages, the app (bloom test)
+bun run check              # what CI runs: lint, validators, typecheck, test
 ```
 
-`bun run lint` runs Biome over the whole repository (`biome.jsonc`) plus the frontend's
-minimal Expo ESLint config (`expo lint .`); `bun run format` formats with Biome.
+`bun run lint` runs Biome over the whole repository (`biome.jsonc`), read-only;
+`bun run format` formats with Biome.
 
 External shared dependencies: `@oxy.so/core` (auth client and types; its
 `/server` entry supplies the backend's auth, CORS and rate-limit middleware),

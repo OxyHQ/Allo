@@ -89,7 +89,7 @@ bloom check && bloom test                               # its checks
 Before opening a pull request, run what CI runs:
 
 ```bash
-bun run typecheck && bun run test
+bun run check
 ```
 
 <details>
@@ -105,8 +105,11 @@ bun run typecheck && bun run test
 | `bun run dev:backend` | Start the backend |
 | `bun run build` | Build every package |
 | `bun run build:shared-types` / `build:backend` | Build one of them |
-| `bun run typecheck` | `tsc --noEmit` over the backend and the SDK packages |
-| `bun run test` | Tests across all packages |
+| `bun run lint` | Read-only style and lint checks (Biome) |
+| `bun run format` | Writes formatting (Biome) |
+| `bun run typecheck` | Type checks: the backend, the SDK packages and the app (`bloom check`) |
+| `bun run test` | Tests: the backend (on both drivers), the SDK packages and the app (`bloom test`) |
+| `bun run check` | What CI runs: lint, the repo's validators, typecheck and test, never modifying files |
 | `bun run start:backend` | Production start |
 | `bun run clean` | Remove build artifacts and `node_modules` |
 
@@ -127,7 +130,7 @@ the rollout it lands on.
 
 > [!NOTE]
 > Formatting and linting are Biome (`biome.jsonc`): `bun run lint` runs `biome check .`,
-> `bun run lint:fix` applies safe fixes and `bun run format` formats. CI runs the same in its
+> `bun run lint:fix` applies safe fixes and `bun run format` formats. CI runs `bun run lint` in its
 > `lint` job. The app is checked by `bloom check`.
 
 ## The Allo platform
@@ -154,7 +157,7 @@ Per package detail lives in [`packages/backend/README.md`](packages/backend/READ
 ## Contributing
 
 Issues and pull requests are welcome. Fork, branch, make the change, run
-`bun run typecheck && bun run test`, then open a pull request.
+`bun run check`, then open a pull request.
 
 ## License
 

@@ -1,49 +1,24 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
-  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true, "defaultBranch": "main" },
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  // The shared Oxy base (oxy docs/engineering/lint-and-format.md); only this
+  // repository's exceptions below.
+  "extends": ["@oxy.so/doctor/biome"],
   "files": {
-    "ignoreUnknown": true,
+    // Appended to the base's list (Biome merges an extended `includes`; restating
+    // its `**` is an error, lint/suspicious/noBiomeFirstException).
     "includes": [
-      "**",
-      "!**/node_modules",
-      // Root-relative on purpose: `!**/.worktrees` also matches the ABSOLUTE path
-      // of an agent worktree (`<repo>/.worktrees/<name>`), so Biome run inside
-      // one would ignore every file and fail with "No files were processed".
-      "!.worktrees",
-      "!**/dist",
-      "!**/coverage",
-      "!**/.expo",
-      "!**/.next",
-      "!**/drizzle/meta",
-      "!**/*.generated.*",
       // Recorded audit evidence (captured package.json/bun.lock snapshots, logs,
       // JSON receipts). It documents what was measured and must stay byte-identical.
       "!docs/audits"
     ]
   },
-  "formatter": {
-    "enabled": true,
-    "indentStyle": "space",
-    "indentWidth": 2,
-    "lineWidth": 100,
-    "lineEnding": "lf"
-  },
-  "javascript": {
-    "formatter": {
-      "quoteStyle": "single",
-      "jsxQuoteStyle": "double",
-      "semicolons": "always",
-      "trailingCommas": "all",
-      "arrowParentheses": "always",
-      "bracketSpacing": true
-    }
-  },
-  "json": { "formatter": { "trailingCommas": "none" } },
-  "assist": { "enabled": true, "actions": { "source": { "organizeImports": "off" } } },
+  // Biome 2.6 added Markdown and YAML formatters. Neither was ever formatted here:
+  // the YAML formatter moves comments onto anchors in the workflows, and the
+  // Markdown one re-pads every table in the docs and ADRs; turning them on is its own change.
+  "markdown": { "formatter": { "enabled": false } },
+  "yaml": { "formatter": { "enabled": false } },
   "linter": {
-    "enabled": true,
     "rules": {
-      "preset": "recommended",
       // Baseline: recommended rules that fire at error severity on existing code and were
       // not ESLint errors before. Each is a tightening follow-up (counts in the PR body).
       "correctness": {

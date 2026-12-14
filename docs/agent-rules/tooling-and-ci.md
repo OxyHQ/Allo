@@ -3,10 +3,12 @@
 **Biome formats and lints the whole repository** (`biome.jsonc` at the root, single quotes, width 100). `bun run lint` is
 `biome check .`; `bun run lint:fix` applies Biome's safe fixes and `bun run format` formats. A new guard goes in `biome.jsonc`. The
 rules set to `"warn"` in `biome.jsonc` are a baseline of pre-existing violations to tighten, not a statement that they are fine. CI
-runs `biome ci .` in the `lint` job. `.git-blame-ignore-revs` lists the mass-format commit
+runs `bun run lint` in the `lint` job. `.git-blame-ignore-revs` lists the mass-format commit
 (`git config blame.ignoreRevsFile .git-blame-ignore-revs`).
 
-CI (`.github/workflows/ci.yml`) runs on every PR: backend typecheck plus `bun test` against a real Postgres service container, the
+`bun run check` is what CI runs, never modifying files: lint and the repo's validators, then `typecheck` and `test`. Each part of
+those two has its own script (`typecheck:backend`, `test:sdk`, `test:app`, ...), which is what each CI job calls. CI
+(`.github/workflows/ci.yml`) runs on every PR: backend typecheck plus `bun test` against a real Postgres service container, the
 SDK packages' typecheck and tests, and the app (`packages/frontend`, Bloom): `bloom check --platform web,android`, `bloom test` and
 the production web build, against Bloom's `main` and oxy's `main` laid out beside the checkout. `app-android.yml` compiles the
 app's Android Kotlin; `engine.yml` tests the engine and AlloSDK's Bloom package. Running the backend suite locally needs a Postgres

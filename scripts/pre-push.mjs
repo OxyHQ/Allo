@@ -8,6 +8,10 @@
  * can be skipped and differs per machine. It runs only what costs seconds and
  * needs no network or database.
  *
+ * Why not `bun run check` (what CI runs): check needs a Postgres, the allo-kt
+ * binary and the Bloom compiler, and takes minutes; this hook is a cheaper subset
+ * of it on purpose. Run `bun run check` yourself before a pull request.
+ *
  *   git push                         git runs it (core.hooksPath = .githooks)
  *   bun scripts/pre-push.mjs --all   by hand, against origin/<default branch>
  *   OXY_SKIP_PRE_PUSH=1 git push     skip it, once

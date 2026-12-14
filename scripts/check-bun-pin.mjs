@@ -10,8 +10,13 @@
  *
  * - every `oven-sh/setup-bun` step reads it (`bun-version-file: package.json`)
  *   and no workflow names a literal `bun-version:`;
- * - every Dockerfile's `ENV`/`ARG BUN_VERSION=` and `FROM oven/bun:<tag>` equal
- *   it, and a Dockerfile that runs bun without declaring which one fails.
+ * - a Dockerfile that runs bun declares which one (`ENV`/`ARG BUN_VERSION=` or
+ *   `FROM oven/bun:<version>`), and every pin within it names the same version.
+ *
+ * A production image keeps its own digest-pinned bun: moving it is a deploy
+ * change (a new digest and a re-review of the image), not part of a pin bump
+ * (OxyHQ/oxy docs/engineering/standards.md, "One Bun"). An image behind or ahead
+ * of `packageManager` is therefore a warning that names it, not a failure.
  *
  * Usage: check-bun-pin.mjs [repo-root]  (the root argument exists for the
  * mutation test, scripts/test-check-bun-pin.mjs).
@@ -73,6 +78,7 @@ if (setupSteps === 0) {
 }
 
 const dockerfiles = walk(ROOT, (name) => /^Dockerfile(\..+)?$/.test(name));
+const warnings = [];
 let dockerPins = 0;
 for (const file of dockerfiles) {
   const lines = codeLines(readFileSync(file, 'utf8'));
@@ -88,20 +94,33 @@ for (const file of dockerfiles) {
   if (runsBun && declared.length === 0) {
     errors.push(`${rel} runs bun but declares no BUN_VERSION and no oven/bun stage.`);
   }
+  const versions = new Set();
   for (const [where, value] of declared) {
     dockerPins += 1;
     // `${BUN_VERSION}`-style tags are checked through the BUN_VERSION they expand.
     if (value.startsWith('${')) continue;
     const version = value.replace(/^bun-v/, '').split('-')[0];
-    if (version !== pin) {
-      errors.push(`${rel}: ${where} is ${value}, but package.json pins bun@${pin}.`);
+    if (!/^\d+\.\d+\.\d+$/.test(version)) {
+      errors.push(`${rel}: ${where} is ${value}, not an exact bun version.`);
+      continue;
     }
+    versions.add(version);
+  }
+  if (versions.size > 1) {
+    errors.push(`${rel} pins more than one bun: ${[...versions].join(', ')}.`);
+  } else if (versions.size === 1 && !versions.has(pin)) {
+    warnings.push(
+      `${rel} runs bun ${[...versions][0]} while package.json pins bun@${pin}: ` +
+        'the image keeps its own digest-pinned bun until a deploy change moves it.',
+    );
   }
 }
 
+for (const warning of warnings) console.warn(`::warning::${warning}`);
 for (const error of errors) console.error(`::error::${error}`);
 if (errors.length > 0) process.exit(1);
 console.log(
   `bun@${pin} is the one pin: ${setupSteps} setup-bun step(s) read it, ` +
-    `${dockerPins} Dockerfile pin(s) across ${dockerfiles.length} Dockerfile(s) equal it.`,
+    `${dockerPins} Dockerfile pin(s) across ${dockerfiles.length} Dockerfile(s), ` +
+    `${warnings.length} image(s) on another bun.`,
 );

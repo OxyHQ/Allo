@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Mutation test for check-bun-pin.mjs: a fixture repo that passes, then one
-// mutation per way the pins can drift, each of which must fail the gate.
+// mutation per way the pins can drift, each of which must fail the gate, and
+// the image drifts it allows with a warning (a production image keeps its own
+// digest-pinned bun until a deploy change moves it).
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -46,8 +48,7 @@ if (clean.status !== 0) {
   process.exit(1);
 }
 
-const mutations = {
-  'packageManager missing': { 'package.json': '{}' },
+const allowed = {
   'packageManager moved, Dockerfile not': {
     'package.json': JSON.stringify({ packageManager: 'bun@1.4.4' }),
   },
@@ -62,6 +63,27 @@ const mutations = {
   },
   'oven/bun stage at another version': {
     'packages/backend/Dockerfile': `FROM --platform=linux/arm64 oven/bun:1.4.2-alpine\nRUN bun install\n`,
+  },
+};
+
+const unwarned = [];
+for (const [name, files] of Object.entries(allowed)) {
+  const result = fixture(files);
+  if (result.status !== 0 || !result.stderr.includes('::warning::')) {
+    unwarned.push(`${name} (exit ${result.status})\n${result.stdout}${result.stderr}`);
+  }
+}
+if (unwarned.length > 0) {
+  console.error(
+    `FAIL: ${unwarned.length} image drift(s) did not pass with a warning:\n${unwarned.join('\n')}`,
+  );
+  process.exit(1);
+}
+
+const mutations = {
+  'packageManager missing': { 'package.json': '{}' },
+  'Dockerfile stages on two buns': {
+    'packages/backend/Dockerfile': `${DOCKERFILE}FROM oven/bun:1.4.2-alpine AS runtime\n`,
   },
   'untagged oven/bun stage': {
     'packages/backend/Dockerfile': `FROM oven/bun\nRUN bun install\n`,
@@ -92,4 +114,7 @@ if (escaped.length > 0) {
   );
   process.exit(1);
 }
-console.log(`Bun pin gate catches all ${Object.keys(mutations).length} drift mutations.`);
+console.log(
+  `Bun pin gate catches all ${Object.keys(mutations).length} drift mutations and warns on ` +
+    `${Object.keys(allowed).length} image drifts.`,
+);
