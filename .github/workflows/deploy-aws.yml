@@ -344,7 +344,13 @@ jobs:
           # The Key Transparency log's keys, created by the step above. Without
           # them the directory stays off (registration works, /v1/kt answers
           # `unavailable`), so they are wired on every release.
+          # FIREBASE_SERVICE_ACCOUNT_BASE64: the service account of Oxy's one
+          # Firebase project, shared by every backend that sends push (Mention,
+          # Allo, Syra) and put in SSM by the owner, never synced from GitHub.
+          # Its JSON's `project_id` is the project (config/push.ts). Without it
+          # production logs "ANDROID PUSH IS OFF IN PRODUCTION" at boot.
           export TASK_SECRET_OVERRIDES_JSON='{
+            "FIREBASE_SERVICE_ACCOUNT_BASE64":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/_shared/FIREBASE_SERVICE_ACCOUNT_BASE64",
             "LIVEKIT_API_KEY":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/_shared/LIVEKIT_API_KEY",
             "LIVEKIT_API_SECRET":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/_shared/LIVEKIT_API_SECRET",
             "ALLO_KT_VRF_KEY":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/allo/ALLO_KT_VRF_KEY",

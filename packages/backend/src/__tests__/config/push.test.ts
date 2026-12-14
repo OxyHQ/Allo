@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'crypto';
 import { describe, expect, it } from 'bun:test';
 
-import { loadPushConfig } from '../../config/push';
+import { loadPushConfig, reportPushAvailability } from '../../config/push';
 
 /**
  * `config/push.ts` — what a deployment must say before it can notify anybody.
@@ -21,7 +21,6 @@ function apnsKeyBase64(): string {
 
 function androidEnvironment(): NodeJS.ProcessEnv {
   return {
-    FIREBASE_PROJECT_ID: 'allo-project',
     FIREBASE_SERVICE_ACCOUNT_BASE64: Buffer.from(
       JSON.stringify({ project_id: 'allo-project' }),
       'utf8',
@@ -48,7 +47,7 @@ describe('a deployment with no push configured', () => {
   });
 
   it('treats an empty variable as unset', () => {
-    const config = loadPushConfig({ FIREBASE_PROJECT_ID: '  ', ALLO_APNS_TOPIC: '' });
+    const config = loadPushConfig({ FIREBASE_SERVICE_ACCOUNT_BASE64: '  ', ALLO_APNS_TOPIC: '' });
 
     expect(config.enabled).toBe(false);
   });
@@ -66,18 +65,57 @@ describe('configuring Android', () => {
     expect(config.apns).toBeUndefined();
   });
 
-  it('refuses a project id with no service account behind it', () => {
-    const { FIREBASE_SERVICE_ACCOUNT_BASE64, ...halfConfigured } = androidEnvironment();
-    expect(FIREBASE_SERVICE_ACCOUNT_BASE64).toBeDefined();
+  it('takes the project from the service account, the one credential Oxy shares', () => {
+    const config = loadPushConfig({
+      FIREBASE_SERVICE_ACCOUNT_BASE64: Buffer.from(
+        JSON.stringify({ project_id: ' oxy-push ' }),
+        'utf8',
+      ).toString('base64'),
+    });
 
-    expect(() => loadPushConfig(halfConfigured)).toThrow(/FIREBASE_SERVICE_ACCOUNT_BASE64/);
+    expect(config.fcm?.projectId).toBe('oxy-push');
   });
 
   it('refuses a service account with no project id', () => {
-    const { FIREBASE_PROJECT_ID, ...halfConfigured } = androidEnvironment();
-    expect(FIREBASE_PROJECT_ID).toBeDefined();
+    const noProject = Buffer.from(JSON.stringify({ client_email: 'x' }), 'utf8').toString('base64');
 
-    expect(() => loadPushConfig(halfConfigured)).toThrow(/FIREBASE_PROJECT_ID/);
+    expect(() => loadPushConfig({ FIREBASE_SERVICE_ACCOUNT_BASE64: noProject })).toThrow(
+      /FIREBASE_SERVICE_ACCOUNT_BASE64.*project_id/,
+    );
+  });
+
+  it('refuses a value that is not a service account JSON', () => {
+    const notJson = Buffer.from('not json', 'utf8').toString('base64');
+
+    expect(() => loadPushConfig({ FIREBASE_SERVICE_ACCOUNT_BASE64: notJson })).toThrow(
+      /FIREBASE_SERVICE_ACCOUNT_BASE64/,
+    );
+  });
+});
+
+describe('the boot report', () => {
+  function recorder() {
+    const errors: string[] = [];
+    return { errors, log: { error: (message: string) => errors.push(message), info: () => {} } };
+  }
+
+  it('is an error in production without FCM (Mention#2930: no phone ever rings)', () => {
+    const { errors, log } = recorder();
+    reportPushAvailability(log, true, loadPushConfig({}));
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('ANDROID PUSH IS OFF IN PRODUCTION');
+    expect(errors[0]).toContain('/oxy/_shared/FIREBASE_SERVICE_ACCOUNT_BASE64');
+  });
+
+  it('is quiet in production with FCM, and outside production without it', () => {
+    const withFcm = recorder();
+    reportPushAvailability(withFcm.log, true, loadPushConfig(androidEnvironment()));
+    const local = recorder();
+    reportPushAvailability(local.log, false, loadPushConfig({}));
+
+    expect(withFcm.errors).toEqual([]);
+    expect(local.errors).toEqual([]);
   });
 });
 
