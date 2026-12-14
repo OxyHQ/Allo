@@ -14,7 +14,7 @@ import {
   type SetPushTokenRequest,
   type SetTransferKeyRequest,
 } from '@allo/shared-types';
-import { getDb, type AlloDatabase } from '../../db';
+import { getDb, type AlloDatabase, type AlloTransaction } from '../../db';
 import {
   listConversationIdsWithLiveLeaf,
   listConversationsAwaitingAccountLeaf,
@@ -248,47 +248,67 @@ export async function revokeInstance(
   const target = await requireOwnInstance(accountId, targetId, db);
   if (target.status === 'revoked') return toClientInstance(target);
 
-  const conversationIds = await listConversationIdsWithLiveLeaf(target.id, db);
-  const nudges = new Map<string, string[]>();
-  const row = await db.transaction(async (tx) => {
-    const revoked = await revokeInstanceRow(target.id, tx);
-    // A device of the new system leaves the account's directory too (ADR 0003, 3.3), in the same transaction.
-    if (target.clientApplicationId && target.transferPublicKey) {
-      await appendDeviceDirectoryUpdate(
-        {
-          accountId: target.accountId,
-          instanceId: target.id,
-          action: 'revoked',
-          applicationId: target.clientApplicationId,
-          platform: target.platform,
-          signingPublicKey: target.signingPublicKey,
-          transferPublicKey: target.transferPublicKey,
-        },
-        tx,
-      );
-    }
-    for (const conversationId of conversationIds) {
-      await markLeafRemoved(conversationId, target.id, null, tx);
-      const appended = await appendControlEvent(
-        {
-          conversationId,
-          control: { t: 'instance_revoked', instanceId: target.id, accountId: target.accountId },
-          excludeInstanceIds: [target.id],
-        },
-        tx,
-      );
-      nudges.set(conversationId, appended.recipients);
-    }
-    return revoked;
-  });
+  const { row, nudges } = await db.transaction((tx) => revokeWithin(target, tx));
   if (!row) throw notFound('Instance not found');
+  await announceRevoked(target, nudges);
+  return toClientInstance(row);
+}
 
+/** What a revocation leaves to do once its transaction commits: the conversations to nudge, and who to nudge in each. */
+export type RevocationNudges = Map<string, string[]>;
+
+/**
+ * Revokes `target` inside `tx`: the row, the account's directory (a device of the new system, ADR 0003 3.3), and every
+ * conversation it holds a live leaf in (the leaf removed, `instance_revoked` appended for the others to commit the
+ * removal and re-key). `announceRevoked` tells the sockets after the commit. Shared by `DELETE /v1/instances/:id` and a
+ * device that registers again in place of its own lost state (`POST /v1/devices` with `replaces`).
+ */
+export async function revokeWithin(
+  target: InstanceRow,
+  tx: AlloTransaction,
+): Promise<{ row: InstanceRow | null; nudges: RevocationNudges }> {
+  const conversationIds = await listConversationIdsWithLiveLeaf(target.id, tx);
+  const nudges: RevocationNudges = new Map();
+  const row = await revokeInstanceRow(target.id, tx);
+  if (target.clientApplicationId && target.transferPublicKey) {
+    await appendDeviceDirectoryUpdate(
+      {
+        accountId: target.accountId,
+        instanceId: target.id,
+        action: 'revoked',
+        applicationId: target.clientApplicationId,
+        platform: target.platform,
+        signingPublicKey: target.signingPublicKey,
+        transferPublicKey: target.transferPublicKey,
+      },
+      tx,
+    );
+  }
+  for (const conversationId of conversationIds) {
+    await markLeafRemoved(conversationId, target.id, null, tx);
+    const appended = await appendControlEvent(
+      {
+        conversationId,
+        control: { t: 'instance_revoked', instanceId: target.id, accountId: target.accountId },
+        excludeInstanceIds: [target.id],
+      },
+      tx,
+    );
+    nudges.set(conversationId, appended.recipients);
+  }
+  return { row: row ?? null, nudges };
+}
+
+/** After `revokeWithin`'s transaction: the account's sockets, the conversations' members, the device's own socket, the log. */
+export async function announceRevoked(
+  target: InstanceRow,
+  nudges: RevocationNudges,
+): Promise<void> {
   const realtime = getRealtime();
   realtime.instanceRevoked(target.accountId, { instanceId: target.id });
   for (const [conversationId, recipients] of nudges) realtime.nudge(recipients, { conversationId });
   await realtime.disconnectInstance(target.id);
   if (target.clientApplicationId) schedulePublish(announceEpoch);
-  return toClientInstance(row);
 }
 
 /**

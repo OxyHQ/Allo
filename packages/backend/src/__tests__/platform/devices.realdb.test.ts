@@ -91,7 +91,11 @@ function body(platform: 'android' | 'web' | 'ios' = 'android', displayName = 'Pi
   };
 }
 
-async function register(account: string, app: string, payload = body()) {
+async function register(
+  account: string,
+  app: string,
+  payload: ReturnType<typeof body> & { replaces?: string } = body(),
+) {
   return request(h.app)
     .post('/v1/devices')
     .set(USER_HEADER, account)
@@ -253,6 +257,83 @@ describe('POST /v1/devices', () => {
       [second.device.id, 'added'],
       [second.device.id, 'revoked'],
     ]);
+  });
+
+  it('an installation whose state stopped opening registers in place of its device: the old one is revoked in the same step', async () => {
+    const account = accountId();
+    const other = expectParses(
+      registerDeviceResponseSchema,
+      (await register(account, ALLO_APP)).body,
+    );
+    const lost = expectParses(
+      registerDeviceResponseSchema,
+      (await register(account, MENTION_APP, body('web', 'Mention web'))).body,
+    );
+    h.realtime.reset();
+    const res = await register(account, MENTION_APP, {
+      ...body('web', 'Mention web'),
+      replaces: lost.device.id,
+    });
+    expect(res.status).toBe(201);
+    const again = expectParses(registerDeviceResponseSchema, res.body);
+    expect(again.replaced).toBe(lost.device.id);
+    const rows = await h.db
+      .select()
+      .from(schema.clientInstances)
+      .where(eq(schema.clientInstances.accountId, account));
+    const status = Object.fromEntries(rows.map((r) => [r.id, r.status]));
+    // One device per installation: the account has the Allo device and the new Mention one, never the ghost beside it.
+    expect(status).toEqual({
+      [other.device.id]: 'active',
+      [lost.device.id]: 'revoked',
+      [again.device.id]: 'active',
+    });
+    expect(h.realtime.revoked).toContainEqual({ accountId: account, instanceId: lost.device.id });
+    const updates = await h.db
+      .select()
+      .from(schema.deviceDirectoryUpdates)
+      .where(eq(schema.deviceDirectoryUpdates.accountId, account));
+    expect(updates.map((u) => [u.instanceId, u.action])).toEqual([
+      [other.device.id, 'added'],
+      [lost.device.id, 'added'],
+      [lost.device.id, 'revoked'],
+      [again.device.id, 'added'],
+    ]);
+  });
+
+  it('replaces only a device of the same account (404, nothing written), and takes one already revoked as it is', async () => {
+    const account = accountId();
+    const stranger = expectParses(
+      registerDeviceResponseSchema,
+      (await register(accountId(), ALLO_APP)).body,
+    );
+    const refused = await register(account, ALLO_APP, { ...body(), replaces: stranger.device.id });
+    expect(refused.status).toBe(404);
+    const none = await h.db
+      .select()
+      .from(schema.clientInstances)
+      .where(eq(schema.clientInstances.accountId, account));
+    expect(none).toHaveLength(0);
+    const [still] = await h.db
+      .select()
+      .from(schema.clientInstances)
+      .where(eq(schema.clientInstances.id, stranger.device.id));
+    expect(still.status).toBe('active');
+
+    const gone = expectParses(
+      registerDeviceResponseSchema,
+      (await register(account, ALLO_APP)).body,
+    );
+    await request(h.app).delete(`/v1/instances/${gone.device.id}`).set(USER_HEADER, account);
+    const res = await register(account, ALLO_APP, { ...body(), replaces: gone.device.id });
+    expect(res.status).toBe(201);
+    expect(expectParses(registerDeviceResponseSchema, res.body).replaced).toBe(gone.device.id);
+    const updates = await h.db
+      .select()
+      .from(schema.deviceDirectoryUpdates)
+      .where(eq(schema.deviceDirectoryUpdates.instanceId, gone.device.id));
+    // Revoked once, by its removal: replacing it changed nothing more.
+    expect(updates.map((u) => u.action)).toEqual(['added', 'revoked']);
   });
 
   it('an instance of the retired enrollment flow leaves no directory entry when revoked', async () => {

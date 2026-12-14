@@ -1,0 +1,143 @@
+name: Repair ghost devices (one time)
+
+# The one-time repair of the ghost devices the device-identity bug left (ADR 0003, decision log 2026-12-14;
+# packages/backend/src/db/deviceRepair.ts): `report` counts them, with the account's devices and any duplicate 1:1
+# conversations; `apply` revokes exactly the ghosts the owner approved (`expect` = the report's `ghosts`). Not a
+# recurring cleanup: since the fix an installation registers again only in place of its own device.
+#
+# Runs as an ECS one-shot of the LIVE backend task definition: the deployed image, unchanged, on the service's role,
+# secrets and network. No build, no new revision, nothing about the service is touched.
+#
+# OUTPUT: counts only (no account or device id), in the step summary and the job log.
+#
+# AUTHORIZATION: only from `main`, by an actor in the gate step's `OPERATORS`. `apply` only after the owner read the
+# report and approved its `ghosts` count.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'report (counts only, writes nothing) or apply (revokes the approved ghosts)'
+        type: choice
+        options: [report, apply]
+        default: report
+      expect:
+        description: 'apply only: the ghost count the owner approved from the report'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: allo-device-repair
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-west-2
+  CLUSTER: oxy-cluster
+  SERVICE: allo
+
+jobs:
+  repair:
+    if: github.ref == 'refs/heads/main' && github.triggering_actor == github.actor
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Authorize the dispatcher and input
+        env:
+          # Who may dispatch this: comma-separated GitHub logins, changed by review.
+          OPERATORS: 'NateIsern'
+          ACTOR: ${{ github.actor }}
+          MODE: ${{ inputs.mode }}
+          EXPECT: ${{ inputs.expect }}
+        run: |
+          set -euo pipefail
+          [[ ",${OPERATORS//[[:space:]]/}," == *",$ACTOR,"* ]] || { echo "::error::$ACTOR is not listed in this workflow's OPERATORS."; exit 1; }
+          case "$MODE" in
+            report) ;;
+            apply) [[ "$EXPECT" =~ ^[0-9]+$ ]] || { echo '::error::apply needs expect: the approved ghost count'; exit 1; } ;;
+            *) echo "::error::mode must be report or apply"; exit 1 ;;
+          esac
+
+      - name: Configure AWS credentials (OIDC, no stored keys)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::237343248947:role/oxy-github-deploy
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Run on the live backend task definition
+        env:
+          MODE: ${{ inputs.mode }}
+          EXPECT: ${{ inputs.expect }}
+        run: |
+          set -euo pipefail
+          service_json="$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" --query 'services[0]' --output json)"
+          if [[ "$(jq -r '.status // "NONE"' <<<"$service_json")" != "ACTIVE" ]]; then
+            echo "::error::The production ECS service is not active."
+            exit 1
+          fi
+          task_definition="$(jq -r '.taskDefinition' <<<"$service_json")"
+          subnets="$(jq -r '.networkConfiguration.awsvpcConfiguration.subnets | join(",")' <<<"$service_json")"
+          security_groups="$(jq -r '.networkConfiguration.awsvpcConfiguration.securityGroups | join(",")' <<<"$service_json")"
+          assign_ip="$(jq -r '.networkConfiguration.awsvpcConfiguration.assignPublicIp' <<<"$service_json")"
+          definition_json="$(aws ecs describe-task-definition --task-definition "$task_definition" --query 'taskDefinition' --output json)"
+          container="$(jq -r '.containerDefinitions[0].name' <<<"$definition_json")"
+          echo "live task definition: $task_definition"
+
+          args=("--target-database=allo" "--mode=$MODE")
+          [[ "$MODE" != apply ]] || args+=("--expect=$EXPECT")
+          overrides="$(jq -nc --arg name "$container" --args '{containerOverrides:[{name:$name,
+            command:(["bun","run","--cwd","packages/backend","db:device-repair"] + $ARGS.positional)}]}' "${args[@]}")"
+          strategy="$(jq -c '.capacityProviderStrategy // []' <<<"$service_json")"
+          if [[ "$strategy" != "[]" ]]; then
+            placement=(--capacity-provider-strategy "$strategy")
+          else
+            placement=(--launch-type "$(jq -r '.launchType // "FARGATE"' <<<"$service_json")")
+          fi
+          run_json="$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$task_definition" "${placement[@]}" \
+            --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$security_groups],assignPublicIp=$assign_ip}" \
+            --overrides "$overrides" --started-by "gh-device-repair")"
+          if [[ "$(jq '.failures | length' <<<"$run_json")" != "0" ]]; then
+            echo "::error::ECS refused to start the task."
+            jq '.failures' <<<"$run_json"
+            exit 1
+          fi
+          task_arn="$(jq -r '.tasks[0].taskArn // empty' <<<"$run_json")"
+          [[ -n "$task_arn" ]] || { echo "::error::ECS returned no task ARN."; exit 1; }
+          log_group="$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-group"]' <<<"$definition_json")"
+          log_prefix="$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-stream-prefix"]' <<<"$definition_json")"
+          log_stream="$log_prefix/$container/${task_arn##*/}"
+          echo "task: $task_arn"
+          echo "CloudWatch: $log_group / $log_stream"
+
+          # The ECS waiter gives up after 10 minutes; the task is short, three rounds are plenty.
+          for round in 1 2 3; do
+            aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$task_arn" && break
+            [[ "$round" != 3 ]] || { echo "::error::The task did not stop in time."; exit 1; }
+          done
+          exit_code="$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$task_arn" --query 'tasks[0].containers[0].exitCode' --output text)"
+          echo "exit code: $exit_code"
+
+          # Only the report line: counts, no ids. CloudWatch may trail the task's stop.
+          report=''
+          for attempt in 1 2 3 4 5; do
+            page="$(aws logs get-log-events --log-group-name "$log_group" --log-stream-name "$log_stream" --start-from-head --output json)" || page='{"events":[]}'
+            report="$(jq -c '[.events[].message | fromjson? | select(.msg? == "[deviceRepair] complete")] | last // empty' <<<"$page")"
+            [[ -z "$report" ]] || break
+            sleep 3
+          done
+          if [[ -z "$report" ]]; then
+            echo "::error::No report line (exit code $exit_code). Read $log_group / $log_stream."
+            exit 1
+          fi
+          jq . <<<"$report"
+          {
+            echo "### Ghost devices: $MODE"
+            echo ''
+            echo '```json'
+            jq . <<<"$report"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          [[ "$exit_code" == "0" ]] || { echo "::error::The task failed (exit code $exit_code)."; exit 1; }
