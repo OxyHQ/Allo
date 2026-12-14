@@ -29,6 +29,7 @@ import { createPresenceRoutes } from './presence';
 import { createStatusRoutes } from './statuses';
 import { createCallRoutes } from './calls';
 import { createChannelRoutes, type ChannelRouteDeps } from '../channels';
+import { sessionOnly } from '../../middleware/firstPartyDelegation';
 
 export interface V1RouterDeps {
   /** `requireInstance()` from `middleware/instanceAuth.ts`, or a test double. */
@@ -41,6 +42,10 @@ export interface V1RouterDeps {
 
 export function createV1Router(deps: V1RouterDeps): Router {
   const router = Router();
+  // Channels first: three of their routes also take an Oxy service acting for a person (ADR 0066,
+  // `middleware/firstPartyDelegation.ts`), and every route after `sessionOnly` takes a session alone.
+  router.use(createChannelRoutes(deps.channels));
+  router.use(sessionOnly);
   router.use(createManagedTeamRoutes(deps));
   router.use(createInstanceRoutes(deps));
   router.use(createDeviceRoutes(deps.devices ?? {}));
@@ -56,6 +61,5 @@ export function createV1Router(deps: V1RouterDeps): Router {
   router.use(createPresenceRoutes(deps));
   router.use(createStatusRoutes(deps));
   router.use(createCallRoutes(deps));
-  router.use(createChannelRoutes(deps.channels));
   return router;
 }

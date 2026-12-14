@@ -18,10 +18,18 @@
  * It asks with the caller's OWN bearer (`oxy.accountAccessFor`), fresh every
  * time, and it fails closed: Oxy's refusal is "not an admin", an outage is
  * `unavailable` (503) — never "allowed", and never a cached "no".
+ *
+ * An Oxy service acting for a person (ADR 0066, on the routes that accept one)
+ * has no bearer of the person's to ask with. Oxy has already answered for it:
+ * `oxy.middleware.auth()` admitted the request only after Oxy verified, live,
+ * that the person holds `account:act_as` over the account the service acts
+ * for (or is that account). So such a caller operates exactly that account,
+ * and nothing else; it never deletes a channel.
  */
 
 import type { Request } from 'express';
 import { accessErrorStatus, OxyAccessError, type OxyAuthRequest } from '@oxy.so/core/server';
+import { firstPartyDelegationOf, isServiceCaller } from '../../middleware/firstPartyDelegation';
 import { oxy } from '../../oxy';
 import { AlloHttpError, unauthorized } from '../../utils/httpErrors';
 
@@ -49,6 +57,7 @@ async function access(req: Request, accountId: string) {
 
 export const oxyChannelAuthority: ChannelAuthority = {
   async isOperator(req, ownerAccountId) {
+    if (isServiceCaller(req)) return firstPartyDelegationOf(req)?.accountId === ownerAccountId;
     const answer = await access(req, ownerAccountId);
     if (!answer) return false;
     if (answer.relationship === 'self') return true;
@@ -56,6 +65,7 @@ export const oxyChannelAuthority: ChannelAuthority = {
     return answer.has('account:act_as');
   },
   async mayDelete(req, ownerAccountId) {
+    if (isServiceCaller(req)) return false;
     const answer = await access(req, ownerAccountId);
     if (!answer) return false;
     return answer.relationship === 'self' || answer.has('account:delete');

@@ -42,6 +42,7 @@ import { getRuntimeHealthState } from './runtime/health';
 import { createBlobBodyParser, createBlobUploadHandler } from './routes/v1/blobs';
 import { createTeamAccessRoutes } from './routes/v1/managedTeams';
 import { createV1Router } from './routes/v1';
+import { sessionOnly } from './middleware/firstPartyDelegation';
 import { createWebDocumentRoutes } from './routes/webDocuments';
 import { BLOOM_DOCUMENT_HEADER } from './services/web/edgeDocuments';
 import { apiRobotsTxt } from './services/web/robots';
@@ -242,6 +243,7 @@ export function createApp(deps: CreateAppDependencies): Express {
     '/v1/blobs',
     deps.rateLimit,
     ...(deps.v1Auth ?? [deps.auth]),
+    sessionOnly,
     createBlobBodyParser(deps.blobMaxBytes),
     deps.instanceAuth,
     createBlobUploadHandler({ maxBytes: deps.blobMaxBytes }),
@@ -271,7 +273,7 @@ export function createApp(deps: CreateAppDependencies): Express {
   api.use('/directory', deps.api.directory);
   if (deps.api.chatPrivacy) api.use('/chat-privacy', deps.api.chatPrivacy);
   if (deps.api.plus) api.use('/plus', deps.api.plus);
-  app.use('/api', deps.auth, api);
+  app.use('/api', deps.auth, sessionOnly, api);
 
   // Standard channels to anyone, no session (ADR 0004): allo.you's `/ch/…` pages read these.
   app.use('/public/channels', createPublicChannelRoutes());
