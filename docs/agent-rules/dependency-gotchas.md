@@ -58,6 +58,8 @@ class correctly.
 **`bun.lock` regeneration.** Always run `bun install` from the **monorepo root**,
 never inside a package: a sub-package install can drop workspace resolution lines
 from `bun.lock` and break CI. The root `packageManager` is the one bun pin:
-every workflow's setup-bun reads it (`bun-version-file`, never a literal) and
-`bun run check:bun-pin` fails when `packages/backend/Dockerfile`'s
-`FROM oven/bun:<version>` tag disagrees. Regenerate the lockfile with that bun; a bump moves both pins.
+every workflow's setup-bun reads it (`bun-version-file`, never a literal). The production image
+(`packages/backend/Dockerfile`) keeps its own digest-pinned `FROM oven/bun:<version>`: moving it is a
+deploy change (new digest, re-review), so `bun run check:bun-pin` warns, not fails, while it differs
+from `packageManager`, and fails only when the Dockerfile declares no exact bun or more than one.
+Regenerate the lockfile with the `packageManager` bun.

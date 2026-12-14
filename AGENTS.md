@@ -4,14 +4,21 @@ Encrypted messaging: a 100% Bloom app (`packages/frontend`, web and Android) ove
 
 ## Commands
 
+| Command | Does |
+|---|---|
+| `bun run lint` | Read-only style and lint checks. |
+| `bun run format` | Writes formatting. |
+| `bun run typecheck` | Type checks. |
+| `bun run test` | Tests. |
+| `bun run check` | What CI runs: lint, typecheck and test together, never modifying files. |
+
+Each part of `typecheck` and `test` has its own script (`:backend`, `:sdk`, `:app`), the split CI's jobs run.
+
 ```bash
 bun install                 # postinstall builds contracts, SDK, shared-types, core, react
 bun run dev                 # all packages (dev:backend for one)
 bun run build               # all packages
-bun run typecheck           # backend, core, react; no emit
-bun run test                # all packages
-bun run lint                # biome check .
-bun run lint:fix            # Biome safe fixes; `bun run format` formats
+bun run lint:fix            # Biome safe fixes
 bun run doctor:oxy          # Oxy dependency checks (also `i18n:check`)
 cd packages/frontend && bloom check && bloom test       # the app; `bloom dev web --port 8140` serves it
 cd packages/sdk/bloom && bloom check && bloom test      # AlloSDK's Bloom package (needs the engine's wasm: packages/engine/scripts/build-wasm.sh)
@@ -50,7 +57,7 @@ Backend tests need a local Postgres and nothing else; see
 
 - Backend change: `bun run typecheck` then the targeted `bun test` file; DB code uses the `*.realdb.test.ts` pattern (each creates its own database).
 - App change: `bloom check` and `bloom test` in `packages/frontend`, and the Android Kotlin (`bloom build android --check-only`, under `.android-build/android-check.lock` on the owner's Mac; CI: `app-android.yml`). SDK change: the same in `packages/sdk/bloom`.
-- Done means `bun run lint`, `bun run typecheck` and `bun run test` pass. CI runs the same in `.github/workflows/ci.yml`.
+- Done means `bun run check` passes (the app's part needs `bloom` on PATH, the backend's a Postgres and `ALLO_KT_BIN`). CI runs the same, split into jobs, in `.github/workflows/ci.yml`.
 
 ## PRs and commits
 

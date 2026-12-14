@@ -9,7 +9,7 @@
     "bench:wasm": "bun bench/wasm.ts"
   },
   "devDependencies": {
-    "bun-types": "1.4.3"
+    "bun-types": "1.4.5"
   },
   "exports": {
     ".": {
