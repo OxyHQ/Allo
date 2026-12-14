@@ -12,8 +12,10 @@
  * What Allo decides is WHERE such a caller may go. Every route takes an Oxy
  * session alone ({@link sessionOnly}) except the few that say otherwise with
  * {@link firstPartyDelegationOf}; today those are the Mention channel move's
- * (ADR 0004 §8): `GET /v1/channels/:id`, `POST /v1/channels` and
- * `POST /v1/channels/:id/posts`. A third party's delegation (`external`) and a
+ * (ADR 0004 §8): `GET /v1/channels/:id`, `POST /v1/channels`,
+ * `POST /v1/channels/:id/posts`, and `POST /v1/channels/:id/follow` for the
+ * person themselves (a service acting through an account they operate is
+ * refused there). A third party's delegation (`external`) and a
  * service acting as itself are refused everywhere.
  */
 

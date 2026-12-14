@@ -5,7 +5,8 @@
  * Oxy's own verification (`oxy.middleware.auth()` → `verifyActingAs`) is stood in by an auth that sets what
  * that middleware sets on success: `req.serviceApp` and `req.serviceActingAs`. Everything after it is Allo's
  * real code, the channel authority included: a first-party service acting through an account operates exactly
- * that account, only on the three routes that accept it, and every other route refuses any service caller.
+ * that account, only on the three routes that accept it; it follows a channel only for the person themselves; and
+ * every other route refuses any service caller.
  */
 
 import request from 'supertest';
@@ -192,6 +193,45 @@ describe('a first-party service acting for a person (the Mention channel move)',
       expect(answer.status).toBe(403);
       expect(answer.body.error.code).toBe('forbidden');
     }
+  });
+
+  it('follows a channel for the person themselves, once, and never through an account they operate', async () => {
+    const channelAccount = accountId('channel');
+    const created = await service(channelAccount, accountId('person')).post('/v1/channels', {
+      ownerAccountId: channelAccount,
+      handle: handle(),
+      name: 'Notas',
+    });
+    const { channel } = expectParses(channelResponse, created.body);
+    const follower = service(accountId('follower'));
+
+    const before = await follower.get(`/v1/channels/${channel.handle}`);
+    expect(before.status).toBe(200);
+    expect(before.body.channel.viewer).toMatchObject({ following: false, admin: false });
+
+    const followed = await follower.post(`/v1/channels/${channel.handle}/follow`);
+    expect(followed.status).toBe(200);
+    const after = expectParses(channelResponse, followed.body).channel;
+    expect(after.viewer).toMatchObject({ following: true, admin: false });
+    expect(after.followerCount).toBe(1);
+
+    const again = await follower.post(`/v1/channels/${channel.id}/follow`);
+    expect(again.status).toBe(200);
+    expect(again.body.channel.followerCount).toBe(1);
+
+    // Through an account the person operates, by a third party, or to unfollow: refused.
+    for (const answer of [
+      await service(accountId('org'), accountId('person')).post(
+        `/v1/channels/${channel.id}/follow`,
+      ),
+      await service(accountId('reader'), undefined, 'external').post(
+        `/v1/channels/${channel.id}/follow`,
+      ),
+      await follower.delete(`/v1/channels/${channel.id}/follow`),
+    ]) {
+      expect(answer.status).toBe(403);
+    }
+    expect((await follower.get(`/v1/channels/${channel.id}`)).body.channel.followerCount).toBe(1);
   });
 
   it('is refused on every route outside channels, and a third party’s delegation on all of them', async () => {
