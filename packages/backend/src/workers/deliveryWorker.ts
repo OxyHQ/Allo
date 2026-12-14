@@ -27,6 +27,7 @@ import {
 } from '../db/platform/deliveryRepository';
 import { findEventsByIds } from '../db/platform/eventRepository';
 import { listRequestMembers } from '../db/platform/conversationRepository';
+import { listMutedChannelMembers } from '../db/channels/channelRepository';
 import {
   clearRejectedPushToken,
   findPushTargets,
@@ -114,10 +115,13 @@ export async function runDeliveryTick(deps: DeliveryWorkerDeps = {}): Promise<De
 
   // A conversation still in its recipient's Requests (message requests) never pushes to them: it waits, counted, for
   // when they open their chats.
+  // A private channel a follower muted is quiet for them too (ADR 0004 §3): its posts arrive, with no push.
+  const claimedConversations = [...new Set(claimed.map((d) => d.conversationId))];
   const quiet = new Set(
-    (await listRequestMembers([...new Set(claimed.map((d) => d.conversationId))], db)).map(
-      (member) => `${member.conversationId}:${member.accountId}`,
-    ),
+    [
+      ...(await listRequestMembers(claimedConversations, db)),
+      ...(await listMutedChannelMembers(claimedConversations, db)),
+    ].map((member) => `${member.conversationId}:${member.accountId}`),
   );
   const participants = await transcriptParticipants(
     [...new Set(claimed.map((row) => row.conversationId))],

@@ -73,6 +73,7 @@ import { listActiveInstancesForAccounts } from '../../db/platform/instanceReposi
 import { getRealtime } from '../../runtime/realtime';
 import { AlloHttpError, forbidden, notFound, validationFailed } from '../../utils/httpErrors';
 import { oxyChannelAuthority, type ChannelAuthority } from './channelAuthority';
+import { announceInBackground, type ChannelPushSender } from './channelPush';
 
 /** Who is asking: the Oxy account and the request Oxy is asked about. */
 export interface ChannelCaller {
@@ -83,6 +84,8 @@ export interface ChannelCaller {
 export interface ChannelDeps {
   db?: AlloDatabase;
   authority?: ChannelAuthority;
+  /** The push of a new post (`channelPush.ts`); the one push service when absent. */
+  push?: ChannelPushSender;
 }
 
 interface Page<T> {
@@ -577,10 +580,12 @@ export async function createPost(
       tx,
     ),
   );
-  // An import keeps its old date and tells nobody; a new post reaches followers' devices.
+  // An import keeps its old date and tells nobody; a new post reaches followers' devices: the socket now, and a push to
+  // the devices it does not reach (on by default; `muted` turns both off).
   if (created && !request.publishedAt) {
     const followers = await listUnmutedFollowerIds(row.id, db);
     getRealtime().channelPosted(followers, { channelId: row.id, postId: post.id });
+    announceInBackground(row, post, { db, ...(deps.push ? { push: deps.push } : {}) });
   }
   const [projected] = await toPosts(row, [post], caller.accountId, db);
   return { post: projected, created };
