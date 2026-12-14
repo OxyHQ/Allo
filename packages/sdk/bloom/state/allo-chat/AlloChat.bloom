@@ -101,9 +101,11 @@ public struct AlloTransport {
     self.send = send
   }
 
-  /// Bloom's HTTP client on `apiURL`.
+  /// Bloom's HTTP client on `apiURL` (the host's: `AlloChatHost.apiURL`, `ALLO_API_URL` unless the app configures one). One
+  /// that is not an absolute URL stops here, loudly, as the chat is built: never Allo's production API in its place. Why: it
+  /// was, silently, so a misconfigured app or a test's unreachable URL asked production (OxyHQ/oxy#2678 for Oxy's client).
   public static func http(_ apiURL: String) -> AlloTransport {
-    let client = HTTPClient(baseURL: URL(string: apiURL) ?? URL(string: ALLO_API_URL)!)
+    let client = HTTPClient(baseURL: URL.parse(apiURL) ?? fatal("AlloTransport: the API URL \"\(apiURL)\" is not an absolute URL; configure a URL, or none for \(ALLO_API_URL)"))
     return AlloTransport(
       target: { path, query in alloPathOf(client.url(path, query: query).absoluteString) },
       send: { request in await alloHTTPSend(client, request) },
