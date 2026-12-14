@@ -24,8 +24,7 @@ export interface OxySessionAdapter {
 }
 
 export type StorageOp =
-  | { type: 'set'; key: string; value: Uint8Array }
-  | { type: 'delete'; key: string };
+  { type: 'set'; key: string; value: Uint8Array } | { type: 'delete'; key: string };
 
 /**
  * A byte KV with prefix scan and an atomic batch. Every value the SDK writes
