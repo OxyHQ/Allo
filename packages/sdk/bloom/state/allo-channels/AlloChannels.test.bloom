@@ -267,3 +267,11 @@ func creating() async -> [String] {
 test("creating: a handle checked first, a private channel only with the host's device, handle_taken said back") {
   #expect(await creating() == ["me,org", "invalid_handle", "private_unavailable", "club", "handle_taken", "club", "Club", "standard", "https://cloud.oxy.so/a.png", "club", "made", "channel:club|me", "conv-1", "private"])
 }
+
+test("AlloChannelsHost.http is built on the API URL it is given; only an absent one is Allo's") {
+  #expect(URL.parse(ALLO_CHANNELS_API_URL)?.host == "api.allo.you")
+  #expect(AlloChannelsHost.http(readerId: none, apiURL: "https://allo.test", authorization: { none }).readerId == none)
+  // A configured API URL that does not parse stops AlloChannelsHost.http with a fatal error, never Allo's API in its place:
+  // not testable here, it ends the process.
+  #expect(URL.parse("http://127.0.0.1:65536") == none)
+}

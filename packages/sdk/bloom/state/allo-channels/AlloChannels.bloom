@@ -310,9 +310,11 @@ public struct AlloChannelsHost {
   /// Private channels' posts; none: a private channel shows its header and follow state only.
   public var privateFeed: AlloPrivateChannelFeed? = none
 
-  /// Bloom's HTTP client on `apiURL`, each request carrying the session's `Authorization` when there is one.
+  /// Bloom's HTTP client on `apiURL`, each request carrying the session's `Authorization` when there is one. Only an absent
+  /// `apiURL` is Allo's (`ALLO_CHANNELS_API_URL`); a configured one that is not an absolute URL stops here, loudly, never Allo's
+  /// production API in its place.
   public static func http(readerId: String?, apiURL: String = ALLO_CHANNELS_API_URL, authorization: () async -> String?) -> AlloChannelsHost {
-    let client = HTTPClient(baseURL: URL(string: apiURL) ?? URL(string: ALLO_CHANNELS_API_URL)!)
+    let client = HTTPClient(baseURL: URL.parse(apiURL) ?? fatal("AlloChannelsHost: the API URL \"\(apiURL)\" is not an absolute URL; configure a URL, or none for \(ALLO_CHANNELS_API_URL)"))
     return AlloChannelsHost(readerId: readerId, send: { request in
       var authorized = client
       if let value = await authorization() {
