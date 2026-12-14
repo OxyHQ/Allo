@@ -29,6 +29,7 @@ import { createPresenceRoutes } from './presence';
 import { createStatusRoutes } from './statuses';
 import { createCallRoutes } from './calls';
 import { createChannelRoutes, type ChannelRouteDeps } from '../channels';
+import { createChannelReadRoutes } from '../channelReads';
 import { sessionOnly } from '../../middleware/firstPartyDelegation';
 
 export interface V1RouterDeps {
@@ -46,6 +47,7 @@ export function createV1Router(deps: V1RouterDeps): Router {
   // `middleware/firstPartyDelegation.ts`), and every route after `sessionOnly` takes a session alone.
   router.use(createChannelRoutes(deps.channels));
   router.use(sessionOnly);
+  router.use(createChannelReadRoutes(deps.channels));
   router.use(createManagedTeamRoutes(deps));
   router.use(createInstanceRoutes(deps));
   router.use(createDeviceRoutes(deps.devices ?? {}));

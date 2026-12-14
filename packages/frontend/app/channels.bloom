@@ -4,8 +4,9 @@ import Routes
 import Session
 import Shell
 
-/// Channels (`/channels`): AlloSDK's channels, the ones the person follows and runs and Discover, with New channel. A channel opens at
-/// `/ch/<handle>`. Signed out it is Discover, and following asks for sign-in. A root of the stack: the app's menu, no Back.
+/// Discover (`/channels`): AlloSDK's channels to find (by followers, or by a search) and New channel. The ones the person follows or
+/// runs are rows of their chats (`/`), not a list here. A channel opens at `/ch/<handle>`; signed out, following asks for sign-in.
+/// A root of the stack: the app's menu, no Back.
 struct ChannelsScreen: View {
   var body: some View {
     AlloChannelsScreen(

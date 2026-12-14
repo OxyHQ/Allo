@@ -99,7 +99,7 @@ func followedAndYours() async -> [String] {
 }
 
 test("the reader's channels: followed, and theirs from the accounts they operate") {
-  #expect(await followedAndYours() == ["GET /v1/channels?followed=1", "GET /v1/channels/admin?accounts=o1,o2", "ready", "news", "club"])
+  #expect(await followedAndYours() == ["GET /v1/channels?followed=1&limit=50", "GET /v1/channels/admin?accounts=o1,o2", "ready", "news", "club"])
 }
 
 @MainActor
@@ -387,5 +387,32 @@ test("one post on its own page, by id; a missing one fails; its reaction updates
   #expect(await onePost() == [
     "found", "missing", "failed", "❤️", "not from the API",
     "GET /v1/channels/news", "GET /v1/channels/c1/posts/p1", "GET /v1/channels/c1/posts/p404", "PUT /v1/channels/c1/posts/p1/reaction",
+  ])
+}
+
+@MainActor
+func channelsInChats() async -> [String] {
+  let wire = ChannelsWire()
+  let followedNews = channelJSON
+    .replacingOccurrences(of: "\"following\":false", with: "\"following\":true")
+    .replacingOccurrences(of: "\"admin\":false}", with: "\"admin\":false,\"unread\":4},\"lastPost\":{\"text\":\"Hi\",\"media\":null,\"publishedAt\":\"2026-12-02T10:00:00.000Z\"}")
+  let asked = privateJSON.replacingOccurrences(of: "\"url\":null", with: "\"url\":null,\"viewer\":{\"requested\":true}")
+  wire.answers["GET /v1/channels"] = "{\"items\":[\(followedNews),\(asked)],\"nextCursor\":null}"
+  wire.answers["GET /v1/channels/news"] = "{\"channel\":\(channelJSON.replacingOccurrences(of: "\"following\":false", with: "\"following\":true"))}"
+  wire.answers["PUT /v1/channels/c1/read"] = ""
+  let channels = AlloChannels(host: channelsHost(wire))
+  await channels.loadFollowed()
+  let before = channels.inChats.map { "\($0.handle) \($0.viewer.unread) \($0.lastPost?.text ?? "-")" }
+  // Opening the channel reads it (once, by its own read, which carries no newest post) and marks it read.
+  let news = (await channels.open("news"))!
+  await channels.markRead(news)
+  let after = channels.inChats.map { "\($0.handle) \($0.viewer.unread) \($0.lastPost?.text ?? "-")" }
+  return before + after + wire.asked
+}
+
+test("the chats' channels: the followed ones with their unread and newest post, never a request still waiting; opening one reads it") {
+  #expect(await channelsInChats() == [
+    "news 4 Hi", "news 0 Hi",
+    "GET /v1/channels?followed=1&limit=50", "GET /v1/channels/news", "PUT /v1/channels/c1/read",
   ])
 }

@@ -25,7 +25,8 @@ The rules it keeps:
 3. **No app-specific branches**: nothing says "if Mention". What differs between hosts is an option or a callback the
    host fills (`invitation`, `onProfile`).
 4. **A small, stable public API**. The screens and the rule:
-   - `AlloInboxScreen(chat:people:onOpen:invitation:root:leading:)`: the recent chats, New message, the device notices; `root` and
+   - `AlloInboxScreen(chat:people:onOpen:invitation:root:leading:channels:onOpenChannel:)`: the recent chats, New message, the
+     device notices, and given `channels` the channels the reader follows or runs as rows of the same list; `root` and
      `leading` for a host whose first screen it is (Allo's app: its shell's menu, no Back), as `AlloChannelsScreen` takes them.
    - `AlloDevicesList(chat:)`: the account's devices (`AlloChat.devices()`), this one marked and each other one with Remove
      (`AlloChat.removeDevice`), plain content for a host's settings page (Allo's Settings → Devices).

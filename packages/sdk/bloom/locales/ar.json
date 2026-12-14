@@ -18,7 +18,8 @@
       "empty": "لا توجد رسائل بعد",
       "emptyHint": "تظهر هنا الرسائل التي ترسلها وتستقبلها، مشفّرة من طرف إلى طرف.",
       "title": "الدردشة",
-      "new": "رسالة جديدة"
+      "new": "رسالة جديدة",
+      "channel": "قناة"
     },
     "chats": {
       "unavailable": "المحادثات غير متاحة بعد",
@@ -42,15 +43,10 @@
       "open": "فتح Allo"
     },
     "channels": {
-      "title": "القنوات",
-      "tabFollowing": "المتابَعة",
-      "tabDiscover": "استكشاف",
       "search": "البحث عن قنوات",
       "loadFailed": "تعذّر تحميل القنوات",
       "discoverEmpty": "لا توجد قنوات بعد",
       "noResults": "لم يُعثر على قنوات",
-      "followingEmpty": "لا تتابع أي قناة بعد",
-      "followingEmptyDesc": "تظهر هنا القنوات التي تتابعها. ابحث عنها في استكشاف.",
       "followers_one": "{{count}} متابع",
       "followers_other": "{{count}} متابعين",
       "follow": "متابعة",
@@ -124,7 +120,8 @@
       "editing": "تعديل المنشور",
       "share": "مشاركة القناة",
       "info": "معلومات القناة",
-      "unfollow": "إلغاء المتابعة"
+      "unfollow": "إلغاء المتابعة",
+      "discoverTitle": "اكتشف القنوات"
     },
     "devices": {
       "waiting": "بانتظار الانضمام",

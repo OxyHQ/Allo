@@ -200,6 +200,43 @@ public struct AlloInboxRow: Equatable, Identifiable {
   /// When the last message was, in milliseconds since 1970; 0 for none.
   public let lastAt: Double
   public let unread: Int
+  /// A channel's row: its handle (a press opens its conversation in the channel mode); empty for a chat.
+  public var channel: String = ""
+  /// The reader turned the channel's notifications off: its count is drawn quiet, with the muted mark.
+  public var muted: Bool = false
+}
+
+/// A channel's last line in the chats: its newest post's words (the first line), else what it holds (Photo, Video, File).
+public func alloChannelLastLine(_ channel: AlloChannel) -> String {
+  guard let post = channel.lastPost else { return "" }
+  let words = post.text.trimmed()
+  if !words.isEmpty { return words.components(separatedBy: "\n").first ?? words }
+  if post.media == "image" { return String(localized: "allo.channels.photo", defaultValue: "Photo") }
+  if post.media == "video" { return String(localized: "allo.channels.video", defaultValue: "Video") }
+  if post.media == "file" { return String(localized: "allo.channels.file", defaultValue: "File") }
+  return ""
+}
+
+/// The channels as rows of the chats: each by its name and picture, its newest post, when, how many posts are unread and whether
+/// it is muted.
+public func alloChannelInboxRows(_ list: [AlloChannel]) -> [AlloInboxRow] {
+  list.map { channel in
+    AlloInboxRow(
+      id: "channel-\(channel.id)",
+      name: channel.title,
+      picture: channel.avatarUrl ?? "",
+      lastLine: alloChannelLastLine(channel),
+      lastAt: channel.lastPost?.at ?? channel.lastPostAt,
+      unread: channel.viewer.unread,
+      channel: channel.handle,
+      muted: channel.viewer.muted,
+    )
+  }
+}
+
+/// One list of the chats, as Telegram's: the conversations and the channels together, the latest activity first.
+public func alloInboxMerged(_ chats: [AlloInboxRow], _ channels: [AlloInboxRow]) -> [AlloInboxRow] {
+  (chats + channels).sorted { $0.lastAt > $1.lastAt }
 }
 
 /// The rows of `chat`'s chats (its message requests: `requests`), the latest first, named from `names` and pictured by the
@@ -298,41 +335,63 @@ struct AlloInboxList: View {
   let rows: [AlloInboxRow]
   let onOpen: (String) -> Void
   let onRetry: () -> Void
+  /// A channel's row was chosen (its handle).
+  var onOpenChannel: (String) -> Void = { _ in }
 
-  var body: some View {
-    if view == AlloChatsView.loading {
-      AlloInboxSkeleton()
-    } else if view == AlloChatsView.unavailable {
-      AlloChatsUnavailable(onRetry: onRetry)
-    } else if rows.isEmpty {
-      EmptyState(String(localized: "allo.inbox.empty", defaultValue: "No messages yet"))
-      .description(String(localized: "allo.inbox.emptyHint", defaultValue: "Messages you send and receive show up here, end-to-end encrypted."))
-      .style(.compact)
-    } else {
-      VStack(alignment: .leading, spacing: .none) {
-        for row in rows {
-          ListItem(row.name)
-          .supporting(row.lastLine)
-          .supportingLines(1)
-          .prefix(Avatar(row.picture, { name: row.name }))
-          .trailing(
-            VStack(alignment: .trailing, spacing: .xs) {
+  /// The rows, chats and channels alike; a channel's carries the channel mark, and the muted mark when its notifications are off.
+  func list() -> View {
+    VStack(alignment: .leading, spacing: .none) {
+      for row in rows {
+        ListItem(row.name)
+        .supporting(row.lastLine)
+        .supportingLines(1)
+        .prefix(Avatar(row.picture, { name: row.name }))
+        .trailing(
+          VStack(alignment: .trailing, spacing: .xs) {
+            HStack(alignment: .center, spacing: .xxs) {
+              if !row.channel.isEmpty {
+                Icon(.megaphone).size(.xs).foreground(.muted).label(String(localized: "allo.inbox.channel", defaultValue: "Channel"))
+              }
               if row.lastAt > 0.0 {
                 Text(Date(millisecondsSince1970: row.lastAt).formatted(.abbreviated)).font(.caption1).foreground(.muted)
               }
-              if row.unread > 0 {
-                Badge("\(row.unread)")
+            }
+            HStack(alignment: .center, spacing: .xxs) {
+              if row.muted {
+                Icon(.notificationOff).size(.xs).foreground(.muted).label(String(localized: "allo.channels.muted", defaultValue: "Notifications off"))
               }
-            },
-          )
-          .label(row.name)
-          .testID("allo-chat-\(row.id)")
-          .onPress { onOpen(row.id) }
-          .id(row.id)
-        }
+              if row.unread > 0 {
+                Badge(row.unread).max(99).tint(row.muted ? .neutral : .accent)
+              }
+            }
+          },
+        )
+        .label(row.name)
+        .testID(row.channel.isEmpty ? "allo-chat-\(row.id)" : "allo-channel-row-\(row.channel)")
+        .onPress { if row.channel.isEmpty { onOpen(row.id) } else { onOpenChannel(row.channel) } }
+        .id(row.id)
       }
-      .frame(width: .full)
     }
+    .frame(width: .full)
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .sm) {
+      if view == AlloChatsView.loading && rows.isEmpty {
+        AlloInboxSkeleton()
+      } else if view == AlloChatsView.unavailable {
+        // The chats cannot be read on this device now; the channels still are.
+        AlloChatsUnavailable(onRetry: onRetry)
+        if !rows.isEmpty { list() }
+      } else if rows.isEmpty {
+        EmptyState(String(localized: "allo.inbox.empty", defaultValue: "No messages yet"))
+        .description(String(localized: "allo.inbox.emptyHint", defaultValue: "Messages you send and receive show up here, end-to-end encrypted."))
+        .style(.compact)
+      } else {
+        list()
+      }
+    }
+    .frame(width: .full)
   }
 }
 
@@ -350,6 +409,10 @@ public struct AlloInboxScreen: View {
   /// menu), as `AlloChannelsScreen` takes them.
   var root: Bool = false
   var leading: View? = none
+  /// The reader's channels, rows of the same chats (the ones they follow and the ones they run, by their newest post), and where
+  /// a channel's row goes (its handle: the host opens the conversation in its channel mode). None: the chats alone.
+  var channels: AlloChannels? = none
+  var onOpenChannel: (String) -> Void = { _ in }
 
   @State private var names = AlloInboxPeople()
   @State private var composing: Bool = false
@@ -387,6 +450,7 @@ public struct AlloInboxScreen: View {
 
   public var body: some View {
     let view = alloChatsView(chat.phase, holding: !chat.conversations.isEmpty)
+    let channelRows = channels.map { alloChannelInboxRows($0.inChats) } ?? []
     ScrollView {
       VStack(alignment: .leading, spacing: .sm) {
         AlloDeviceNotices(chat: chat)
@@ -395,9 +459,10 @@ public struct AlloInboxScreen: View {
         }
         AlloInboxList(
           view: view,
-          rows: alloInboxRows(chat, names, people),
+          rows: alloInboxMerged(view == AlloChatsView.ready ? alloInboxRows(chat, names, people) : [], channelRows),
           onOpen: onOpen,
           onRetry: { Task { let _ = await chat.start() } },
+          onOpenChannel: onOpenChannel,
         )
         if invitation && view != AlloChatsView.loading {
           AlloGetInvitation()
@@ -453,6 +518,15 @@ public struct AlloInboxScreen: View {
       await Task.cancellation
     }
     .task(id: chat.conversations.count) { await names.load(people, chat.conversations.map { $0.peer }) }
+    // The channels' rows: read when the chats open, then again each minute while they are in front (a channel's posts reach the
+    // chats by this read, not by the device's socket).
+    .task(id: channels?.host.readerId ?? "") {
+      guard let held = channels else { return }
+      while true {
+        await held.loadFollowed()
+        do { try await sleep(for: .seconds(60.0)) } catch { return }
+      }
+    }
   }
 }
 

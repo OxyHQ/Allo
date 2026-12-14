@@ -184,7 +184,11 @@ export async function putFollow(
   const existing = await findFollow(channelId, accountId, db);
   if (existing?.state === state) return;
   if (existing) {
-    await db.update(channelFollows).set({ state }).where(eq(channelFollows.id, existing.id));
+    // A request approved: the posts from before it are not unread.
+    await db
+      .update(channelFollows)
+      .set(state === 'following' ? { state, lastReadAt: sql`now()` } : { state })
+      .where(eq(channelFollows.id, existing.id));
   } else {
     await db.insert(channelFollows).values({ id: uuidv7(), channelId, accountId, state });
   }
@@ -232,6 +236,78 @@ export async function setMuted(
     )
     .returning({ id: channelFollows.id });
   return rows.length > 0;
+}
+
+/**
+ * The follower opened the channel up to `at`: its posts published until then are read. Never moves back; `false`
+ * when the account does not follow it.
+ */
+export async function markFollowRead(
+  channelId: string,
+  accountId: string,
+  at: Date,
+  db: AlloDatabaseOrTransaction,
+): Promise<boolean> {
+  const rows = await db
+    .update(channelFollows)
+    .set({
+      lastReadAt: sql`greatest(${channelFollows.lastReadAt}, ${at.toISOString()}::timestamptz)`,
+    })
+    .where(
+      and(
+        eq(channelFollows.channelId, channelId),
+        eq(channelFollows.accountId, accountId),
+        eq(channelFollows.state, 'following'),
+      ),
+    )
+    .returning({ id: channelFollows.id });
+  return rows.length > 0;
+}
+
+/**
+ * How many live posts each followed channel published after the account last opened it (`last_read_at`), by
+ * channel id; a channel with none is absent.
+ */
+export async function unreadPostCounts(
+  channelIds: readonly string[],
+  accountId: string,
+  db: AlloDatabaseOrTransaction,
+): Promise<Map<string, number>> {
+  if (channelIds.length === 0) return new Map();
+  const rows = await db
+    .select({ channelId: channelPosts.channelId, count: sql<number>`count(*)::int` })
+    .from(channelFollows)
+    .innerJoin(
+      channelPosts,
+      and(
+        eq(channelPosts.channelId, channelFollows.channelId),
+        eq(channelPosts.state, 'live'),
+        sql`${channelPosts.publishedAt} > ${channelFollows.lastReadAt}`,
+      ),
+    )
+    .where(
+      and(
+        inArray(channelFollows.channelId, [...channelIds]),
+        eq(channelFollows.accountId, accountId),
+        eq(channelFollows.state, 'following'),
+      ),
+    )
+    .groupBy(channelPosts.channelId);
+  return new Map(rows.map((row) => [row.channelId, Number(row.count)]));
+}
+
+/** Each channel's newest live post (a standard channel's; a private one holds none here), by channel id. */
+export async function newestPosts(
+  channelIds: readonly string[],
+  db: AlloDatabaseOrTransaction,
+): Promise<Map<string, ChannelPostRow>> {
+  if (channelIds.length === 0) return new Map();
+  const rows = await db
+    .selectDistinctOn([channelPosts.channelId])
+    .from(channelPosts)
+    .where(and(inArray(channelPosts.channelId, [...channelIds]), eq(channelPosts.state, 'live')))
+    .orderBy(channelPosts.channelId, desc(channelPosts.publishedAt), desc(channelPosts.id));
+  return new Map(rows.map((row) => [row.channelId, row]));
 }
 
 /** The channels an account follows or asked to, newest follow first. */

@@ -85,9 +85,10 @@ stays for the messaging platform; a private channel's posts travel through the s
 | `GET /v1/channels/:idOrHandle` | Signed in | The channel, `viewer: { following, requested, muted, admin }`; a private one shows its name to anyone with the link, its posts only to members |
 | `PATCH /v1/channels/:id` | Admin | Name, description, avatar |
 | `DELETE /v1/channels/:id` | Admin with `account:delete` (owner) or the person themself | `state = deleted`; every page 410 |
-| `GET /v1/channels?followed=1` | Signed in | The channels the reader follows (and requested), latest post first |
+| `GET /v1/channels?followed=1` | Signed in | The channels the reader follows (and requested), each with `lastPost: { text, media, publishedAt }` and `viewer.unread` (the reader's chats) |
+| `PUT /v1/channels/:id/read` | Follower | The reader opened it: its posts until now are read (`channel_follows.last_read_at`, migration `0020`); 204, a no-op for anyone else |
 | `GET /v1/channels/discover?q=&cursor=` | Signed in | Standard channels by followers, search by handle and name |
-| `GET /v1/channels/admin` | Signed in | Channels of accounts the reader operates (accounts listed by the client, checked with Oxy) |
+| `GET /v1/channels/admin` | Signed in | Channels of accounts the reader operates (accounts listed by the client, checked with Oxy), with `lastPost` and `viewer.unread: 0` |
 | `POST /v1/channels/:id/follow` | Signed in | Standard: `following`; private: `requested` (refused at the limit) |
 | `DELETE /v1/channels/:id/follow` | Signed in | Unfollow (a private one also leaves its conversation) |
 | `PUT /v1/channels/:id/mute` | Follower | `{ muted }` |
@@ -162,7 +163,13 @@ every verified device of its admins (role `admin`) and of each approved follower
   functions for Allo's API), the followed list, Discover, one channel's feed, follow, mute, react, and the admin's
   publish, edit and delete; private channels read their posts through host functions (`AlloPrivateChannelFeed`,
   the host's `AlloChat`), so the module never imports the engine and a host with no chat device builds without it.
-- **Screens** (`components/allo-channel-screens`, a folder name of its own: two folders of one name are one module): `AlloChannelsScreen` (followed + Discover).
+- **Screens** (`components/allo-channel-screens`, a folder name of its own: two folders of one name are one module): `AlloChannelsScreen` (Discover and New channel).
+- **The channels are rows of the chats** (owner, 2026-12-14, as Telegram's): the ones the reader follows or runs are in
+  the same list as their conversations (`AlloInboxScreen`, given the host's `AlloChannels`), by latest activity, with their
+  unread count (posts since `PUT /v1/channels/:id/read`, which the conversation's channel mode sends while it is open),
+  the muted mark and the channel mark. One list component, one source: the SDK merges the chats' rows and the channels'
+  (`alloInboxMerged`); there is no list or tab of followed channels. A private channel's unread count is not counted yet
+  (its posts are the engine's).
   Bloom's bases only (Button, Surface, TopToolbar, ListItem, Avatar, Skeleton, EmptyState); pure flow layout; the theme
   is the host's; no shadows; strings in the SDK's locales.
 - **One channel is the conversation** (owner, 2026-12-14, replacing `AlloChannelScreen`, `AlloChannelComposer` and

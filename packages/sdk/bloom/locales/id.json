@@ -18,7 +18,8 @@
       "empty": "Belum ada pesan",
       "emptyHint": "Pesan yang Anda kirim dan terima muncul di sini, terenkripsi end-to-end.",
       "title": "Chat",
-      "new": "Pesan baru"
+      "new": "Pesan baru",
+      "channel": "Saluran"
     },
     "chats": {
       "unavailable": "Chat belum tersedia",
@@ -42,15 +43,10 @@
       "open": "Buka Allo"
     },
     "channels": {
-      "title": "Saluran",
-      "tabFollowing": "Diikuti",
-      "tabDiscover": "Jelajahi",
       "search": "Cari saluran",
       "loadFailed": "Tidak dapat memuat saluran",
       "discoverEmpty": "Belum ada saluran",
       "noResults": "Tidak ada saluran ditemukan",
-      "followingEmpty": "Anda belum mengikuti saluran apa pun",
-      "followingEmptyDesc": "Saluran yang Anda ikuti muncul di sini. Temukan di Jelajahi.",
       "followers_one": "{{count}} pengikut",
       "followers_other": "{{count}} pengikut",
       "follow": "Ikuti",
@@ -124,7 +120,8 @@
       "editing": "Mengedit postingan",
       "share": "Bagikan saluran",
       "info": "Info saluran",
-      "unfollow": "Berhenti mengikuti"
+      "unfollow": "Berhenti mengikuti",
+      "discoverTitle": "Temukan saluran"
     },
     "devices": {
       "waiting": "Menunggu bergabung",

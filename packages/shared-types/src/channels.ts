@@ -76,8 +76,21 @@ export const channelViewerSchema = z.object({
   requested: z.boolean(),
   muted: z.boolean(),
   admin: z.boolean(),
+  /**
+   * The live posts published since the reader last opened the channel (`PUT /v1/channels/:id/read`), on the
+   * lists that are the reader's chats (`GET /v1/channels`, `GET /v1/channels/admin`); 0 for an admin.
+   */
+  unread: z.number().int().nonnegative().optional(),
 });
 export type ChannelViewer = z.infer<typeof channelViewerSchema>;
+
+/** The newest live post, as the reader's chats show a channel's row: its words and the kind of its first medium. */
+export const channelLastPostSchema = z.object({
+  text: z.string(),
+  media: z.enum(CHANNEL_MEDIA_KINDS).nullable(),
+  publishedAt: isoDateSchema,
+});
+export type ChannelLastPost = z.infer<typeof channelLastPostSchema>;
 
 export const channelSchema = z.object({
   id: idSchema,
@@ -96,6 +109,8 @@ export const channelSchema = z.object({
   /** The private channel's conversation, only to its members. */
   conversationId: conversationIdSchema.nullable().optional(),
   viewer: channelViewerSchema.optional(),
+  /** On the reader's chat lists only: the newest live post of a standard channel, `null` when there is none. */
+  lastPost: channelLastPostSchema.nullable().optional(),
 });
 export type Channel = z.infer<typeof channelSchema>;
 

@@ -47,7 +47,9 @@ import {
   listFollowedChannels,
   listUnmutedFollowerIds,
   lockChannel,
+  markFollowRead,
   myReactions,
+  newestPosts,
   putFollow,
   putReaction,
   reactionCounts,
@@ -55,6 +57,7 @@ import {
   removeReaction,
   setMuted,
   tombstoneChannelPost,
+  unreadPostCounts,
   updateChannel as updateChannelRow,
   updateChannelPost,
   type ChannelFollowRow,
@@ -230,6 +233,38 @@ async function requireAdmin(caller: ChannelCaller, row: ChannelRow, deps: Channe
     throw forbidden('Only the channel’s admins can do this');
 }
 
+/**
+ * A list that is the reader's chats (followed, administered): each channel with its newest live post and, for a
+ * channel the reader follows, how many posts came after they last opened it (an admin's own posts are never unread).
+ */
+async function asChats(
+  items: Channel[],
+  accountId: string,
+  db: AlloDatabaseOrTransaction,
+): Promise<Channel[]> {
+  const ids = items.map((item) => item.id);
+  const [unread, newest] = await Promise.all([
+    unreadPostCounts(ids, accountId, db),
+    newestPosts(ids, db),
+  ]);
+  return items.map((item) => {
+    const post = newest.get(item.id);
+    return {
+      ...item,
+      ...(item.viewer
+        ? { viewer: { ...item.viewer, unread: item.viewer.admin ? 0 : (unread.get(item.id) ?? 0) } }
+        : {}),
+      lastPost: post
+        ? {
+            text: post.text,
+            media: post.media[0]?.kind ?? null,
+            publishedAt: post.publishedAt.toISOString(),
+          }
+        : null,
+    };
+  });
+}
+
 export async function listFollowed(
   caller: ChannelCaller,
   query: { cursor?: string; limit: number },
@@ -243,7 +278,11 @@ export async function listFollowed(
   );
   const last = rows[rows.length - 1];
   return {
-    items: rows.map(({ channel, follow }) => toChannel(channel, { follow, admin: false })),
+    items: await asChats(
+      rows.map(({ channel, follow }) => toChannel(channel, { follow, admin: false })),
+      caller.accountId,
+      db,
+    ),
     nextCursor:
       rows.length === query.limit && last
         ? encodeCursor({ key: last.follow.createdAt.toISOString(), id: last.follow.id })
@@ -299,9 +338,27 @@ export async function listAdministered(
     db,
   );
   return {
-    items: rows.map((row) => toChannel(row, { follow: follows.get(row.id) ?? null, admin: true })),
+    items: await asChats(
+      rows.map((row) => toChannel(row, { follow: follows.get(row.id) ?? null, admin: true })),
+      caller.accountId,
+      db,
+    ),
     nextCursor: null,
   };
+}
+
+/**
+ * The reader opened the channel (`PUT /v1/channels/:id/read`): its posts published until now are read in their
+ * chats. Only a follower keeps a place; anyone else's open changes nothing.
+ */
+export async function markRead(
+  caller: ChannelCaller,
+  idOrHandle: string,
+  deps: ChannelDeps = {},
+): Promise<void> {
+  const db = deps.db ?? getDb();
+  const row = await resolveChannel(idOrHandle, db);
+  await markFollowRead(row.id, caller.accountId, new Date(), db);
 }
 
 // ── channel writes ──────────────────────────────────────────────────────────

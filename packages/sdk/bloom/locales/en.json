@@ -18,18 +18,14 @@
       "empty": "No messages yet",
       "emptyHint": "Messages you send and receive show up here, end-to-end encrypted.",
       "title": "Chat",
-      "new": "New message"
+      "new": "New message",
+      "channel": "Channel"
     },
     "channels": {
-      "title": "Channels",
-      "tabFollowing": "Following",
-      "tabDiscover": "Discover",
       "search": "Search channels",
       "loadFailed": "Couldn't load channels",
       "discoverEmpty": "No channels yet",
       "noResults": "No channels found",
-      "followingEmpty": "You don't follow any channel yet",
-      "followingEmptyDesc": "Channels you follow appear here. Find some in Discover.",
       "followers_one": "{{count}} follower",
       "followers_other": "{{count}} followers",
       "follow": "Follow",
@@ -103,7 +99,8 @@
       "editing": "Editing the post",
       "share": "Share channel",
       "info": "Channel info",
-      "unfollow": "Unfollow"
+      "unfollow": "Unfollow",
+      "discoverTitle": "Discover channels"
     },
     "chats": {
       "unavailable": "Chats aren't available yet",

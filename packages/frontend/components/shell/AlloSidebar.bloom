@@ -1,5 +1,5 @@
 // The menu: BloomUI's one `Sidebar` given what is Allo's own, as Gemies' and Mention's are. Its header is Allo's mark and name (the
-// chats) with the close control (the drawer's) or the collapse control (docked); its destinations Chats and Channels; its secondary
+// chats) with the close control (the drawer's) or the collapse control (docked); its destinations Chats and Discover; its secondary
 // row Settings; its foot Oxy's `ProfileButton` ("Sign in" signed out, the person and the shared account menu signed in). Calls
 // come when Allo's engine carries them (docs/allo-bloom-app.md), so there is no row for them yet.
 
@@ -78,7 +78,7 @@ public struct AlloSidebar: View {
   func items() -> [SidebarNavItem] {
     [
       sidebarItem("chats", String(localized: "tabs.chats", defaultValue: "Chats"), "chats", "/", { go(Route.chats) }),
-      sidebarItem("channels", String(localized: "tabs.channels", defaultValue: "Channels"), "channels", "/channels", { go(Route.channels) }),
+      sidebarItem("channels", String(localized: "tabs.channels", defaultValue: "Discover"), "channels", "/channels", { go(Route.channels) }),
       sidebarItem("settings", String(localized: "settings.title", defaultValue: "Settings"), "settings", none, { settings() }, secondary: true),
     ]
   }

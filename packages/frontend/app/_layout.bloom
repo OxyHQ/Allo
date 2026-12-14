@@ -1,6 +1,7 @@
 // The app's root view (a top `_layout` without `content`, as Expo's root layout), Gemies' shell: the sidebar (docked from 768, the
 // reveal drawer below it) around the stack of app/'s screens, and the settings dialog; and what the whole app does once (the Oxy
-// session, the theme). The two tabs are Chats and Channels; every other screen is a file of app/. Calls come with Allo's engine
+// session, the theme). The two tabs are Chats (conversations and channels in one list) and Discover (channels to find and make);
+// every other screen is a file of app/. Calls come with Allo's engine
 // (docs/allo-bloom-app.md), so there is no tab for them yet.
 
 import AlloApp
@@ -82,7 +83,7 @@ private struct AppStack: View {
       root: Route.chats,
       tabs: [
         Tab(route: Route.chats, title: String(localized: "tabs.chats", defaultValue: "Chats"), icon: "chat3"),
-        Tab(route: Route.channels, title: String(localized: "tabs.channels", defaultValue: "Channels"), icon: "broadcast"),
+        Tab(route: Route.channels, title: String(localized: "tabs.channels", defaultValue: "Discover"), icon: "broadcast"),
       ],
     ) { route in RouteScreen(route: route) }
     .tabBarStyle(.bare)

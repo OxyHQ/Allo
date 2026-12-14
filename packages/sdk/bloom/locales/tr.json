@@ -18,7 +18,8 @@
       "empty": "Henüz mesaj yok",
       "emptyHint": "Gönderdiğin ve aldığın mesajlar uçtan uca şifreli olarak burada görünür.",
       "title": "Sohbet",
-      "new": "Yeni mesaj"
+      "new": "Yeni mesaj",
+      "channel": "Kanal"
     },
     "chats": {
       "unavailable": "Sohbetler henüz kullanılamıyor",
@@ -42,15 +43,10 @@
       "open": "Allo'yu aç"
     },
     "channels": {
-      "title": "Kanallar",
-      "tabFollowing": "Takip edilenler",
-      "tabDiscover": "Keşfet",
       "search": "Kanal ara",
       "loadFailed": "Kanallar yüklenemedi",
       "discoverEmpty": "Henüz kanal yok",
       "noResults": "Kanal bulunamadı",
-      "followingEmpty": "Henüz hiçbir kanalı takip etmiyorsun",
-      "followingEmptyDesc": "Takip ettiğin kanallar burada görünür. Keşfet'te kanal bul.",
       "followers_one": "{{count}} takipçi",
       "followers_other": "{{count}} takipçi",
       "follow": "Takip et",
@@ -124,7 +120,8 @@
       "editing": "Gönderi düzenleniyor",
       "share": "Kanalı paylaş",
       "info": "Kanal bilgisi",
-      "unfollow": "Takibi bırak"
+      "unfollow": "Takibi bırak",
+      "discoverTitle": "Kanalları keşfet"
     },
     "devices": {
       "waiting": "Katılmayı bekliyor",

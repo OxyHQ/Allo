@@ -18,7 +18,8 @@
       "empty": "Aucun message pour l'instant",
       "emptyHint": "Les messages que vous envoyez et recevez s'affichent ici, chiffrés de bout en bout.",
       "title": "Chat",
-      "new": "Nouveau message"
+      "new": "Nouveau message",
+      "channel": "Chaîne"
     },
     "chats": {
       "unavailable": "Les discussions ne sont pas encore disponibles",
@@ -42,15 +43,10 @@
       "open": "Ouvrir Allo"
     },
     "channels": {
-      "title": "Chaînes",
-      "tabFollowing": "Abonnements",
-      "tabDiscover": "Découvrir",
       "search": "Rechercher des chaînes",
       "loadFailed": "Impossible de charger les chaînes",
       "discoverEmpty": "Aucune chaîne pour l'instant",
       "noResults": "Aucune chaîne trouvée",
-      "followingEmpty": "Vous ne suivez encore aucune chaîne",
-      "followingEmptyDesc": "Les chaînes que vous suivez s'affichent ici. Trouvez-en dans Découvrir.",
       "followers_one": "{{count}} abonné",
       "followers_other": "{{count}} abonnés",
       "follow": "Suivre",
@@ -124,7 +120,8 @@
       "editing": "Modification de la publication",
       "share": "Partager la chaîne",
       "info": "Infos de la chaîne",
-      "unfollow": "Ne plus suivre"
+      "unfollow": "Ne plus suivre",
+      "discoverTitle": "Découvrir des chaînes"
     },
     "devices": {
       "waiting": "En attente",

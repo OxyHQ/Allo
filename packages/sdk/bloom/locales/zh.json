@@ -18,7 +18,8 @@
       "empty": "还没有消息",
       "emptyHint": "你发送和接收的消息会显示在这里，并经过端到端加密。",
       "title": "聊天",
-      "new": "新消息"
+      "new": "新消息",
+      "channel": "频道"
     },
     "chats": {
       "unavailable": "聊天暂不可用",
@@ -42,15 +43,10 @@
       "open": "打开 Allo"
     },
     "channels": {
-      "title": "频道",
-      "tabFollowing": "已关注",
-      "tabDiscover": "发现",
       "search": "搜索频道",
       "loadFailed": "无法加载频道",
       "discoverEmpty": "还没有频道",
       "noResults": "未找到频道",
-      "followingEmpty": "你还没有关注任何频道",
-      "followingEmptyDesc": "你关注的频道会显示在这里。去“发现”找找看。",
       "followers_one": "{{count}} 位关注者",
       "followers_other": "{{count}} 位关注者",
       "follow": "关注",
@@ -124,7 +120,8 @@
       "editing": "正在编辑帖子",
       "share": "分享频道",
       "info": "频道信息",
-      "unfollow": "取消关注"
+      "unfollow": "取消关注",
+      "discoverTitle": "发现频道"
     },
     "devices": {
       "waiting": "等待加入",

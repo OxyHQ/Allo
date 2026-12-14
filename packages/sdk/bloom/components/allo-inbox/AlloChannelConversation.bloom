@@ -222,6 +222,10 @@ struct AlloChannelConversation: View {
     .task(id: "\(found?.id ?? "")|\(found?.viewer.following ?? false)") {
       if let channel = channels.channel(handle) { await channels.loadFeed(channel) }
     }
+    // The channel open in front: its posts are read in the reader's chats, again as new ones arrive.
+    .task(id: "\(found?.id ?? "")|\(found?.viewer.following ?? false)|\(found.map { channels.posts($0).count } ?? 0)") {
+      if let channel = channels.channel(handle) { await channels.markRead(channel) }
+    }
     // A link or a notification opened the channel at one post: it is read on its own when the feed's first page does not hold it.
     .task(id: "\(found?.id ?? "")|\(focus)") {
       if focus.isEmpty { return }
