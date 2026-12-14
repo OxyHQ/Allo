@@ -301,6 +301,31 @@ export async function listUnmutedFollowerIds(
   return rows.map((row) => row.accountId);
 }
 
+/**
+ * Followers who muted a private channel, by its conversation: their devices still receive its messages, but no push
+ * (the delivery worker treats them as it treats a message request).
+ */
+export async function listMutedChannelMembers(
+  conversationIds: readonly string[],
+  db: AlloDatabaseOrTransaction,
+): Promise<{ conversationId: string; accountId: string }[]> {
+  if (conversationIds.length === 0) return [];
+  const rows = await db
+    .select({ conversationId: channels.conversationId, accountId: channelFollows.accountId })
+    .from(channelFollows)
+    .innerJoin(channels, eq(channels.id, channelFollows.channelId))
+    .where(
+      and(
+        inArray(channels.conversationId, [...conversationIds]),
+        eq(channelFollows.state, 'following'),
+        eq(channelFollows.muted, true),
+      ),
+    );
+  return rows.flatMap((row) =>
+    row.conversationId ? [{ conversationId: row.conversationId, accountId: row.accountId }] : [],
+  );
+}
+
 // ── posts ───────────────────────────────────────────────────────────────────
 
 export interface InsertChannelPostInput {
