@@ -21,7 +21,7 @@
 // - **Receiving**: the sync stream (`GET /v1/sync`), opened in order and acked; the socket (`/v1`, its handshake signed by
 //   the device on every connect) nudges it and says when a device of the account appeared.
 // - **Private channels** (ADR 0004, 5): a `channel` conversation whose group holds every verified device of its admins and
-//   of each approved follower. An admin creates it (`createChannel`), publishes (`publish`) and writes Oxy's admins into it
+//   of each approved follower. An admin creates it (`createChannel`), publishes (`publishPost`) and writes Oxy's admins into it
 //   (`syncChannelAdmins`); an approved follower's device joins by itself (`joinChannel`); anyone in it reacts (`react`).
 //   The engine refuses a follower's post and drops one that arrives anyway. Channels stay out of `conversations` (the
 //   inbox): they are `channels`.
@@ -1100,7 +1100,7 @@ public final class AlloChat {
     guard let conversation = self.record.conversations.first(where: { $0.id == conversationId }) else {
       return AlloSendOutcome.failed("not_found")
     }
-    // A private channel's conversation takes no reply: its admins publish (`publish(_:inChannel:)`), its followers react.
+    // A private channel's conversation takes no reply: its admins publish (`publishPost(_:inChannel:)`), its followers react.
     if !conversation.channelId.isEmpty {
       return AlloSendOutcome.failed("forbidden")
     }
@@ -1191,7 +1191,7 @@ public final class AlloChat {
   }
 
   /// A post in a private channel (an admin's device): `.sent`, or `.failed("forbidden")` when this account is no admin.
-  public func publish(_ text: String, inChannel conversationId: String) async -> AlloSendOutcome {
+  public func publishPost(_ text: String, inChannel conversationId: String) async -> AlloSendOutcome {
     guard let conversation = self.record.conversations.first(where: { $0.id == conversationId && !$0.channelId.isEmpty }) else {
       return AlloSendOutcome.failed("not_found")
     }

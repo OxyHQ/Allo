@@ -583,11 +583,11 @@ func privateChannel() async -> [String] {
   }
   await alice.sync()
   // Alice posts; Bob reads it and reacts; Bob's own post is refused by his engine.
-  out.append(outcomeName(await alice.publish("primer post", inChannel: conversationId)))
+  out.append(outcomeName(await alice.publishPost("primer post", inChannel: conversationId)))
   await bob.sync()
   let post = bob.thread(conversationId).first
   out.append("\(post?.sender ?? "-"):\(post?.text ?? "-")")
-  out.append(outcomeName(await bob.publish("hola", inChannel: conversationId)))
+  out.append(outcomeName(await bob.publishPost("hola", inChannel: conversationId)))
   // Nor by the chats' messaging path: a channel's conversation takes no reply, from a follower or anyone.
   out.append(outcomeName(await bob.reply("hola", in: conversationId)))
   out.append(outcomeName(await bob.react("👍", to: post?.id ?? "", inChannel: conversationId)))
@@ -601,7 +601,7 @@ func privateChannel() async -> [String] {
   await bob.sync()
   out.append("\((await bob.channelAdmins(conversationId))?.admin ?? false)")
   server.conversations[0].admins.append("bob")
-  out.append(outcomeName(await bob.publish("ahora sí", inChannel: conversationId)))
+  out.append(outcomeName(await bob.publishPost("ahora sí", inChannel: conversationId)))
   await alice.sync()
   out.append(alice.thread(conversationId).map { $0.text }.joined("|"))
   return out

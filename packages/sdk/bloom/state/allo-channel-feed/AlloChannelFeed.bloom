@@ -75,7 +75,7 @@ public func alloPrivateChannelFeed(_ chat: AlloChat) -> AlloPrivateChannelFeed {
     },
     publish: { channel, text in
       guard let conversation = await chat.channelConversation(channel.id) else { return false }
-      return await chat.publish(text, inChannel: conversation.id) == AlloSendOutcome.sent
+      return await chat.publishPost(text, inChannel: conversation.id) == AlloSendOutcome.sent
     },
     react: { channel, post, emoji in
       guard let conversation = await chat.channelConversation(channel.id), let ask = alloPrivateReaction(post, emoji) else { return false }

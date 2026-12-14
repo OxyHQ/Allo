@@ -149,7 +149,7 @@ every verified device of its admins (role `admin`) and of each approved follower
   an external commit (a follower's own join or resync) may not change the admins. A follower's device therefore never
   commits a key update of its own: its leaves are refreshed by admins' commits. The dropped-message count lives in
   memory (`channelInfo.dropped`), not in the saved state. AlloSDK's `AlloChat` has `createChannel`, `joinChannel`,
-  `publish(_:inChannel:)`, `react`, `reactions(to:inChannel:)`, `channelAdmins` and `syncChannelAdmins` (the host calls
+  `publishPost(_:inChannel:)`, `react`, `reactions(to:inChannel:)`, `channelAdmins` and `syncChannelAdmins` (the host calls
   it with Oxy's answer before an admin publishes); private channels are `chat.channels`, never in the inbox's
   `conversations`.
 - **GroupInfo size**: `GROUP_INFO_MAX_BYTES` (256 KiB) holds a tree of roughly 600 leaves, so a `channel`
