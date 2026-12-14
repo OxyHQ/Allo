@@ -72,7 +72,10 @@ Links are kept in the text and detected by the client; the server never fetches 
 ## 3. API (`/v1/channels`, the Oxy session; public reads under `/public/channels`, no session)
 
 Standard channels need no device: a signed-in reader with no chat device (the web before its device registers) follows
-and reads them. The instance signature
+and reads them. Every route takes the reader's Oxy session alone, except three that also take an Oxy first-party
+service acting for a person (oxy ADR 0066 `actingFor`, verified by Oxy; the admin check then runs on that person):
+`GET /v1/channels/:id`, `POST /v1/channels` and `POST /v1/channels/:id/posts`, the ones the move of Mention's channel
+(§8) calls. The instance signature
 stays for the messaging platform; a private channel's posts travel through the signed conversation routes.
 
 | Route | Who | What |
@@ -203,7 +206,10 @@ separate go, after he has checked the channel in Allo. Three passes, each its ow
 1. **Plan** (`--mode=plan`, the default): read the channel account's posts (oldest first; replies, boosts and deleted
    posts excluded) and say what each becomes (text, links, media to re-link or copy) and what is skipped and why.
    Nothing is written anywhere.
-2. **Apply** (`--mode=apply --confirm=moveChannelToAllo --allo-api-url=…`; approved 2026-12-14): find or create the
+2. **Apply** (`--mode=apply --confirm=moveChannelToAllo --allo-api-url=…`; approved 2026-12-14). Mention's backend
+   calls Allo as itself, acting for the operating person (oxy ADR 0066 `actingFor`: Mention declares Allo, `write`,
+   in oxy's first-party registry, oxy#2690); no person's session is handed over (`ALLO_OPERATOR_TOKEN` is gone).
+   Find or create the
    Allo channel, then for each post `POST /v1/channels/:id/posts` with `sourceRef = mention:<postId>` and `publishedAt`
    = its original date. A rerun answers the same posts (200). Media already on Oxy Cloud is re-linked by URL; anything
    else is copied to Oxy storage first. Each success is a row of Mention's `channel_moves` (migration `0198`, `pre`:
