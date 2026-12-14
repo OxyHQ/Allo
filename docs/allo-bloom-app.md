@@ -42,8 +42,12 @@ Siguen la arquitectura de la app Expo donde tiene sentido:
    `DELETE /v1/instances/:id`, en AlloSDK para cualquier anfitrión); privacidad (estado en línea y bloqueados, `/api/profile`);
    CI (`bloom check`, `bloom test`, compilación Kotlin de Android), despliegue web en el Worker de allo.you detrás de un
    interruptor (`vars.BLOOM_WEB_DEPLOY`) y release Android `bloom-native` solo a mano. La app Expo se borra.
-2. **Notificaciones**: el registro push de un dispositivo Bloom (`PUT /v1/instances/me/push`, que el backend ya entrega) y su
-   página de ajustes. Hoy ningún dispositivo Bloom se registra para push, así que no hay página: sería una promesa vacía.
+2. **Notificaciones** (hecho, 2026-12-14): en Android, con la sesión iniciada y el dispositivo listo, la app pide el permiso del
+   sistema una vez y da su token a Allo (`AlloChat.registerPush`, `PUT /v1/instances/me/push`, firmado por el dispositivo), otra vez
+   con cada token nuevo y con cada cuenta (`state/allo-push`). Llegan el «New message» genérico de los chats y las publicaciones
+   nuevas de los canales (ADR 0004 §3, activadas por defecto; cada canal se apaga con «Silenciar notificaciones»). Tocar una abre
+   su publicación (`/ch/<handle>/<postId>`) o su conversación (`/c/<id>`). Sin página de ajustes propia: el interruptor es el de
+   cada canal. La web y iOS aún no tienen token.
 3. **Chats secretos** (solo móvil, ligados al dispositivo, con temporizador): un tipo de conversación del motor con solo este
    dispositivo y los del otro, y la caducidad de los mensajes. Toca MLS y las claves, así que espera un ADR aprobado por el dueño
    (AGENTS.md: preguntar antes de cambiar el transporte, MLS o las claves). Sin interfaz falsa mientras tanto.

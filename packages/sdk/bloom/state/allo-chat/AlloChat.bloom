@@ -58,8 +58,7 @@ public struct AlloChatHost {
   /// This app's public Oxy client id (`oxy_dk_…`): what an Android device with no assertion registers as (ADR 0003, B6).
   public var clientId: String = ""
   /// Whether this device takes the person's chat notifications (ADR 0003, 5.2's `notify`): an app beside an installed Allo says
-  /// false (`alloChatNotifiesHere()`), so they come only from Allo. No device registers for chat push yet; the push registration
-  /// reads this when it lands.
+  /// false (`alloChatNotifiesHere()`), so they come only from Allo; `registerPush` gives no token from such a device.
   public var notify: Bool = true
   /// Tells `person` (an Oxy account id) that someone wrote to them while they have no chat device yet: the host's own
   /// notification ("<name> sent you a message", Mention's). Never the text. None: nobody is told until they open Allo.
@@ -726,6 +725,29 @@ public final class AlloChat {
       if id == self.deviceId {
         await self.forgetDevice()
       }
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /// Gives Allo this device's push token (`PUT /v1/instances/me/push`, signed by the device), so its chats' generic "New
+  /// message" and its channels' posts reach it while the app is closed (ADR 0003 5.2, ADR 0004 §3). Only a device that takes
+  /// the person's notifications (`notify`), only once it can chat, and only for a service Allo delivers through (`fcm`,
+  /// `apns`). False when it was not given.
+  public func registerPush(service: String, token: String) async -> Bool {
+    if !self.host.notify || token.isEmpty || (service != "fcm" && service != "apns") {
+      return false
+    }
+    if !(await self.start()) {
+      return false
+    }
+    do {
+      let _ = try await self.signed(
+        "PUT",
+        "/v1/instances/me/push",
+        body: jsonObject(["provider": JSONValue.encode(service), "token": JSONValue.encode(token)]),
+      )
       return true
     } catch {
       return false
