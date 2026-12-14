@@ -86,10 +86,10 @@ jobs:
           container="$(jq -r '.containerDefinitions[0].name' <<<"$definition_json")"
           echo "live task definition: $task_definition"
 
-          args=("--target-database=allo" "--mode=$MODE")
-          [[ "$MODE" != apply ]] || args+=("--expect=$EXPECT")
-          overrides="$(jq -nc --arg name "$container" --args '{containerOverrides:[{name:$name,
-            command:(["bun","run","--cwd","packages/backend","db:device-repair"] + $ARGS.positional)}]}' "${args[@]}")"
+          # The script's flags built inside jq: as `--args` positionals, jq would read `--mode=…` as its own option.
+          overrides="$(jq -nc --arg name "$container" --arg mode "$MODE" --arg expect "$EXPECT" '{containerOverrides:[{name:$name,
+            command:(["bun","run","--cwd","packages/backend","db:device-repair","--target-database=allo","--mode=\($mode)"]
+              + (if $mode == "apply" then ["--expect=\($expect)"] else [] end))}]}')"
           strategy="$(jq -c '.capacityProviderStrategy // []' <<<"$service_json")"
           if [[ "$strategy" != "[]" ]]; then
             placement=(--capacity-provider-strategy "$strategy")
