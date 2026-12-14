@@ -1,0 +1,77 @@
+// The device's push notifications (Bloom's `Notifications`: Android's FCM; the web and iOS have no token yet, so nothing below sends
+// anything there). Once the person is signed in and this installation can chat, its token is given to Allo
+// (`AlloChat.registerPush`, `PUT /v1/instances/me/push`), again for each new token the platform hands out and for each account the
+// device switches to: the chats' generic "New message" (ADR 0003 5.2) and a channel's new posts (ADR 0004 §3, on by default, off per
+// channel) reach it. A tapped notification opens what it is about (`alloPushTarget`).
+
+import AlloChat
+
+/// Where a tapped notification leads.
+public enum AlloPushTarget: Equatable {
+  /// A channel's post: `/ch/<handle>/<postId>`.
+  case channelPost(handle: String, postId: String)
+  /// A conversation: `/c/<id>`.
+  case conversation(id: String)
+  /// Nothing to open: the app as it is.
+  case nothing
+}
+
+/// What a tapped notification's data opens: a channel post (`kind: channel_post`, its handle and post), else the conversation a
+/// "New message" names, else nothing.
+public func alloPushTarget(_ data: [String: String]) -> AlloPushTarget {
+  let handle = data["handle"] ?? ""
+  let postId = data["postId"] ?? ""
+  if data["kind"] == "channel_post" && !handle.isEmpty && !postId.isEmpty {
+    return AlloPushTarget.channelPost(handle: handle, postId: postId)
+  }
+  let conversation = data["conversationId"] ?? ""
+  if !conversation.isEmpty {
+    return AlloPushTarget.conversation(id: conversation)
+  }
+  return AlloPushTarget.nothing
+}
+
+/// The waits, in seconds, before each try of a token's registration: at once, then twice more, longer each time.
+public let ALLO_PUSH_RETRIES: [Double] = [0, 3, 15]
+
+/// This device's registration: which account Allo holds its token for.
+@MainActor
+public final class AlloPush {
+  public static let shared = AlloPush()
+
+  /// `account|token` Allo holds, as far as this app knows.
+  private var held: String? = none
+
+  public init() {}
+
+  /// Keeps this device's token given to Allo for `account`'s device of the chats; asks for the permission to show notifications the
+  /// first time (the system's own prompt; nothing where it was answered). Returns the call that stops following new tokens.
+  public func follow(_ chat: AlloChat, account: String) async -> () -> Void {
+    if await Permissions.status(.notifications) == .undetermined {
+      let _ = await Permissions.request(.notifications)
+    }
+    if let now = await Notifications.pushToken() {
+      await register(chat, account: account, token: now)
+    }
+    return Notifications.onPushTokenChange { next in
+      Task { await AlloPush.shared.register(chat, account: account, token: next) }
+    }
+  }
+
+  /// Gives `token` to Allo for `account`, unless it already holds it; a refused or failed try is made again (`ALLO_PUSH_RETRIES`).
+  public func register(_ chat: AlloChat, account: String, token: PushToken) async {
+    let key = "\(account)|\(token.value)"
+    for wait in ALLO_PUSH_RETRIES {
+      if held == key { return }
+      do {
+        if wait > 0 { try await sleep(for: .seconds(wait)) }
+      } catch {
+        return
+      }
+      if await chat.registerPush(service: token.service.rawValue, token: token.value) {
+        held = key
+        return
+      }
+    }
+  }
+}

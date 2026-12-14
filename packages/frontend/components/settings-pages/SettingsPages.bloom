@@ -3,8 +3,9 @@
 // log out), Chats (the upload quality of a chat's photos and videos; Original is Allo Plus's), Plus (Allo Plus: its paywall,
 // `/plus`, and the person's subscription, OxyServices' `PlusSettings`), Devices (AlloSDK's list of the account's devices, each other
 // one with Remove), Privacy (online status, and Blocked).
-// Notifications come with the push registration of a Bloom device, and Backup with the engine's history backup
-// (docs/allo-bloom-app.md): a page for them now would be a promise the app does not keep.
+// Notifications have no page: a phone registers for push by itself (`state/allo-push`) and each channel's switch is on the channel
+// (ADR 0004 §3). Backup comes with the engine's history backup (docs/allo-bloom-app.md): a page for it now would be a promise
+// the app does not keep.
 
 import AlloApp
 import AlloChatSettings

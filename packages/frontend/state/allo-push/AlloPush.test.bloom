@@ -1,0 +1,8 @@
+import AlloPush
+
+test("a tapped channel post opens its page, a new message its conversation, anything else nothing") {
+  #expect(alloPushTarget(["kind": "channel_post", "channelId": "c1", "handle": "news", "postId": "p1", "url": "https://allo.you/ch/news/p1"]) == AlloPushTarget.channelPost(handle: "news", postId: "p1"))
+  #expect(alloPushTarget(["conversationId": "v1", "eventId": "e1"]) == AlloPushTarget.conversation(id: "v1"))
+  #expect(alloPushTarget(["kind": "channel_post", "handle": "news"]) == AlloPushTarget.nothing)
+  #expect(alloPushTarget([:]) == AlloPushTarget.nothing)
+}

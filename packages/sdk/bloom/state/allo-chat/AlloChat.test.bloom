@@ -88,6 +88,8 @@ final class FakeAllo {
   /// "Who can message you", by account (`/api/profile/settings`), and the Requests count `/api/chat-privacy/requests` says.
   var whoCanMessage: [String: String] = [:]
   var waitingCount = 0
+  /// Each device's push token, as `PUT /v1/instances/me/push` gave it (`provider:token`).
+  var pushTokens: [String: String] = [:]
 
   init() {
     for id in ["a-mention", "a-allo", "b-allo", "a-new"] {
@@ -158,6 +160,13 @@ final class FakeAllo {
       }
       let setting = self.whoCanMessage[account] ?? "everyone"
       return reply(200, jsonObject(["data": jsonObject(["privacy": jsonObject(["whoCanMessage": String.encode(setting)])])]))
+    }
+    if path == "/v1/instances/me/push" && request.method == "PUT" {
+      if me.isEmpty {
+        return fail(401, "instance_required")
+      }
+      self.pushTokens[me] = "\(request.body?["provider"]?.string ?? ""):\(request.body?["token"]?.string ?? "")"
+      return AlloReply(status: 204, text: "")
     }
     if path == "/v1/devices" {
       let clientId = request.body?["clientId"]?.string ?? ""
@@ -914,4 +923,21 @@ test("AlloTransport is built on the API URL it is given; only an absent one is A
   // A configured API URL that does not parse (`http://127.0.0.1:65536`) stops AlloTransport.http with a fatal error, never
   // Allo's API in its place: not testable here, it ends the process.
   #expect(URL.parse("http://127.0.0.1:65536") == none)
+}
+
+@MainActor
+func pushRegistration() async -> [String] {
+  let server = FakeAllo()
+  let allo = chat(server, "bob", "b-allo", store: "test.chat.push.bob")
+  var quiet = AlloChatHost(accountId: "alice", apiURL: "https://allo.test", platform: "android", deviceName: "Mention en Pixel", authorization: { "Bearer token-alice" }, appAssertion: { "assertion-a-mention" })
+  quiet.notify = false
+  let mention = AlloChat(host: quiet, transport: server.transport, store: KeyValueStore(name: "test.chat.push.alice"), fixedKey: seed("a-mention"))
+  let given = await allo.registerPush(service: "fcm", token: "tok-1")
+  let wrongService = await allo.registerPush(service: "webpush", token: "tok-2")
+  let notHere = await mention.registerPush(service: "fcm", token: "tok-3")
+  return ["\(given) \(wrongService) \(notHere)", server.pushTokens["b-allo"] ?? "-", server.pushTokens["a-mention"] ?? "-", "registered \(server.registrations)"]
+}
+
+test("a device gives Allo its push token once it can chat; never one that takes no notifications, never for a service Allo does not use") {
+  #expect(await pushRegistration() == ["true false false", "fcm:tok-1", "-", "registered 1"])
 }

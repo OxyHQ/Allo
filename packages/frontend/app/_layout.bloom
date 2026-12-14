@@ -3,6 +3,9 @@
 // session, the theme). The two tabs are Chats and Channels; every other screen is a file of app/. Calls come with Allo's engine
 // (docs/allo-bloom-app.md), so there is no tab for them yet.
 
+import AlloApp
+import AlloLinks
+import AlloPush
 import Navigation
 import OxyAccountSheet
 import Routes
@@ -46,6 +49,21 @@ struct RootLayout: View {
     }
     // The cold boot of the Oxy session: the app's own credential, else the device's. It never signs in by itself.
     .task { await session.start() }
+    // On a phone, once the person is signed in and this installation can chat, its push token goes to Allo (AlloPush): new
+    // messages and channel posts reach it. The web has no push yet.
+    .task(id: session.accountId ?? "") {
+      // `registerPush` starts the device first (the chats' own start, once), so the token goes only from a device that can chat.
+      guard let account = session.accountId, ALLO_DEVICE_PLATFORM != "web", let chat = AlloApp.shared.chat() else { return }
+      let stop = await AlloPush.shared.follow(chat, account: account)
+      defer { stop() }
+      await Task.cancellation
+    }
+    // A tapped notification opens what it is about: a channel's post, or the conversation of a new message.
+    .task(id: session.accountId ?? "") {
+      let stop = Notifications.onOpen { data in openPush(alloPushTarget(data)) }
+      defer { stop() }
+      await Task.cancellation
+    }
     // The folded sidebar is kept between launches.
     .onChange(of: sidebarState.collapsed) {
       _, folded in
@@ -67,5 +85,17 @@ private struct AppStack: View {
       ],
     ) { route in RouteScreen(route: route) }
     .tabBarStyle(.bare)
+  }
+}
+
+/// Opens what a tapped notification is about.
+private func openPush(_ target: AlloPushTarget) {
+  switch target {
+  case .channelPost(let handle, let postId):
+    push(Route.channelPost(handle: handle, postId: postId))
+  case .conversation(let id):
+    push(Route.conversation(id: id))
+  case .nothing:
+    break
   }
 }
