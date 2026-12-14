@@ -224,13 +224,30 @@ func privateFeed() async -> [String] {
   let channels = AlloChannels(host: host)
   let club = (await channels.open("club"))!
   await channels.loadFeed(club)
-  let _ = await channels.publish(club, text: "hi", media: [])
+  // A follower: the device never seals a post of theirs, it only reacts.
+  let posted = await channels.publish(club, text: "hi", media: [])
   let _ = await channels.react(club, channels.posts(club)[0], "👍")
-  return [channels.canRead(club) ? "reads" : "locked"] + channels.posts(club).map { $0.text } + published + wire.asked
+  return [channels.canRead(club) ? "reads" : "locked", posted ? "posted" : "not posted"] + channels.posts(club).map { $0.text } + published + wire.asked
 }
 
-test("a private channel's posts come from the host's device, never from the API") {
-  #expect(await privateFeed() == ["reads", "sealed", "synced", "hi", "e1👍", "GET /v1/channels/club"])
+test("a private channel's posts come from the host's device, never from the API; a follower only reacts") {
+  #expect(await privateFeed() == ["reads", "not posted", "sealed", "synced", "e1👍", "GET /v1/channels/club"])
+}
+
+@MainActor
+func followerPublishes() async -> [String] {
+  let wire = ChannelsWire()
+  let following = channelJSON.replacingOccurrences(of: "\"following\":false", with: "\"following\":true")
+  wire.answers["GET /v1/channels/news"] = "{\"channel\":\(following)}"
+  wire.answers["POST /v1/channels/c1/posts"] = "{\"post\":{\"id\":\"p9\",\"text\":\"x\"}}"
+  let channels = AlloChannels(host: channelsHost(wire))
+  let channel = (await channels.open("news"))!
+  let posted = await channels.publish(channel, text: "a follower writes", media: [])
+  return [posted ? "posted" : "not posted", channel.viewer.admin ? "admin" : "follower"] + wire.asked
+}
+
+test("a follower has no way to publish: nothing is sent, only the owner and its admins post") {
+  #expect(await followerPublishes() == ["not posted", "follower", "GET /v1/channels/news"])
 }
 
 @MainActor

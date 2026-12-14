@@ -63,7 +63,6 @@
       "video": "Vidéo",
       "file": "Fichier",
       "photo": "Photo",
-      "compose": "Nouvelle publication",
       "composePlaceholder": "Écrivez à vos abonnés…",
       "editPlaceholder": "Modifier la publication",
       "addMedia": "Ajouter des photos ou des vidéos",
@@ -99,12 +98,8 @@
         "privateFailed": "Impossible de préparer la chaîne privée sur cet appareil. Réessayez.",
         "submit": "Créer la chaîne"
       },
-      "openPost": "Ouvrir la publication",
       "notificationsOn": "Activer les notifications",
       "notificationsOff": "Désactiver les notifications",
-      "post": "Publication",
-      "postNotFound": "Publication introuvable",
-      "postNotFoundDesc": "Elle a peut-être été supprimée, ou son lien est erroné.",
       "settings": {
         "title": "Paramètres de la chaîne",
         "delete": "Supprimer la chaîne",
@@ -120,7 +115,16 @@
         "failed": "Impossible de charger les demandes",
         "empty": "Aucune demande",
         "emptyDesc": "Les personnes qui demandent à suivre cette chaîne apparaissent ici."
-      }
+      },
+      "earlier": "Publications précédentes",
+      "linkCopied": "Lien copié",
+      "reactedWith": "Réaction %{emoji}",
+      "attached_one": "{{count}} photo ou vidéo",
+      "attached_other": "{{count}} photos ou vidéos",
+      "editing": "Modification de la publication",
+      "share": "Partager la chaîne",
+      "info": "Infos de la chaîne",
+      "unfollow": "Ne plus suivre"
     },
     "devices": {
       "waiting": "En attente",

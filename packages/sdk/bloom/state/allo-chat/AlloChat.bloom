@@ -1100,6 +1100,10 @@ public final class AlloChat {
     guard let conversation = self.record.conversations.first(where: { $0.id == conversationId }) else {
       return AlloSendOutcome.failed("not_found")
     }
+    // A private channel's conversation takes no reply: its admins publish (`publish(_:inChannel:)`), its followers react.
+    if !conversation.channelId.isEmpty {
+      return AlloSendOutcome.failed("forbidden")
+    }
     return await self.send(text, to: conversation.peer)
   }
 

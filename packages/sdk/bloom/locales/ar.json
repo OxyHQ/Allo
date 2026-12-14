@@ -63,7 +63,6 @@
       "video": "فيديو",
       "file": "ملف",
       "photo": "صورة",
-      "compose": "منشور جديد",
       "composePlaceholder": "اكتب لمتابعيك…",
       "editPlaceholder": "تعديل المنشور",
       "addMedia": "إضافة صور أو فيديوهات",
@@ -99,12 +98,8 @@
         "privateFailed": "تعذر إعداد القناة الخاصة على هذا الجهاز. حاول مرة أخرى.",
         "submit": "إنشاء القناة"
       },
-      "openPost": "فتح المنشور",
       "notificationsOn": "تشغيل الإشعارات",
       "notificationsOff": "إيقاف الإشعارات",
-      "post": "منشور",
-      "postNotFound": "لم يُعثر على المنشور",
-      "postNotFoundDesc": "ربما حُذف، أو أن الرابط غير صحيح.",
       "settings": {
         "title": "إعدادات القناة",
         "delete": "حذف القناة",
@@ -120,7 +115,16 @@
         "failed": "تعذّر تحميل الطلبات",
         "empty": "لا توجد طلبات",
         "emptyDesc": "يظهر هنا من يطلبون متابعة هذه القناة."
-      }
+      },
+      "earlier": "منشورات سابقة",
+      "linkCopied": "تم نسخ الرابط",
+      "reactedWith": "تفاعلت بـ %{emoji}",
+      "attached_one": "{{count}} صورة أو فيديو",
+      "attached_other": "{{count}} صور أو فيديوهات",
+      "editing": "تعديل المنشور",
+      "share": "مشاركة القناة",
+      "info": "معلومات القناة",
+      "unfollow": "إلغاء المتابعة"
     },
     "devices": {
       "waiting": "بانتظار الانضمام",

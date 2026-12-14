@@ -42,7 +42,6 @@
       "video": "Vídeo",
       "file": "Archivo",
       "photo": "Foto",
-      "compose": "Nueva publicación",
       "composePlaceholder": "Escribe a tus seguidores…",
       "editPlaceholder": "Edita la publicación",
       "addMedia": "Añadir fotos o vídeos",
@@ -78,12 +77,8 @@
         "submit": "Crear canal",
         "title": "Nuevo canal"
       },
-      "openPost": "Abrir publicación",
       "notificationsOn": "Activar notificaciones",
       "notificationsOff": "Silenciar notificaciones",
-      "post": "Publicación",
-      "postNotFound": "Publicación no encontrada",
-      "postNotFoundDesc": "Puede que se haya borrado o que el enlace esté mal.",
       "settings": {
         "title": "Ajustes del canal",
         "delete": "Eliminar canal",
@@ -99,7 +94,16 @@
         "failed": "No se pudieron cargar las solicitudes",
         "empty": "No hay solicitudes",
         "emptyDesc": "Aquí aparecen las personas que piden seguir este canal."
-      }
+      },
+      "earlier": "Publicaciones anteriores",
+      "linkCopied": "Enlace copiado",
+      "reactedWith": "Reaccionaste con %{emoji}",
+      "attached_one": "{{count}} foto o vídeo",
+      "attached_other": "{{count}} fotos o vídeos",
+      "editing": "Editando la publicación",
+      "share": "Compartir canal",
+      "info": "Info. del canal",
+      "unfollow": "Dejar de seguir"
     },
     "chats": {
       "unavailable": "Los chats aún no están disponibles",

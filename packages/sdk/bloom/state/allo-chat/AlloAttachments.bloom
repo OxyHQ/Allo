@@ -252,6 +252,10 @@ extension AlloChat {
     guard let held = self.record.conversations.first(where: { $0.id == conversationId }) else {
       return AlloSendOutcome.failed("not_found")
     }
+    // A private channel's conversation takes no attachment from the chats' bar: its admins publish, its followers react.
+    if !held.channelId.isEmpty {
+      return AlloSendOutcome.failed("forbidden")
+    }
     if !(await self.start()) {
       return AlloSendOutcome.unavailable
     }

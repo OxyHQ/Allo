@@ -635,7 +635,8 @@ public final class AlloChannels {
     return feedOf(channel).posts.first(where: { $0.id == postId })
   }
 
-  /// Reads one post for its own page (where a post's time and a push open). False when there is none to show.
+  /// Reads one post on its own: the one a link or a notification opened the channel's conversation at, when the feed's pages do not
+  /// hold it. False when there is none to show.
   public func openPost(_ channel: AlloChannel, _ postId: String) async -> Bool {
     if channel.isPrivate { return false }
     if post(channel, postId) == none { singlePhase[postId] = AlloChannelsPhase.loading }
@@ -679,10 +680,13 @@ public final class AlloChannels {
 
   // MARK: Admins
 
-  /// Publishes a post (admins). False when it failed.
+  /// Publishes a post: only the channel's owner and the admins it added. A follower's never leaves the device (nothing is sent),
+  /// and the server checks again (`POST /v1/channels/:id/posts` takes an admin only; a private channel's engine seals a
+  /// follower's reactions only). False when it failed.
   public func publish(_ channel: AlloChannel, text: String, media: [AlloChannelMedia]) async -> Bool {
     let words = text.trimmed()
     if words.isEmpty && media.isEmpty { return false }
+    if !channel.viewer.admin { return false }
     if channel.isPrivate {
       guard let source = host.privateFeed else { return false }
       return await source.publish(channel, words)

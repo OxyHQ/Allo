@@ -1,0 +1,648 @@
+// The conversation's channel mode (ADR 0004 §6): a channel is the same screen as a chat, as WhatsApp's channels are. Its posts are
+// the thread's messages, drawn by the chats' own pieces (`AlloThread`'s lines and day labels, BloomUI's `ThreadBubble` with its
+// reactions, the long press's menu, `ImageMessage` and the media viewer); its toolbar is the chat's, the channel's picture over its
+// name and its followers, and a press on it opens the channel's info (what it is about, Share, its notifications, Follow, and for its
+// admins its settings and a private channel's follow requests, the sheets of `AlloChannelScreens`).
+//
+// Only the bar differs, and only by who reads: the channel's owner and the admins it added get the messaging bar's composer to publish
+// (`AlloChannels.publish`, which the server checks again: `POST /v1/channels/:id/posts` takes an admin only); everyone else gets the
+// channel's state there, Following with its notifications or Follow, and never a composer. A standard channel has no conversation in
+// the engine: its posts come from Allo's API (`/v1/channels/:id/posts`, `/public/…` signed out), and this mode hands them to the thread
+// as its messages. A private channel's come from the host's device (`AlloPrivateChannelFeed`).
+
+import AlloChannels
+import AlloChannelScreens
+import Conversation
+
+/// A channel's posts as the thread's stamps, oldest first: every post is the channel's own, one sender, so they run as one person's
+/// messages between the day labels.
+public func alloChannelStamps(_ posts: [AlloChannelPost], channelId: String) -> [AlloThreadStamp] {
+  posts.sorted { $0.publishedAt < $1.publishedAt }.map { AlloThreadStamp(id: $0.id, sender: channelId, at: $0.publishedAt) }
+}
+
+/// The posts the thread draws: the feed's, and the one a link opened at when the feed's pages do not hold it yet (`openPost`).
+public func alloChannelThreadPosts(_ feed: [AlloChannelPost], focused: AlloChannelPost?) -> [AlloChannelPost] {
+  guard let post = focused, post.state == "live" else { return feed }
+  if feed.contains(where: { $0.id == post.id }) { return feed }
+  return feed + [post]
+}
+
+/// A post's reactions as the bubble's pills: each emoji with how many chose it ("👍 12"), the most chosen first.
+public func alloChannelReactionPills(_ post: AlloChannelPost) -> [String] {
+  post.reactions.filter { $0.count > 0 }.sorted { $0.count > $1.count }.map { "\($0.emoji) \($0.count.compact(rounding: .towardZero, locale: ""))" }
+}
+
+/// The emoji of a pill (`alloChannelReactionPills`).
+public func alloChannelPillEmoji(_ pill: String) -> String {
+  pill.components(separatedBy: " ").first ?? pill
+}
+
+/// What a press on an emoji does to the reader's reaction: the one they chose already takes it back, any other replaces it.
+public func alloChannelNextReaction(_ post: AlloChannelPost, _ emoji: String) -> String? {
+  post.myReaction == emoji ? none : emoji
+}
+
+/// Whether the reader gets the composer: the channel's owner and its admins, while it is live. Never a follower.
+public func alloChannelComposes(_ channel: AlloChannel) -> Bool {
+  channel.viewer.admin && channel.state == "live"
+}
+
+/// A channel's address on the web (its page at allo.you), and a post's.
+public func alloChannelAddress(_ channel: AlloChannel, postId: String = "") -> String {
+  let base = channel.url ?? "\(ALLO_CHANNELS_WEB_URL)/\(percentEncoded(channel.handle))"
+  return postId.isEmpty ? base : "\(base)/\(percentEncoded(postId))"
+}
+
+/// Hands a channel's (or a post's) link to the system's share sheet, and says so where it was copied instead.
+func alloShareChannel(_ channel: AlloChannel, postId: String = "") {
+  Task {
+    let outcome = await share(url: alloChannelAddress(channel, postId: postId), title: channel.title, text: none)
+    if outcome == ShareOutcome.copied {
+      toast(String(localized: "allo.channels.linkCopied", defaultValue: "Link copied"))
+    }
+  }
+}
+
+/// The conversation in its channel mode: the channel's toolbar, its posts as the thread, and its bar; the skeleton while it opens,
+/// "not found", and a private channel's lock in the thread for a reader who is not in it.
+struct AlloChannelConversation: View {
+  let channels: AlloChannels
+  let handle: String
+  var focus: String = ""
+  var onSignIn: () -> Void = {}
+  var onDeleted: () -> Void = {}
+
+  /// The channel's info sheet: `info`, `settings`, `requests`, or "" for none.
+  @State private var sheet: String = ""
+  /// The post an admin is rewriting in the composer.
+  @State private var editing: AlloChannelPost? = none
+
+  func toolbar(_ found: AlloChannel?) -> View {
+    guard let channel = found else {
+      return alloConversationTitle("", picture: none, pictured: false, opens: false, onTitle: {})
+    }
+    return alloConversationTitle(
+      channel.title,
+      subtitle: alloFollowerLine(channel.followerCount),
+      picture: channel.avatarUrl,
+      pictured: true,
+      opens: true,
+      onTitle: { sheet = "info" },
+    )
+  }
+
+  func posts(_ channel: AlloChannel) -> [AlloChannelPost] {
+    if !channels.canRead(channel) || channel.state != "live" { return [] }
+    let focused = focus.isEmpty ? none : channels.post(channel, focus)
+    return alloChannelThreadPosts(channels.posts(channel), focused: focused)
+  }
+
+  func history(_ channel: AlloChannel) -> ConversationHistory {
+    let feed = channels.feedOf(channel)
+    return ConversationHistory(
+      more: !channel.isPrivate && feed.cursor != none && feed.phase == AlloChannelsPhase.ready,
+      loading: feed.loadingMore,
+      label: String(localized: "allo.channels.earlier", defaultValue: "Earlier posts"),
+      onLoad: { Task { await channels.loadMore(channel) } },
+    )
+  }
+
+  /// What stands over the first post: why there is none (deleted, private, failed, none yet), or the skeleton while they load.
+  func notice(_ channel: AlloChannel) -> View {
+    VStack(alignment: .center, spacing: .none) {
+      if channel.state == "deleted" {
+        EmptyState(String(localized: "allo.channels.deleted", defaultValue: "This channel was deleted")).style(.compact)
+      } else if !channels.canRead(channel) {
+        EmptyState(String(localized: "allo.channels.privateTitle", defaultValue: "This channel is private"))
+        .icon(.lock)
+        .description(
+          channel.viewer.requested
+            ? String(localized: "allo.channels.requestedDesc", defaultValue: "Your request was sent. You'll see its posts once an admin approves it.")
+            : String(localized: "allo.channels.privateDesc", defaultValue: "Its posts are end-to-end encrypted. Ask to follow, and an admin approves."),
+        )
+        .style(.compact)
+      } else if channels.feedOf(channel).phase == AlloChannelsPhase.failed {
+        EmptyState(String(localized: "allo.channels.feedFailed", defaultValue: "Couldn't load posts"))
+        .style(.compact)
+        .action(Button(String.common(.retry)).onPress { Task { await channels.loadFeed(channel) } })
+      } else if !channel.isPrivate && channels.feedOf(channel).phase != AlloChannelsPhase.ready {
+        ConversationSkeleton()
+      } else if posts(channel).isEmpty {
+        EmptyState(String(localized: "allo.channels.noPosts", defaultValue: "No posts yet")).style(.compact)
+      }
+    }
+    .frame(width: .full)
+  }
+
+  func live(_ channel: AlloChannel) -> View {
+    let shown = posts(channel)
+    let lines = alloThreadLinesOf(alloChannelStamps(shown, channelId: channel.id), me: channel.viewer.admin ? channel.id : "")
+    return AlloConversationFrame(
+      toolbar: toolbar(channel),
+      bar: AlloChannelBar(
+        channels: channels,
+        channel: channel,
+        editing: editing,
+        onEditDone: { editing = none },
+        onSignIn: onSignIn,
+        onInfo: { sheet = "info" },
+      ),
+      thread: {
+        AlloThread(
+          lines: lines,
+          row: { line in
+            AlloChannelThreadRow(
+              channels: channels,
+              channel: channel,
+              line: line,
+              posts: shown,
+              focus: focus,
+              onSignIn: onSignIn,
+              onEdit: { post in editing = post },
+            )
+          },
+          header: { notice(channel) },
+          history: history(channel),
+        )
+      },
+    )
+  }
+
+  /// Before the channel is open: the skeleton, or "not found" with Try again.
+  func waiting() -> View {
+    ScrollView {
+      if channels.openPhase[handle.lowercased()] == AlloChannelsPhase.failed {
+        EmptyState(String(localized: "allo.channels.notFound", defaultValue: "Channel not found"))
+        .description(String(localized: "allo.channels.notFoundDesc", defaultValue: "It may be private, or its link may be wrong."))
+        .action(Button(String.common(.retry)).onPress { Task { let _ = await channels.open(handle) } })
+      } else {
+        ConversationSkeleton()
+      }
+    }
+    .frame(width: .full)
+    .topToolbar(toolbar(none))
+  }
+
+  func content() -> View {
+    if let channel = channels.channel(handle) {
+      return live(channel)
+    }
+    return waiting()
+  }
+
+  var body: some View {
+    let found = channels.channel(handle)
+    content()
+    .sheet(
+      sheet != "" && found != none,
+      {
+        BottomSheet {
+          if let channel = found {
+            AlloChannelInfo(
+              channels: channels,
+              channel: channel,
+              page: sheet,
+              onPage: { next in sheet = next },
+              onSignIn: {
+                sheet = ""
+                onSignIn()
+              },
+              onDeleted: {
+                sheet = ""
+                onDeleted()
+              },
+            )
+          }
+        }
+        .label(String(localized: "allo.channels.info", defaultValue: "Channel info"))
+      },
+      { onDismiss: { sheet = "" } },
+    )
+    .task(id: "\(handle)|\(channels.host.readerId ?? "")") { let _ = await channels.open(handle) }
+    .task(id: "\(found?.id ?? "")|\(found?.viewer.following ?? false)") {
+      if let channel = channels.channel(handle) { await channels.loadFeed(channel) }
+    }
+    // A link or a notification opened the channel at one post: it is read on its own when the feed's first page does not hold it.
+    .task(id: "\(found?.id ?? "")|\(focus)") {
+      if focus.isEmpty { return }
+      if let channel = channels.channel(handle), channels.post(channel, focus) == none {
+        let _ = await channels.openPost(channel, focus)
+      }
+    }
+  }
+}
+
+/// One line of a channel's thread: a day's label, or a post.
+struct AlloChannelThreadRow: View {
+  let channels: AlloChannels
+  let channel: AlloChannel
+  let line: AlloThreadLine
+  let posts: [AlloChannelPost]
+  let focus: String
+  let onSignIn: () -> Void
+  let onEdit: (AlloChannelPost) -> Void
+
+  var body: some View {
+    if line.index < 0 {
+      ChatTranscript(label: line.day)
+    } else if let post = posts.first(where: { $0.id == line.id }) {
+      AlloChannelPostRow(channels: channels, channel: channel, post: post, line: line, highlighted: post.id == focus, onSignIn: onSignIn, onEdit: onEdit)
+    }
+  }
+}
+
+/// A post as a message of the thread: its bubble (the channel's, at the start; an admin's own, at the end, as a chat's own messages),
+/// its reactions under it with their counts (a press takes the reader's back or makes it theirs), and the long press's menu: the quick
+/// reactions, Copy, Share, and for an admin Edit and Delete. Its photos open in the media viewer.
+struct AlloChannelPostRow: View {
+  let channels: AlloChannels
+  let channel: AlloChannel
+  let post: AlloChannelPost
+  let line: AlloThreadLine
+  let highlighted: Bool
+  let onSignIn: () -> Void
+  let onEdit: (AlloChannelPost) -> Void
+
+  @State private var viewing: Bool = false
+
+  func react(_ emoji: String) {
+    if !channels.signedIn {
+      onSignIn()
+      return
+    }
+    let next = alloChannelNextReaction(post, emoji)
+    Task { let _ = await channels.react(channel, post, next) }
+  }
+
+  func photos() -> [AlloChannelMedia] { post.media.filter { $0.kind == "image" } }
+
+  func extra() -> View {
+    Group {
+      if !channel.isPrivate {
+        Item(String.common(.share)).icon(.share).onPress { alloShareChannel(channel, postId: post.id) }
+      }
+      if alloChannelComposes(channel) && !channel.isPrivate {
+        Item(String.common(.edit)).icon(.pencil).onPress { onEdit(post) }
+        Item(String.common(.delete)).icon(.deleteBin).destructive().onPress { Task { let _ = await channels.delete(channel, post) } }
+      }
+    }
+  }
+
+  var body: some View {
+    let mine = channel.viewer.admin
+    VStack(alignment: mine ? .trailing : .leading, spacing: .none) {
+      ConversationTurnMenu(
+        words: ConversationMenuWords(quick: String(localized: "allo.channels.react", defaultValue: "React"), reply: "", copy: String.common(.copy), select: ""),
+        content: {
+          ThreadBubble(
+            mine: mine,
+            plain: false,
+            continues: line.continues,
+            followsAuthor: false,
+            selecting: false,
+            touch: false,
+            highlighted: highlighted,
+            quoteSender: "",
+            quotePreview: "",
+            reactions: alloChannelReactionPills(post),
+            content: { AlloChannelPostWords(post: post) },
+            actions: none,
+            selectionControl: { Text("") },
+            onPressQuote: {},
+            onPressBubble: { if !photos().isEmpty { viewing = true } },
+            onReact: { pill in react(alloChannelPillEmoji(pill)) },
+            reactionLabel: String(localized: "allo.channels.reactedWith", defaultValue: "Reacted with %{emoji}"),
+            words: post.media.isEmpty && !post.edited ? post.text : "",
+            endsRun: line.endsRun,
+            afterSeparator: line.afterSeparator,
+          )
+        },
+        onReact: { emoji in react(emoji) },
+        onCopy: { Task { await Pasteboard.general.setString(post.text) } },
+        extra: { extra() },
+      )
+    }
+    .frame(width: .full)
+    .testID("allo-channel-post-\(post.id)")
+    .fullScreenCover(
+      $viewing,
+      Gallery(photos().map { GalleryMedia(uri: $0.url, alt: $0.alt, aspectRatio: alloChannelMediumRatio($0), shareUrl: channel.isPrivate ? none : alloChannelAddress(channel, postId: post.id)) }),
+    )
+  }
+}
+
+/// A medium's width over height, 1 when it is not known.
+public func alloChannelMediumRatio(_ medium: AlloChannelMedia) -> Double {
+  let width = medium.width ?? 0.0
+  let height = medium.height ?? 0.0
+  return width > 0.0 && height > 0.0 ? width / height : 1.0
+}
+
+/// What a post's bubble holds: its photos (as a chat's), its videos and files (opened at their address), its words and their links,
+/// and "Edited" under them when it was rewritten.
+struct AlloChannelPostWords: View {
+  let post: AlloChannelPost
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .xs) {
+      for medium in post.media {
+        if medium.kind == "image" {
+          ImageMessage(medium.url, alloChannelMediumRatio(medium))
+          .label(medium.alt ?? String(localized: "allo.channels.photo", defaultValue: "Photo"))
+          .id(medium.url)
+        } else if medium.kind == "video" {
+          Button(Icon(.play), Text(String(localized: "allo.channels.video", defaultValue: "Video")))
+          .style(.subtle)
+          .size(.sm)
+          .link(medium.url)
+          .id(medium.url)
+        } else {
+          Button(Icon(.attachment), Text(String(localized: "allo.channels.file", defaultValue: "File")))
+          .style(.subtle)
+          .size(.sm)
+          .link(medium.url)
+          .id(medium.url)
+        }
+      }
+      if !post.text.isEmpty {
+        Text(post.text).font(.body)
+      }
+      for link in alloChannelLinks(post.text) {
+        Text(link).font(.body).lineLimit(1).link(link).id(link)
+      }
+      if post.edited {
+        Text(String(localized: "allo.channels.edited", defaultValue: "Edited")).font(.caption2).foreground(.muted)
+      }
+    }
+  }
+}
+
+/// The channel's bar. Its owner and admins: the messaging bar's composer, with the "+" for photos and videos, to publish (or to
+/// rewrite the post Edit opened in it). Everyone else: its state, Following with its notifications (a press on Following opens the
+/// channel's info, where Unfollow is), or Follow (Ask to follow, Requested for a private one); signed out, Follow asks for sign-in.
+struct AlloChannelBar: View {
+  let channels: AlloChannels
+  let channel: AlloChannel
+  let editing: AlloChannelPost?
+  let onEditDone: () -> Void
+  let onSignIn: () -> Void
+  let onInfo: () -> Void
+
+  @State private var draft: String = ""
+  @State private var media: [AlloChannelMedia] = []
+  @State private var busy: Bool = false
+  @State private var failed: Bool = false
+  @State private var picking: Bool = false
+
+  func submit() {
+    if busy || !alloChannelComposes(channel) { return }
+    if draft.trimmed().isEmpty && media.isEmpty { return }
+    busy = true
+    failed = false
+    Task {
+      var done = false
+      if let post = editing {
+        done = await channels.edit(channel, post, text: draft)
+      } else {
+        done = await channels.publish(channel, text: draft, media: media)
+      }
+      busy = false
+      if done {
+        draft = ""
+        media = []
+        onEditDone()
+      } else {
+        failed = true
+      }
+    }
+  }
+
+  func picked(_ more: [AlloChannelMedia]) {
+    picking = false
+    media = Array((media + more).prefix(ALLO_CHANNEL_MEDIA_MAX))
+  }
+
+  func follow() {
+    if !channels.signedIn {
+      onSignIn()
+      return
+    }
+    busy = true
+    Task {
+      let _ = await channels.setFollowing(channel, !(channel.viewer.following || channel.viewer.requested))
+      busy = false
+    }
+  }
+
+  func notice() -> String? {
+    if failed { return channels.notice ?? String(localized: "allo.channels.failed", defaultValue: "Something went wrong. Try again.") }
+    if !media.isEmpty {
+      return String(
+        localized: "allo.channels.attached",
+        count: media.count,
+        args: ["count": "\(media.count)"],
+        defaultValue: media.count == 1 ? "{count} photo or video" : "{count} photos or videos",
+      )
+    }
+    return none
+  }
+
+  func mediaActions() -> (() -> View)? {
+    if media.isEmpty { return none }
+    return {
+      HStack(alignment: .center, spacing: .xs) {
+        Button(String.common(.remove)).style(.plain).size(.sm).onPress { media = [] }
+        Button(String(localized: "allo.channels.publish", defaultValue: "Publish")).size(.sm).loading(busy).testID("allo-channel-publish").onPress { submit() }
+      }
+    }
+  }
+
+  func addButton() -> some View {
+    Button(Icon(.add))
+    .shape(.circle)
+    .style(.subtle)
+    .tint(.neutral)
+    .label(String(localized: "allo.channels.addMedia", defaultValue: "Add photos or videos"))
+    .onPress { picking = true }
+  }
+
+  func field() -> some View {
+    let placeholder = editing == none
+      ? String(localized: "allo.channels.composePlaceholder", defaultValue: "Write to your followers…")
+      : String(localized: "allo.channels.editPlaceholder", defaultValue: "Edit the post")
+    if editing == none && channels.host.media != none && !channel.isPrivate {
+      Composer($draft, { layout: "chat", placeholder: placeholder, maxLines: 6, busy: busy, leading: addButton(), onSubmit: { _ in submit() } })
+    } else {
+      Composer($draft, { layout: "chat", placeholder: placeholder, maxLines: 6, busy: busy, onSubmit: { _ in submit() } })
+    }
+  }
+
+  func composer() -> View {
+    ConversationBar(
+      notice: notice(),
+      noticeFails: failed,
+      noticeAction: mediaActions(),
+      reply: editing.map { ConversationReply(title: String(localized: "allo.channels.editing", defaultValue: "Editing the post"), text: $0.text) },
+      cancelReplyLabel: String.common(.cancel),
+      onCancelReply: {
+        draft = ""
+        onEditDone()
+      },
+      composer: { field() },
+    )
+    .sheet(
+      picking && channels.host.media != none,
+      {
+        BottomSheet {
+          if let picker = channels.host.media {
+            picker.view("post", { more in picked(more) }, { picking = false })
+          }
+        }
+        .label(String(localized: "allo.channels.addMedia", defaultValue: "Add photos or videos"))
+      },
+      { onDismiss: { picking = false } },
+    )
+  }
+
+  func state() -> View {
+    ConversationBar(
+      composer: {
+        HStack(alignment: .center, spacing: .sm) {
+          if channel.viewer.following {
+            Button(Icon(.check), Text(alloFollowLabel(channel)))
+            .style(.subtle)
+            .tint(.neutral)
+            .testID("allo-channel-following")
+            .onPress { onInfo() }
+            .frame(width: .full)
+            Button(Icon(channel.viewer.muted ? .notificationOff : .notification))
+            .style(.subtle)
+            .tint(.neutral)
+            .iconOnly()
+            .pressed(channel.viewer.muted)
+            .label(channel.viewer.muted
+              ? String(localized: "allo.channels.notificationsOn", defaultValue: "Turn on notifications")
+              : String(localized: "allo.channels.notificationsOff", defaultValue: "Turn off notifications"))
+            .testID("allo-channel-mute")
+            .onPress { Task { let _ = await channels.setMuted(channel, !channel.viewer.muted) } }
+          } else {
+            Button(alloFollowLabel(channel))
+            .style(channel.viewer.requested ? .subtle : .solid)
+            .tint(channel.viewer.requested ? .neutral : .accent)
+            .loading(busy)
+            .testID("allo-channel-follow")
+            .onPress { follow() }
+            .frame(width: .full)
+          }
+        }
+        .padding(.bottom, .sm)
+        .frame(width: .full)
+      },
+    )
+  }
+
+  var body: some View {
+    VStack(alignment: .center, spacing: .none) {
+      if alloChannelComposes(channel) {
+        composer()
+      } else if channel.state == "live" {
+        state()
+      }
+    }
+    .frame(width: .full)
+    // Edit puts the post's words in the composer.
+    .task(id: editing?.id ?? "") { if let post = editing { draft = post.text } }
+  }
+}
+
+/// The channel's info, in a sheet from its toolbar: its picture, name, followers and what it is about; Share, its notifications and
+/// Follow; and for its admins its settings (`AlloChannelSettingsForm`) and a private channel's follow requests
+/// (`AlloChannelRequestsList`), each a page of the sheet.
+struct AlloChannelInfo: View {
+  let channels: AlloChannels
+  let channel: AlloChannel
+  /// `info`, `settings` or `requests`.
+  let page: String
+  let onPage: (String) -> Void
+  let onSignIn: () -> Void
+  let onDeleted: () -> Void
+
+  func overview() -> View {
+    ScrollView {
+      VStack(alignment: .center, spacing: .md) {
+        Avatar(channel.avatarUrl, { name: channel.title }).size(.xl)
+        VStack(alignment: .center, spacing: .xxs) {
+          HStack(alignment: .center, spacing: .xs) {
+            Text(channel.title).font(.title3).weight(.semibold).lineLimit(2)
+            if channel.isPrivate { Icon(.lock).size(.sm).foreground(.muted) }
+          }
+          Text("@\(channel.handle) · " + alloFollowerLine(channel.followerCount)).font(.body2).foreground(.muted).lineLimit(1)
+        }
+        if !channel.description.isEmpty {
+          Text(channel.description).font(.body).selectable().frame(width: .full)
+        }
+        VStack(alignment: .leading, spacing: .none) {
+          if !channel.isPrivate {
+            ListItem(String(localized: "allo.channels.share", defaultValue: "Share channel"))
+            .prefix(Icon(.share))
+            .testID("allo-channel-share")
+            .onPress { alloShareChannel(channel) }
+          }
+          if channel.viewer.following {
+            ListItem(channel.viewer.muted
+              ? String(localized: "allo.channels.notificationsOn", defaultValue: "Turn on notifications")
+              : String(localized: "allo.channels.notificationsOff", defaultValue: "Turn off notifications"))
+            .prefix(Icon(channel.viewer.muted ? .notification : .notificationOff))
+            .onPress { Task { let _ = await channels.setMuted(channel, !channel.viewer.muted) } }
+          }
+          if alloChannelComposes(channel) {
+            ListItem(String(localized: "allo.channels.settings.title", defaultValue: "Channel settings"))
+            .prefix(Icon(.settings))
+            .testID("allo-channel-settings")
+            .onPress { onPage("settings") }
+            if channel.isPrivate {
+              ListItem(String(localized: "allo.channels.requests.title", defaultValue: "Follow requests"))
+              .prefix(Icon(.userAdd))
+              .testID("allo-channel-requests")
+              .onPress { onPage("requests") }
+            }
+          } else if channel.state == "live" {
+            if channel.viewer.following || channel.viewer.requested {
+              ListItem(String(localized: "allo.channels.unfollow", defaultValue: "Unfollow"))
+              .prefix(Icon(.userUnfollow))
+              .testID("allo-channel-unfollow")
+              .onPress { Task { let _ = await channels.setFollowing(channel, false) } }
+            } else {
+              ListItem(alloFollowLabel(channel))
+              .prefix(Icon(.userAdd))
+              .onPress {
+                if !channels.signedIn {
+                  onSignIn()
+                } else {
+                  Task { let _ = await channels.setFollowing(channel, true) }
+                }
+              }
+            }
+          }
+        }
+        .frame(width: .full)
+      }
+      .padding(.md)
+      .frame(width: .full)
+    }
+    .topToolbar(TopToolbar(String(localized: "allo.channels.info", defaultValue: "Channel info")).navigationBarBackButtonHidden(true))
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if page == "settings" && alloChannelComposes(channel) {
+        AlloChannelSettingsForm(channels: channels, channel: channel, onDone: { onPage("info") }, onDeleted: onDeleted)
+      } else if page == "requests" && alloChannelComposes(channel) {
+        AlloChannelRequestsList(channels: channels, channel: channel)
+      } else {
+        overview()
+      }
+    }
+    .frame(width: .full)
+  }
+}

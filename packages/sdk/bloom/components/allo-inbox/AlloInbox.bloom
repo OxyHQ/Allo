@@ -1,5 +1,6 @@
 // Allo's chats as complete screens, the same in every app that shows them (Mention now, Allo's own Bloom app later; ADR 0003,
-// 5.1): the recent chats (`AlloInboxScreen`) and one conversation (`AlloConversationScreen`), each with its Bloom TopToolbar,
+// 5.1): the recent chats (`AlloInboxScreen`) and one conversation (`AlloConversation`: a chat, or in its channel mode a channel,
+// whose posts are its messages, ADR 0004 §6; `AlloConversationScreen` is its chat mode), each with its Bloom TopToolbar,
 // its states (the skeleton while the device starts, the empty chats, "not available yet" with Try again) and the notice of a
 // device that started using the person's chats (OK, Remove). They sit over the host's `AlloChat` (the device; every key stays in
 // Allo's engine) and know no route: the host hands in its navigation as callbacks (open a conversation, a person) and its
@@ -12,6 +13,8 @@
 // under these screens. The views that draw are fed plain values (`AlloInboxRow`, the messages), so a screen is its state's
 // picture and its tests read the state.
 
+import AlloChannels
+import AlloChannelScreens
 import AlloChat
 import AlloLinks
 import AlloShare
@@ -113,10 +116,29 @@ public struct AlloThreadLine: Equatable, Identifiable {
   public var afterSeparator: Bool = false
 }
 
+/// What the thread's lines need of a message, whatever it is (a chat's message, a channel's post): its id, who sent it and when
+/// (milliseconds since 1970).
+public struct AlloThreadStamp: Equatable {
+  public let id: String
+  public let sender: String
+  public let at: Double
+
+  public init(id: String, sender: String, at: Double) {
+    self.id = id
+    self.sender = sender
+    self.at = at
+  }
+}
+
+/// A chat's thread lines (`alloThreadStamps`).
+public func alloThreadLines(_ messages: [AlloMessage], me: String, today: String, yesterday: String, now: Date = Date.now) -> [AlloThreadLine] {
+  alloThreadStamps(messages.map { AlloThreadStamp(id: $0.id, sender: $0.sender, at: $0.at) }, me: me, today: today, yesterday: yesterday, now: now)
+}
+
 /// The thread's lines: a label where a day starts or an hour of silence passed (the day and the time, as Gemies' bubble threads date
 /// theirs), then each message, one bubble each, continuing its sender's run (theirs, a few minutes apart at most) unless a label stands
-/// between them.
-public func alloThreadLines(_ messages: [AlloMessage], me: String, today: String, yesterday: String, now: Date = Date.now) -> [AlloThreadLine] {
+/// between them. A chat's messages and a channel's posts are drawn by the same lines.
+public func alloThreadStamps(_ messages: [AlloThreadStamp], me: String, today: String, yesterday: String, now: Date = Date.now) -> [AlloThreadLine] {
   var dated: [DatedThreadMessage] = []
   for message in messages {
     dated.append(DatedThreadMessage(id: message.id, createdAt: Date(millisecondsSince1970: message.at).iso8601))
@@ -434,28 +456,50 @@ public struct AlloInboxScreen: View {
   }
 }
 
-/// A conversation's messages on BloomUI's conversation (`ConversationLines`, `ThreadBubble`): the reader's at the end, the other
-/// person's at the start, a label where a day starts, the newest in view.
+/// The thread's day labels in the reader's words.
+public func alloThreadLinesOf(_ stamps: [AlloThreadStamp], me: String) -> [AlloThreadLine] {
+  alloThreadStamps(
+    stamps,
+    me: me,
+    today: String(localized: "allo.thread.today", defaultValue: "Today"),
+    yesterday: String(localized: "allo.thread.yesterday", defaultValue: "Yesterday"),
+  )
+}
+
+/// A conversation's thread on BloomUI's conversation (`ConversationLines`, `ThreadBubble`): the reader's at the end, the others' at
+/// the start, a label where a day starts, the newest in view. The lines are a chat's messages or a channel's posts; `row` draws one.
 struct AlloThread: View {
-  let chat: AlloChat
-  let messages: [AlloMessage]
-  let me: String
+  let lines: [AlloThreadLine]
+  let row: (AlloThreadLine) -> View
   /// Over the first line, in the list (the device notices): the list stays the screen's root and its scroll, which starts at the end.
   var header: (() -> View)? = none
+  /// The earlier pages (a channel's older posts).
+  var history: ConversationHistory = ConversationHistory()
 
   var body: some View {
-    let lines = alloThreadLines(
-      messages,
-      me: me,
-      today: String(localized: "allo.thread.today", defaultValue: "Today"),
-      yesterday: String(localized: "allo.thread.yesterday", defaultValue: "Yesterday"),
-    )
     ConversationLines(
       ids: lines.map { $0.id },
-      line: { at in AlloThreadRow(chat: chat, line: lines[at], messages: messages, me: me) },
+      line: { at in row(lines[at]) },
+      history: history,
       newMessagesLabel: String(localized: "allo.thread.newMessages", defaultValue: "New messages"),
       header: header,
     )
+  }
+}
+
+/// The one conversation screen's frame, a chat's and a channel's: the thread as the screen's root and its scroll, the toolbar over it
+/// and the bar under it (the messaging bar; a channel's composer for its admins, or its Follow and notifications for the others).
+struct AlloConversationFrame: View {
+  let toolbar: View
+  let bar: View
+  let thread: () -> View
+
+  var body: some View {
+    thread()
+    .frame(width: .full)
+    .grow()
+    .topToolbar(toolbar)
+    .bottomToolbar(bar, { placement: "overlay", scrollEdge: "none", keyboard: "follow" })
   }
 }
 
@@ -799,9 +843,59 @@ struct AlloMessageBar: View {
   }
 }
 
+/// What a conversation is with: a chat on the device (`AlloChat`; a conversation's id, or a person's Oxy account id), or a channel
+/// (`AlloChannels`, by its handle), whose posts are its messages, as WhatsApp's channels are.
+public enum AlloConversationMode {
+  case chat(AlloChat, AlloPeople, String)
+  case channel(AlloChannels, String)
+}
+
+/// The conversation, Allo's one screen for a chat and for a channel (`mode`): who or what it is in the toolbar (a press opens them),
+/// the thread of messages (a channel's posts), and the bar under it. A chat's bar is the messaging bar; a channel's is the composer
+/// for its owner and admins, and for everyone else its state (Following, with its notifications, or Follow), never a composer.
+public struct AlloConversation: View {
+  let mode: AlloConversationMode
+  /// A chat: the other person's profile (none: the toolbar opens nothing), Block on a request, and the conversation gone from here.
+  var onProfile: ((AlloRecipient) -> Void)? = none
+  var block: ((String) async -> Bool)? = none
+  var onClosed: (() -> Void)? = none
+  /// A channel: the post a link or a notification opened it at (highlighted), sign-in for a reader who is out, and the channel
+  /// deleted from its settings (the host leaves the screen).
+  var focus: String = ""
+  var onSignIn: () -> Void = {}
+  var onDeleted: () -> Void = {}
+
+  public var body: some View {
+    content()
+  }
+
+  func content() -> View {
+    switch mode {
+    case .chat(let chat, let people, let conversationId):
+      return AlloChatConversation(chat: chat, people: people, conversationId: conversationId, onProfile: onProfile, block: block, onClosed: onClosed)
+    case .channel(let channels, let handle):
+      return AlloChannelConversation(channels: channels, handle: handle, focus: focus, onSignIn: onSignIn, onDeleted: onDeleted)
+    }
+  }
+}
+
+/// One chat, the conversation in its chat mode (`AlloConversation`): what Mention places at its chat's route.
+public struct AlloConversationScreen: View {
+  let chat: AlloChat
+  let people: AlloPeople
+  let conversationId: String
+  var onProfile: ((AlloRecipient) -> Void)? = none
+  var block: ((String) async -> Bool)? = none
+  var onClosed: (() -> Void)? = none
+
+  public var body: some View {
+    AlloConversation(mode: AlloConversationMode.chat(chat, people, conversationId), onProfile: onProfile, block: block, onClosed: onClosed)
+  }
+}
+
 /// One conversation, a screen: the other person in the toolbar (a press opens them, when the host can), the device notices,
 /// the messages and the messaging bar under them; the skeleton while the device starts, "not available yet" when it cannot.
-public struct AlloConversationScreen: View {
+struct AlloChatConversation: View {
   let chat: AlloChat
   let people: AlloPeople
   /// A conversation's id, or (as Allo's `/c/:id` takes it) a person's Oxy account id: their conversation when there is
@@ -818,7 +912,7 @@ public struct AlloConversationScreen: View {
   /// The id read as a person (`names.load`), once the read answered.
   @State private var lookedUp: String = ""
 
-  public var body: some View {
+  var body: some View {
     // A waiting conversation whose messages were delivered meanwhile is the person's conversation now.
     let held = chat.conversation(named: conversationId)
     let shown = held?.id ?? conversationId
@@ -870,11 +964,19 @@ func alloConversationToolbar(_ chrome: AlloConversationChrome) -> View {
   let picture = chrome.people.picture(person.flatMap { chrome.names.known[$0]?.avatar })
   let who = person.flatMap { chrome.names.known[$0] }
   let opens = chrome.onProfile != none && who != none
-  return conversationToolbar(
+  return alloConversationTitle(name, picture: person != none ? picture : none, pictured: person != none, opens: opens, onTitle: { if let found = who { chrome.onProfile?(found) } })
+}
+
+/// A conversation's toolbar, a chat's or a channel's: the picture over the name (and a channel's follower count under it), in the
+/// capsule that opens who or what it is when `opens`.
+@MainActor
+func alloConversationTitle(_ name: String, subtitle: String? = none, picture: String?, pictured: Bool, opens: Bool, onTitle: () -> Void) -> View {
+  conversationToolbar(
     name,
-    visual: { Group { if person != none { Avatar(picture, { name: name }).frame(width: CONVERSATION_PORTRAIT, height: CONVERSATION_PORTRAIT) } } },
+    subtitle: subtitle,
+    visual: { Group { if pictured { Avatar(picture, { name: name }).frame(width: CONVERSATION_PORTRAIT, height: CONVERSATION_PORTRAIT) } } },
     titleLabel: opens ? name : none,
-    onTitle: { if let found = who { chrome.onProfile?(found) } },
+    onTitle: onTitle,
   )
 }
 
@@ -940,11 +1042,19 @@ struct AlloConversationLive: View {
 
   var body: some View {
     // The thread is the screen's root and its scroll (it starts at the end, as a conversation does); the device notices stand over its first line.
-    AlloThread(chat: chat, messages: chat.thread(conversationId), me: chat.accountId, header: { AlloDeviceNotices(chat: chat) })
-    .frame(width: .full)
-    .grow()
-    .topToolbar(alloConversationToolbar(chrome))
-    .bottomToolbar(bar(), { placement: "overlay", scrollEdge: "none", keyboard: "follow" })
+    let messages = chat.thread(conversationId)
+    let me = chat.accountId
+    AlloConversationFrame(
+      toolbar: alloConversationToolbar(chrome),
+      bar: bar(),
+      thread: {
+        AlloThread(
+          lines: alloThreadLines(messages, me: me, today: String(localized: "allo.thread.today", defaultValue: "Today"), yesterday: String(localized: "allo.thread.yesterday", defaultValue: "Yesterday")),
+          row: { line in AlloThreadRow(chat: chat, line: line, messages: messages, me: me) },
+          header: { AlloDeviceNotices(chat: chat) },
+        )
+      },
+    )
     .task {
       // The opened attachments live while the conversation is in front, and go with it.
       defer { chat.releaseAttachments() }

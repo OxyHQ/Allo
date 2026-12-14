@@ -30,6 +30,8 @@ The rules it keeps:
    - `AlloDevicesList(chat:)`: the account's devices (`AlloChat.devices()`), this one marked and each other one with Remove
      (`AlloChat.removeDevice`), plain content for a host's settings page (Allo's Settings → Devices).
    - `AlloConversationScreen(chat:people:conversationId:onProfile:)`: the messages, the messaging bar.
+   - `AlloConversation(mode:)`: the same conversation for a chat (`.chat`) or a channel (`.channel(channels, handle)`),
+     whose posts are its messages; the composer only for the channel's admins, Follow and its notifications for the rest.
    - `AlloChatsInAlloScreen(conversationId:)`: the card that says the chats are in Allo, opening Allo at once.
    - `alloChatPlaceHere()` / `alloChatPlace(web:alloInstalled:)`: where the chats go, decided once: the web
      always in the page (`.web`, the screens over the page's own device, as X Chat is part of x.com); a phone
