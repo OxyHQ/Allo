@@ -218,6 +218,53 @@ jobs:
             : >"$key_file"
           done
 
+      # The push credential of Oxy's one Firebase project (`oxy-apps`): the
+      # service account every backend that sends push uses (Allo, Mention), so
+      # it is a SHARED parameter, /oxy/_shared/FIREBASE_SERVICE_ACCOUNT_BASE64.
+      # The repo secret only SEEDS it: `put-parameter` WITHOUT `--overwrite`
+      # writes it when SSM has none and keeps it ever after, so this deploy never
+      # changes a shared value (the REDIS_URL incident above) and SSM stays the
+      # source of truth; a rotation is the owner's `aws ssm put-parameter
+      # --overwrite` (oxy-infra runbook 46). Mention's deploy only reads it. The
+      # value goes through a 0600 file, masked, never on a command line or in
+      # the log. `bound` tells the task definition step it exists: a task that
+      # names a missing parameter cannot start. It never fails a release.
+      - name: Seed the shared Firebase push credential in SSM once (never overwritten, never printed)
+        id: firebase_credential
+        env:
+          FIREBASE_SERVICE_ACCOUNT_BASE64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_BASE64 }}
+        run: |
+          set -euo pipefail
+          path=/oxy/_shared/FIREBASE_SERVICE_ACCOUNT_BASE64
+          if [ -z "${FIREBASE_SERVICE_ACCOUNT_BASE64:-}" ]; then
+            echo "::warning::no FIREBASE_SERVICE_ACCOUNT_BASE64 secret; $path is not seeded here"
+            echo "bound=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::add-mask::$FIREBASE_SERVICE_ACCOUNT_BASE64"
+          if ! printf '%s' "$FIREBASE_SERVICE_ACCOUNT_BASE64" | base64 -d 2>/dev/null |
+            jq -e '(.project_id | type == "string" and length > 0) and (.private_key | type == "string")' >/dev/null 2>&1; then
+            echo "::warning::FIREBASE_SERVICE_ACCOUNT_BASE64 is not the base64 of a service account JSON with a project_id; $path is not seeded"
+            echo "bound=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          umask 077
+          value_file="$(mktemp "$RUNNER_TEMP/firebase.XXXXXX")"
+          trap 'rm -f "$value_file"' EXIT
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT_BASE64" >"$value_file"
+          if out="$(aws ssm put-parameter --name "$path" --type SecureString \
+              --description "Oxy's Firebase project (oxy-apps): the service account every backend sends push with" \
+              --value "file://$value_file" 2>&1 >/dev/null)"; then
+            echo "created $path"
+            echo "bound=true" >>"$GITHUB_OUTPUT"
+          elif grep -q 'ParameterAlreadyExists' <<<"$out"; then
+            echo "kept $path (it already exists; never overwritten)"
+            echo "bound=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning::could not create $path: $(grep -o 'An error occurred ([A-Za-z]*)' <<<"$out" || echo 'unknown error')"
+            echo "bound=false" >>"$GITHUB_OUTPUT"
+          fi
+
       - name: Login to ECR
         uses: aws-actions/amazon-ecr-login@v2
 
@@ -295,6 +342,7 @@ jobs:
           # are owned in SSM, never synced from GitHub, and _shared/LIVEKIT_*
           # stays read-only. Turning this off does not erase a live binding.
           ALLO_TURN_ENABLED: ${{ vars.ALLO_TURN_ENABLED }}
+          FIREBASE_CREDENTIAL_BOUND: ${{ steps.firebase_credential.outputs.bound }}
           # The pipeline renders the RUNNING revision; declaring these only in
           # Terraform never puts the shared SFU configuration into that image.
           TASK_ENV_OVERRIDES_JSON: '{"LIVEKIT_URL":"wss://livekit.oxy.so"}'
@@ -344,18 +392,21 @@ jobs:
           # The Key Transparency log's keys, created by the step above. Without
           # them the directory stays off (registration works, /v1/kt answers
           # `unavailable`), so they are wired on every release.
-          # FIREBASE_SERVICE_ACCOUNT_BASE64: the service account of Oxy's one
-          # Firebase project, shared by every backend that sends push (Mention,
-          # Allo, Syra) and put in SSM by the owner, never synced from GitHub.
-          # Its JSON's `project_id` is the project (config/push.ts). Without it
-          # production logs "ANDROID PUSH IS OFF IN PRODUCTION" at boot.
           export TASK_SECRET_OVERRIDES_JSON='{
-            "FIREBASE_SERVICE_ACCOUNT_BASE64":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/_shared/FIREBASE_SERVICE_ACCOUNT_BASE64",
             "LIVEKIT_API_KEY":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/_shared/LIVEKIT_API_KEY",
             "LIVEKIT_API_SECRET":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/_shared/LIVEKIT_API_SECRET",
             "ALLO_KT_VRF_KEY":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/allo/ALLO_KT_VRF_KEY",
             "ALLO_KT_SIGNING_KEY":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/allo/ALLO_KT_SIGNING_KEY"
           }'
+          # FIREBASE_SERVICE_ACCOUNT_BASE64: the shared push credential seeded
+          # above (its JSON's `project_id` is the project, config/push.ts), named
+          # only once the parameter exists. Without it production logs "ANDROID
+          # PUSH IS OFF IN PRODUCTION" at boot (OxyHQ/Mention#2930).
+          if [ "$FIREBASE_CREDENTIAL_BOUND" = "true" ]; then
+            export TASK_SECRET_OVERRIDES_JSON="$(jq -c '. + {
+              "FIREBASE_SERVICE_ACCOUNT_BASE64":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/_shared/FIREBASE_SERVICE_ACCOUNT_BASE64"
+            }' <<< "$TASK_SECRET_OVERRIDES_JSON")"
+          fi
           if [ "$ALLO_TURN_ENABLED" = "true" ]; then
             export TASK_SECRET_OVERRIDES_JSON="$(jq -c '. + {
               "TURN_SHARED_SECRET":"arn:aws:ssm:us-west-2:237343248947:parameter/oxy/allo/TURN_SHARED_SECRET",
