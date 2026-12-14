@@ -945,7 +945,6 @@ struct AlloConversationLive: View {
     .grow()
     .topToolbar(alloConversationToolbar(chrome))
     .bottomToolbar(bar(), { placement: "overlay", scrollEdge: "none", keyboard: "follow" })
-    .replacesBottomBar(true)
     .task {
       // The opened attachments live while the conversation is in front, and go with it.
       defer { chat.releaseAttachments() }
