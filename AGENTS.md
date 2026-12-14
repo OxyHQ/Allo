@@ -62,6 +62,8 @@ Backend tests need a local Postgres and nothing else; see
 
 `DATABASE_URL` and signing keys come from the environment / GitHub secrets and ECS task config. Never print or commit them. Android release signing uses `OXY_UPLOAD_*` Gradle properties, never the repo.
 
+A secret lives only in the environment, SSM or GitHub secrets: never in a file, script, doc, test or example (a test that needs a key-shaped value builds it at runtime). `scripts/check-secret-scan.mjs` refuses one on push and in CI, and GitHub push protection on the server; never bypass either. If one leaks, rotate it first, then clean up.
+
 ## Docs
 
 Moved-out rules, read before changing the area:
