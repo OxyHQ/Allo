@@ -6,7 +6,7 @@
 // The host hands in its session as functions (`AlloChannelsHost`): the SDK holds no token. A private channel's posts are
 // end to end encrypted: they come from the host's device of the reader's chats (`AlloPrivateChannelFeed`, over AlloChat),
 // never from these routes. This module imports neither the engine nor AlloChat, so an app that shows only standard
-// channels (Mention on the web) builds without them.
+// channels (a web host with no chat device) builds without them.
 
 /// Allo's API in production.
 public let ALLO_CHANNELS_API_URL = "https://api.allo.you"
@@ -265,18 +265,34 @@ public struct AlloChannelMediaPicker {
   public init(view: (String, ([AlloChannelMedia]) -> Void, () -> Void) -> View) { self.view = view }
 }
 
-/// An Oxy account a channel can belong to: the reader, or an account they operate (its operators are the channel's admins).
+/// An Oxy account a channel can belong to: the reader, or an account they operate (its operators are the channel's admins);
+/// also a person asking to follow a private channel, as the host's `person` names them.
 public struct AlloChannelOwner: Equatable, Identifiable {
   public let id: String
   /// What the form calls it: its name, else its handle.
   public let name: String
   public let handle: String
+  /// Its picture's URL, none without one.
+  public var avatarUrl: String? = none
 
   public init(id: String, name: String, handle: String) {
     self.id = id
     self.name = name
     self.handle = handle
   }
+
+  public init(id: String, name: String, handle: String, avatarUrl: String?) {
+    self.id = id
+    self.name = name
+    self.handle = handle
+    self.avatarUrl = avatarUrl
+  }
+}
+
+/// One person asking to follow a private channel: their Oxy account and when they asked (epoch milliseconds).
+public struct AlloChannelRequest: Equatable, Identifiable {
+  public let id: String
+  public var requestedAt: Double = 0.0
 }
 
 /// The host's device of the reader's chats, as creating a private channel needs it: `make` creates the channel's MLS
@@ -309,6 +325,8 @@ public struct AlloChannelsHost {
   public var media: AlloChannelMediaPicker? = none
   /// Private channels' posts; none: a private channel shows its header and follow state only.
   public var privateFeed: AlloPrivateChannelFeed? = none
+  /// Who an Oxy account is (its name, handle and picture), for a private channel's follow requests; none when unknown.
+  public var person: (String) async -> AlloChannelOwner? = { _ in none }
 
   /// Bloom's HTTP client on `apiURL`, each request carrying the session's `Authorization` when there is one. Only an absent
   /// `apiURL` is Allo's (`ALLO_CHANNELS_API_URL`); a configured one that is not an absolute URL stops here, loudly, never Allo's
@@ -372,6 +390,14 @@ public final class AlloChannels {
   public private(set) var openPhase: [String: AlloChannelsPhase] = [:]
   /// Each channel's feed, by id.
   public private(set) var feeds: [String: AlloChannelFeed] = [:]
+  /// A private channel's follow requests, by channel id, oldest first, and what reading them did.
+  public private(set) var requests: [String: [AlloChannelRequest]] = [:]
+  public private(set) var requestsPhase: [String: AlloChannelsPhase] = [:]
+  /// The people of the requests, as the host names them, by account id.
+  public private(set) var people: [String: AlloChannelOwner] = [:]
+  /// Posts opened on their own page (`openPost`), by post id.
+  public private(set) var single: [String: AlloChannelPost] = [:]
+  public private(set) var singlePhase: [String: AlloChannelsPhase] = [:]
   /// The last thing that failed, said to the reader once.
   public var notice: String? = none
 
@@ -598,6 +624,32 @@ public final class AlloChannels {
     var held = feeds[post.channelId] ?? AlloChannelFeed()
     held.posts = held.posts.map { $0.id == post.id ? post : $0 }
     feeds[post.channelId] = held
+    if single[post.id] != none { single[post.id] = post }
+  }
+
+  // MARK: One post
+
+  /// A post of a standard channel, from its feed or its own read.
+  public func post(_ channel: AlloChannel, _ postId: String) -> AlloChannelPost? {
+    if let held = single[postId] { return held }
+    return feedOf(channel).posts.first(where: { $0.id == postId })
+  }
+
+  /// Reads one post for its own page (where a post's time and a push open). False when there is none to show.
+  public func openPost(_ channel: AlloChannel, _ postId: String) async -> Bool {
+    if channel.isPrivate { return false }
+    if post(channel, postId) == none { singlePhase[postId] = AlloChannelsPhase.loading }
+    let path = signedIn
+      ? "/v1/channels/\(percentEncoded(channel.id))/posts/\(percentEncoded(postId))"
+      : "/public/channels/\(percentEncoded(channel.handle))/posts/\(percentEncoded(postId))"
+    let (status, body) = await call("GET", path)
+    guard ok(status), let found = alloChannelPost(alloChannelUnwrap(body, "post"), channelId: channel.id), found.state == "live" else {
+      singlePhase[postId] = AlloChannelsPhase.failed
+      return false
+    }
+    single[postId] = found
+    singlePhase[postId] = AlloChannelsPhase.ready
+    return true
   }
 
   /// The reader's reaction to a post: `emoji`, or none to take it away. Shown at once, put back when it fails.
@@ -680,6 +732,92 @@ public final class AlloChannels {
     var held = feedOf(channel)
     held.posts = held.posts.filter { $0.id != post.id }
     feeds[channel.id] = held
+    single.removeValue(forKey: post.id)
+    return true
+  }
+
+  // MARK: Settings
+
+  /// Changes the channel's name, what it is about and its picture (admins); none takes the picture away. False when it failed.
+  public func update(_ channel: AlloChannel, name: String, description: String, avatarUrl: String?) async -> Bool {
+    let title = name.trimmed()
+    if title.isEmpty { return false }
+    var fields: [String: JSONValue] = [
+      "name": JSONValue.encode(title),
+      "description": JSONValue.encode(description.trimmed()),
+    ]
+    if let avatar = avatarUrl {
+      fields["avatarUrl"] = JSONValue.encode(avatar)
+    } else {
+      fields["avatarUrl"] = JSONValue.null
+    }
+    let (status, body) = await call("PATCH", "/v1/channels/\(percentEncoded(channel.id))", body: jsonObject(fields))
+    if !ok(status) {
+      failed(body)
+      return false
+    }
+    var next = alloChannel(alloChannelUnwrap(body, "channel")) ?? channel
+    // The answer's viewer is the server's; keep the reader's if it gave none.
+    if next.viewer == AlloChannelViewer() { next.viewer = channel.viewer }
+    keep(next)
+    return true
+  }
+
+  /// Deletes the channel (its owner): every page of it is gone, and it leaves every list. False when it failed.
+  public func remove(_ channel: AlloChannel) async -> Bool {
+    let (status, body) = await call("DELETE", "/v1/channels/\(percentEncoded(channel.id))")
+    if !ok(status) {
+      failed(body)
+      return false
+    }
+    var gone = channel
+    gone.state = "deleted"
+    known[channel.id] = gone
+    followed = followed.filter { $0.id != channel.id }
+    discovered = discovered.filter { $0.id != channel.id }
+    yours = yours.filter { $0.id != channel.id }
+    feeds.removeValue(forKey: channel.id)
+    return true
+  }
+
+  // MARK: Requests
+
+  /// A private channel's follow requests (admins), and who asked, as the host names them.
+  public func loadRequests(_ channel: AlloChannel) async {
+    if !channel.isPrivate { return }
+    if (requests[channel.id] ?? []).isEmpty { requestsPhase[channel.id] = AlloChannelsPhase.loading }
+    let (status, body) = await call("GET", "/v1/channels/\(percentEncoded(channel.id))/requests")
+    guard ok(status) else {
+      requestsPhase[channel.id] = AlloChannelsPhase.failed
+      return
+    }
+    let (rows, _) = alloChannelPage(body)
+    let asked: [AlloChannelRequest] = rows.compactMap { row in
+      guard let object = row.object, let id = alloChannelString(object, "accountId") else { return none }
+      return AlloChannelRequest(id: id, requestedAt: alloChannelTime(object["requestedAt"]))
+    }
+    requests[channel.id] = asked
+    requestsPhase[channel.id] = AlloChannelsPhase.ready
+    for request in asked {
+      if self.people[request.id] != none { continue }
+      if let found = await host.person(request.id) { self.people[request.id] = found }
+    }
+  }
+
+  /// Approves a request (the person follows, and their devices join the channel's group by themselves) or declines it.
+  public func decide(_ channel: AlloChannel, _ accountId: String, approve: Bool) async -> Bool {
+    let verb = approve ? "approve" : "decline"
+    let (status, body) = await call("POST", "/v1/channels/\(percentEncoded(channel.id))/requests/\(percentEncoded(accountId))/\(verb)")
+    if !ok(status) {
+      failed(body)
+      return false
+    }
+    requests[channel.id] = (requests[channel.id] ?? []).filter { $0.id != accountId }
+    if approve {
+      var grown = self.channel(channel.id) ?? channel
+      grown.followerCount += 1
+      keep(grown)
+    }
     return true
   }
 

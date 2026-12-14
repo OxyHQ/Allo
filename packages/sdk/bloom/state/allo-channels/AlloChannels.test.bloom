@@ -275,3 +275,100 @@ test("AlloChannelsHost.http is built on the API URL it is given; only an absent 
   // not testable here, it ends the process.
   #expect(URL.parse("http://127.0.0.1:65536") == none)
 }
+
+@MainActor
+func settingsJourney() async -> [String] {
+  let wire = ChannelsWire()
+  let admin = channelJSON.replacingOccurrences(of: "\"admin\":false", with: "\"admin\":true")
+  wire.answers["GET /v1/channels/news"] = "{\"channel\":\(admin)}"
+  wire.answers["PATCH /v1/channels/c1"] = "{\"channel\":\(admin.replacingOccurrences(of: "\"name\":\"News\"", with: "\"name\":\"Oxy news\"").replacingOccurrences(of: "\"avatarUrl\":\"https://cloud.oxy.so/a.png\"", with: "\"avatarUrl\":null"))}"
+  wire.answers["DELETE /v1/channels/c1"] = ""
+  let channels = AlloChannels(host: channelsHost(wire))
+  let channel = (await channels.open("news"))!
+  let blank = await channels.update(channel, name: "  ", description: "", avatarUrl: none)
+  let saved = await channels.update(channel, name: " Oxy news ", description: " Daily ", avatarUrl: none)
+  let body = wire.bodies["PATCH /v1/channels/c1"]
+  let renamed = channels.channel("news")!
+  let removed = await channels.remove(renamed)
+  return [
+    blank ? "sent blank" : "blank refused",
+    saved ? "saved" : "failed",
+    body?["name"]?.string ?? "",
+    body?["description"]?.string ?? "",
+    body?["avatarUrl"] == JSONValue.null ? "picture removed" : "picture kept",
+    renamed.title,
+    renamed.avatarUrl ?? "no picture",
+    renamed.viewer.admin ? "admin" : "reader",
+    removed ? "deleted" : "kept",
+    channels.channel("c1")?.state ?? "",
+  ] + wire.asked
+}
+
+test("settings: a name is required, the name, about and picture are saved, and deleting leaves the channel gone") {
+  #expect(await settingsJourney() == [
+    "blank refused", "saved", "Oxy news", "Daily", "picture removed", "Oxy news", "no picture", "admin", "deleted", "deleted",
+    "GET /v1/channels/news", "PATCH /v1/channels/c1", "DELETE /v1/channels/c1",
+  ])
+}
+
+@MainActor
+func requestsJourney() async -> [String] {
+  let wire = ChannelsWire()
+  wire.answers["GET /v1/channels/club"] = "{\"channel\":\(privateJSON.replacingOccurrences(of: "\"url\":null", with: "\"url\":null,\"viewer\":{\"admin\":true}"))}"
+  wire.answers["GET /v1/channels/c2/requests"] = "{\"items\":[{\"accountId\":\"ann\",\"requestedAt\":\"2026-12-10T10:00:00.000Z\"},{\"accountId\":\"bob\",\"requestedAt\":\"2026-12-11T10:00:00.000Z\"},{\"nope\":1}],\"nextCursor\":null}"
+  wire.answers["POST /v1/channels/c2/requests/ann/approve"] = ""
+  wire.refuse = ["POST /v1/channels/c2/requests/bob/decline"]
+  var host = channelsHost(wire)
+  host.person = { id in id == "ann" ? AlloChannelOwner(id: "ann", name: "Ann", handle: "ann", avatarUrl: "https://cloud.oxy.so/ann.png") : none }
+  let channels = AlloChannels(host: host)
+  let club = (await channels.open("club"))!
+  await channels.loadRequests(club)
+  let listed = (channels.requests[club.id] ?? []).map { $0.id }.joined(",")
+  let approved = await channels.decide(club, "ann", approve: true)
+  let declined = await channels.decide(club, "bob", approve: false)
+  return [
+    listed,
+    channels.people["ann"]?.name ?? "",
+    channels.people["bob"]?.name ?? "unknown",
+    approved ? "approved" : "failed",
+    declined ? "declined" : "refused",
+    (channels.requests[club.id] ?? []).map { $0.id }.joined(","),
+    "\(channels.channel("club")!.followerCount)",
+  ] + wire.asked
+}
+
+test("a private channel's requests: who asked, as the host names them; approve counts a follower, a refused decline stays") {
+  #expect(await requestsJourney() == [
+    "ann,bob", "Ann", "unknown", "approved", "refused", "bob", "4",
+    "GET /v1/channels/club", "GET /v1/channels/c2/requests", "POST /v1/channels/c2/requests/ann/approve", "POST /v1/channels/c2/requests/bob/decline",
+  ])
+}
+
+@MainActor
+func onePost() async -> [String] {
+  let wire = ChannelsWire()
+  wire.answers["GET /v1/channels/news"] = channelJSON
+  wire.answers["GET /v1/channels/c1/posts/p1"] = "{\"post\":\(postJSON)}"
+  wire.answers["PUT /v1/channels/c1/posts/p1/reaction"] = "{\"post\":\(postJSON.replacingOccurrences(of: "\"myReaction\":\"👍\"", with: "\"myReaction\":\"❤️\""))}"
+  let channels = AlloChannels(host: channelsHost(wire))
+  let channel = (await channels.open("news"))!
+  let found = await channels.openPost(channel, "p1")
+  let missing = await channels.openPost(channel, "p404")
+  let _ = await channels.react(channel, channels.post(channel, "p1")!, "❤️")
+  let club = AlloChannel(id: "c2", handle: "club", kind: "private")
+  let sealed = await channels.openPost(club, "e1")
+  return [
+    found ? "found" : "none",
+    missing ? "found" : "missing",
+    channels.singlePhase["p404"]?.rawValue ?? "",
+    channels.post(channel, "p1")?.myReaction ?? "",
+    sealed ? "read" : "not from the API",
+  ] + wire.asked
+}
+
+test("one post on its own page, by id; a missing one fails; its reaction updates it; a private one never reads the API") {
+  #expect(await onePost() == [
+    "found", "missing", "failed", "❤️", "not from the API",
+    "GET /v1/channels/news", "GET /v1/channels/c1/posts/p1", "GET /v1/channels/c1/posts/p404", "PUT /v1/channels/c1/posts/p1/reaction",
+  ])
+}

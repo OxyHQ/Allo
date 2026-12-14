@@ -38,3 +38,8 @@ test("the form can be sent with an owner, a name and a valid handle; private onl
   #expect(!alloCanCreate(owner: "me", handle: "news", name: "News", kind: "private", privateAvailable: false))
   #expect(alloCanCreate(owner: "me", handle: "News", name: "News", kind: "private", privateAvailable: true))
 }
+
+test("a request's row names the person as the host does, and never by an id") {
+  #expect(alloRequesterName(AlloChannelOwner(id: "a1", name: "Ann", handle: "ann")) == "Ann")
+  #expect(alloRequesterName(none) == "Someone")
+}

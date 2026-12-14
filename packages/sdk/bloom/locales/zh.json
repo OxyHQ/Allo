@@ -57,9 +57,7 @@
       "following": "已关注",
       "requested": "已申请",
       "request": "申请关注",
-      "mute": "静音",
-      "unmute": "取消静音",
-      "muted": "已静音",
+      "muted": "通知已关闭",
       "react": "回应",
       "edited": "已编辑",
       "video": "视频",
@@ -100,6 +98,28 @@
         "privateUnavailable": "私密频道需要此设备上的 Allo 加密聊天，因此无法在这里创建。",
         "privateFailed": "无法在此设备上设置私密频道。请重试。",
         "submit": "创建频道"
+      },
+      "openPost": "打开帖子",
+      "notificationsOn": "开启通知",
+      "notificationsOff": "关闭通知",
+      "post": "帖子",
+      "postNotFound": "找不到帖子",
+      "postNotFoundDesc": "它可能已被删除，或链接有误。",
+      "settings": {
+        "title": "频道设置",
+        "delete": "删除频道",
+        "deleteTitle": "删除此频道？",
+        "deleteMessage": "它的帖子和页面将对所有人消失，关注者也不再收到。此操作无法撤销。",
+        "removePicture": "移除照片"
+      },
+      "requests": {
+        "title": "关注请求",
+        "someone": "某人",
+        "decline": "拒绝",
+        "approve": "批准",
+        "failed": "无法加载请求",
+        "empty": "没有请求",
+        "emptyDesc": "请求关注此频道的人会显示在这里。"
       }
     },
     "devices": {

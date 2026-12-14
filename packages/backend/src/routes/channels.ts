@@ -254,6 +254,15 @@ export function createChannelRoutes(deps: ChannelRouteDeps = {}): Router {
     }),
   );
 
+  // ── One post, for a signed-in reader (its page in the app, where a push opens) ──────────────────────────────────
+
+  router.get(
+    '/channels/:id/posts/:postId',
+    asyncRoute(async (req, res) => {
+      res.json({ post: await channels.getPost(callerOf(req), id(req), postId(req), opts) });
+    }),
+  );
+
   return router;
 }
 

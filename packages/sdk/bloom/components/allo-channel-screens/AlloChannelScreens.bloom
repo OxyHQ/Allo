@@ -1,6 +1,8 @@
 // The channel screens (ADR 0004 §6), once for every app: `AlloChannelsScreen` (the channels the reader follows, theirs, and
-// Discover), `AlloChannelScreen` (one channel: its header, follower count, Follow, mute, the feed and its reactions, and the
-// composer for its admins) and `AlloChannelComposer`. They draw `AlloChannels` (the logic) and nothing else.
+// Discover), `AlloChannelScreen` (one channel: its header, follower count, Follow, its notifications, the feed and its
+// reactions, the composer for its admins, and from its toolbar the admins' settings and a private channel's requests),
+// `AlloChannelPostScreen` (one post, where its time and a push open) and `AlloChannelComposer`. They draw `AlloChannels`
+// (the logic) and nothing else.
 //
 // The host owns navigation and the theme: it places a screen in its route, opens a channel (`onOpen`), and asks for sign-in
 // (`onSignIn`); nothing here pushes, paints a background of its own or knows which app it is in. Bloom's bases only (TopToolbar,
@@ -101,7 +103,7 @@ public struct AlloChannelRow: View {
 
   public var body: some View {
     ListItem(channel.title)
-    .supporting(channel.viewer.muted ? alloFollowerLine(channel.followerCount) + " · " + String(localized: "allo.channels.muted", defaultValue: "Muted") : alloFollowerLine(channel.followerCount))
+    .supporting(channel.viewer.muted ? alloFollowerLine(channel.followerCount) + " · " + String(localized: "allo.channels.muted", defaultValue: "Notifications off") : alloFollowerLine(channel.followerCount))
     .supportingLines(1)
     .prefix(Avatar(channel.avatarUrl, { name: channel.title }).size(.lg))
     .trailing(
@@ -356,6 +358,16 @@ public struct AlloChannelPostView: View {
   let post: AlloChannelPost
   let onEdit: (AlloChannelPost) -> Void
   var onSignIn: () -> Void = {}
+  /// Opens the post on its own page (its time is the link); none: the time is plain text (the post's own page).
+  var onOpen: ((AlloChannelPost) -> Void)? = none
+  /// Whether an admin's menu (edit, delete) is offered here; the post's own page has no composer to edit in.
+  var manage: Bool = true
+
+  func when() -> String {
+    post.edited
+      ? Date(millisecondsSince1970: post.publishedAt).formatted(.abbreviated) + " · " + String(localized: "allo.channels.edited", defaultValue: "Edited")
+      : Date(millisecondsSince1970: post.publishedAt).formatted(.abbreviated)
+  }
 
   public var body: some View {
     VStack(alignment: .leading, spacing: .none) {
@@ -390,15 +402,20 @@ public struct AlloChannelPostView: View {
           }
         }
         HStack(alignment: .center, spacing: .xs) {
-          Text(
-            post.edited
-              ? Date(millisecondsSince1970: post.publishedAt).formatted(.abbreviated) + " · " + String(localized: "allo.channels.edited", defaultValue: "Edited")
-              : Date(millisecondsSince1970: post.publishedAt).formatted(.abbreviated),
-          )
-          .font(.caption1)
-          .foreground(.muted)
+          HStack(alignment: .center, spacing: .none) {
+            if let open = onOpen, !channel.isPrivate {
+              Button(when())
+              .style(.plain)
+              .size(.sm)
+              .label(String(localized: "allo.channels.openPost", defaultValue: "Open post"))
+              .testID("allo-channel-open-\(post.id)")
+              .onPress { open(post) }
+            } else {
+              Text(when()).font(.caption1).foreground(.muted)
+            }
+          }
           .frame(width: .full)
-          if channel.viewer.admin && !channel.isPrivate {
+          if manage && channel.viewer.admin && !channel.isPrivate {
             Menu(
               Button(Icon(.more)).style(.plain).size(.sm).iconOnly().label(String.common(.more)),
             ) {
@@ -543,12 +560,18 @@ public struct AlloChannelScreen: View {
   let channels: AlloChannels
   let handle: String
   var onSignIn: () -> Void = {}
+  /// Opens a post on its own page (`AlloChannelPostScreen`); none: a post's time is plain text.
+  var onOpenPost: ((AlloChannel, AlloChannelPost) -> Void)? = none
+  /// The channel was deleted from its settings: the host goes back to its list.
+  var onDeleted: () -> Void = {}
   /// A root destination of the host (no Back), and the host's leading items.
   var root: Bool = false
   var leading: View? = none
 
   @State private var editing: AlloChannelPost? = none
   @State private var following: Bool = false
+  /// The admins' sheet open over the channel: `settings`, `requests`, or "" for none.
+  @State private var sheet: String = ""
 
   func toggleFollow(_ channel: AlloChannel) {
     if !channels.signedIn {
@@ -589,11 +612,12 @@ public struct AlloChannelScreen: View {
           .testID("allo-channel-follow")
           .onPress { toggleFollow(channel) }
           if channel.viewer.following {
+            // Notifications are on by default; this is the one switch (the follow's `muted`).
             Button(
-              Icon(.notificationOff),
+              Icon(channel.viewer.muted ? .notification : .notificationOff),
               Text(channel.viewer.muted
-                ? String(localized: "allo.channels.unmute", defaultValue: "Unmute")
-                : String(localized: "allo.channels.mute", defaultValue: "Mute")),
+                ? String(localized: "allo.channels.notificationsOn", defaultValue: "Turn on notifications")
+                : String(localized: "allo.channels.notificationsOff", defaultValue: "Turn off notifications")),
             )
             .style(.subtle)
             .pressed(channel.viewer.muted)
@@ -670,6 +694,28 @@ public struct AlloChannelScreen: View {
     .frame(width: .full)
   }
 
+  /// The admins' toolbar items: a private channel's follow requests, and the channel's settings.
+  func adminItems(_ found: AlloChannel?) -> View? {
+    guard let channel = found, channel.viewer.admin, channel.state == "live" else { return none }
+    let settings = Button(Icon(.settings))
+    .style(.plain)
+    .iconOnly()
+    .label(String(localized: "allo.channels.settings.title", defaultValue: "Channel settings"))
+    .testID("allo-channel-settings")
+    .onPress { sheet = "settings" }
+    if !channel.isPrivate { return settings }
+    let requests = Button(Icon(.userAdd))
+    .style(.plain)
+    .iconOnly()
+    .label(String(localized: "allo.channels.requests.title", defaultValue: "Follow requests"))
+    .testID("allo-channel-requests")
+    .onPress { sheet = "requests" }
+    return HStack(alignment: .center, spacing: .xs) {
+      requests
+      settings
+    }
+  }
+
   func rows() -> [AlloChannelPost] {
     guard let channel = channels.channel(handle) else { return [] }
     return channels.canRead(channel) && channel.state == "live" ? channels.posts(channel) : []
@@ -685,7 +731,14 @@ public struct AlloChannelScreen: View {
     let found = channels.channel(handle)
     VirtualList(rows(), { entry in
       if let channel = channels.channel(handle) {
-        AlloChannelPostView(channels: channels, channel: channel, post: entry.item, onEdit: { post in editing = post }, onSignIn: onSignIn)
+        AlloChannelPostView(
+          channels: channels,
+          channel: channel,
+          post: entry.item,
+          onEdit: { post in editing = post },
+          onSignIn: onSignIn,
+          onOpen: onOpenPost.map { open in { post in open(channel, post) } },
+        )
       }
     })
     .itemKey { post, _ in post.id }
@@ -694,7 +747,35 @@ public struct AlloChannelScreen: View {
     .emptyState(found == none ? notFound() : empty(found!))
     .onEndReached(more(), 0.5)
     .footerContent(VStack(spacing: .none) { if found != none && channels.feedOf(found!).loadingMore { AlloChannelFeedSkeleton() } }.padding(.vertical, .md))
-    .topToolbar(alloChannelsToolbar(found?.title ?? String(localized: "allo.channels.title", defaultValue: "Channels"), root: root, leading: leading, trailing: none))
+    .topToolbar(alloChannelsToolbar(found?.title ?? String(localized: "allo.channels.title", defaultValue: "Channels"), root: root, leading: leading, trailing: adminItems(found)))
+    .sheet(
+      sheet != "" && found != none,
+      {
+        BottomSheet {
+          if let channel = found {
+            if sheet == "requests" {
+              AlloChannelRequestsList(channels: channels, channel: channel)
+            } else {
+              AlloChannelSettingsForm(
+                channels: channels,
+                channel: channel,
+                onDone: { sheet = "" },
+                onDeleted: {
+                  sheet = ""
+                  onDeleted()
+                },
+              )
+            }
+          }
+        }
+        .label(
+          sheet == "requests"
+            ? String(localized: "allo.channels.requests.title", defaultValue: "Follow requests")
+            : String(localized: "allo.channels.settings.title", defaultValue: "Channel settings"),
+        )
+      },
+      { onDismiss: { sheet = "" } },
+    )
     .task(id: "\(handle)|\(channels.host.readerId ?? "")") { let _ = await channels.open(handle) }
     .task(id: "\(found?.id ?? "")|\(found?.viewer.following ?? false)") {
       if let channel = channels.channel(handle) { await channels.loadFeed(channel) }
@@ -718,5 +799,278 @@ struct AlloChannelFeedSkeleton: View {
       }
     }
     .frame(width: .full)
+  }
+}
+
+/// A channel's settings for its admins, in a sheet: its picture, name and what it is about (Save), and deleting it (its
+/// owner; asked first, and the host then goes back to its list).
+public struct AlloChannelSettingsForm: View {
+  let channels: AlloChannels
+  let channel: AlloChannel
+  var onDone: () -> Void = {}
+  var onDeleted: () -> Void = {}
+
+  @State private var name: String = ""
+  @State private var about: String = ""
+  @State private var avatar: String? = none
+  @State private var picking: Bool = false
+  @State private var saving: Bool = false
+  @State private var deleting: Bool = false
+  @State private var failure: String? = none
+
+  func changed() -> Bool {
+    name.trimmed() != channel.name || about.trimmed() != channel.description || avatar != channel.avatarUrl
+  }
+
+  func save() {
+    if saving || name.trimmed().isEmpty || !changed() { return }
+    saving = true
+    failure = none
+    Task {
+      let done = await channels.update(channel, name: name, description: about, avatarUrl: avatar)
+      saving = false
+      if done {
+        onDone()
+      } else {
+        failure = channels.notice ?? String(localized: "allo.channels.failed", defaultValue: "Something went wrong. Try again.")
+      }
+    }
+  }
+
+  func delete() {
+    if deleting { return }
+    Task {
+      let sure = await confirm(
+        title: String(localized: "allo.channels.settings.deleteTitle", defaultValue: "Delete this channel?"),
+        message: String(localized: "allo.channels.settings.deleteMessage", defaultValue: "Its posts and its page go for everyone, and its followers stop getting them. This can't be undone."),
+        confirmLabel: String.common(.delete),
+        destructive: true,
+      )
+      if !sure { return }
+      deleting = true
+      failure = none
+      let done = await channels.remove(channel)
+      deleting = false
+      if done {
+        onDeleted()
+      } else {
+        failure = channels.notice ?? String(localized: "allo.channels.failed", defaultValue: "Something went wrong. Try again.")
+      }
+    }
+  }
+
+  func picked(_ media: [AlloChannelMedia]) {
+    picking = false
+    if let image = media.first(where: { $0.kind == "image" }) { avatar = image.url }
+  }
+
+  public var body: some View {
+    VStack(alignment: .leading, spacing: .none) {
+      if picking, let picker = channels.host.media {
+        picker.view("avatar", { media in picked(media) }, { picking = false })
+      } else {
+        form()
+      }
+    }
+    .frame(width: .full)
+    // The form starts from the channel as it is.
+    .task(id: channel.id) {
+      name = channel.name
+      about = channel.description
+      avatar = channel.avatarUrl
+    }
+  }
+
+  func form() -> View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: .md) {
+        HStack(alignment: .center, spacing: .md) {
+          Avatar(avatar, { name: name.isEmpty ? channel.title : name }).size(.xl)
+          if channels.host.media != none {
+            Button(
+              avatar == none
+                ? String(localized: "allo.channels.create.addPicture", defaultValue: "Add a picture")
+                : String(localized: "allo.channels.create.changePicture", defaultValue: "Change picture"),
+            )
+            .style(.subtle)
+            .size(.sm)
+            .testID("allo-channel-settings-picture")
+            .onPress { picking = true }
+          }
+          if avatar != none {
+            Button(String(localized: "allo.channels.settings.removePicture", defaultValue: "Remove picture"))
+            .style(.plain)
+            .size(.sm)
+            .testID("allo-channel-settings-remove-picture")
+            .onPress { avatar = none }
+          }
+        }
+        TextField($name, String(localized: "allo.channels.create.name", defaultValue: "Name"))
+        .placeholder(String(localized: "allo.channels.create.namePlaceholder", defaultValue: "What people will see"))
+        .maxLength(80)
+        .invalid(name.trimmed().isEmpty)
+        .testID("allo-channel-settings-name")
+        .frame(width: .full)
+        Text("@\(channel.handle)").font(.caption1).foreground(.muted)
+        TextEditor($about, String(localized: "allo.channels.create.about", defaultValue: "About"))
+        .placeholder(String(localized: "allo.channels.create.aboutPlaceholder", defaultValue: "What this channel posts"))
+        .maxLength(500)
+        .autoResize(5)
+        .frame(width: .full)
+        if let message = failure {
+          Text(message).font(.caption1).foreground(.destructive).testID("allo-channel-settings-failure")
+        }
+        Button(String.common(.save))
+        .size(.lg)
+        .fullWidth()
+        .loading(saving)
+        .disabled(name.trimmed().isEmpty || !changed())
+        .testID("allo-channel-settings-save")
+        .onPress { save() }
+        Button(String(localized: "allo.channels.settings.delete", defaultValue: "Delete channel"))
+        .style(.subtle)
+        .tint(.danger)
+        .size(.lg)
+        .fullWidth()
+        .loading(deleting)
+        .testID("allo-channel-settings-delete")
+        .onPress { delete() }
+      }
+      .padding(.horizontal, .md)
+      .padding(.vertical, .md)
+      .frame(width: .full)
+    }
+    .topToolbar(
+      TopToolbar(String(localized: "allo.channels.settings.title", defaultValue: "Channel settings")).navigationBarBackButtonHidden(true),
+    )
+  }
+}
+
+/// What a request's row calls the person: the host's name for them, else "Someone" (an id never reaches the screen).
+public func alloRequesterName(_ person: AlloChannelOwner?) -> String {
+  person?.name ?? String(localized: "allo.channels.requests.someone", defaultValue: "Someone")
+}
+
+/// A private channel's follow requests, in a sheet, for its admins: who asked, with Approve and Decline. An approved
+/// person's devices join the channel's encrypted group by themselves.
+public struct AlloChannelRequestsList: View {
+  let channels: AlloChannels
+  let channel: AlloChannel
+
+  @State private var busy: [String] = []
+
+  func decide(_ accountId: String, _ approve: Bool) {
+    if busy.contains(accountId) { return }
+    busy = busy + [accountId]
+    Task {
+      let _ = await channels.decide(channel, accountId, approve: approve)
+      busy = busy.filter { $0 != accountId }
+    }
+  }
+
+  func rows() -> [AlloChannelRequest] { channels.requests[channel.id] ?? [] }
+
+  func requestsPhase() -> AlloChannelsPhase { channels.requestsPhase[channel.id] ?? AlloChannelsPhase.idle }
+
+  func empty() -> View {
+    VStack(alignment: .leading, spacing: .none) {
+      if requestsPhase() == AlloChannelsPhase.loading || requestsPhase() == AlloChannelsPhase.idle {
+        AlloChannelListSkeleton()
+      } else if requestsPhase() == AlloChannelsPhase.failed {
+        EmptyState(String(localized: "allo.channels.requests.failed", defaultValue: "Couldn't load the requests"))
+        .style(.compact)
+        .action(Button(String.common(.retry)).onPress { Task { await channels.loadRequests(channel) } })
+      } else {
+        EmptyState(String(localized: "allo.channels.requests.empty", defaultValue: "No requests"))
+        .description(String(localized: "allo.channels.requests.emptyDesc", defaultValue: "People who ask to follow this channel appear here."))
+        .style(.compact)
+      }
+    }
+    .frame(width: .full)
+  }
+
+  public var body: some View {
+    VirtualList(rows(), { entry in
+      let person = channels.people[entry.item.id]
+      ListItem(alloRequesterName(person))
+      .supporting(person.map { $0.handle.isEmpty ? "" : "@\($0.handle)" } ?? "")
+      .supportingLines(1)
+      .prefix(Avatar(person?.avatarUrl, { name: alloRequesterName(person) }).size(.lg))
+      .trailing(
+        HStack(alignment: .center, spacing: .xs) {
+          Button(String(localized: "allo.channels.requests.decline", defaultValue: "Decline"))
+          .style(.subtle)
+          .tint(.neutral)
+          .size(.sm)
+          .disabled(busy.contains(entry.item.id))
+          .testID("allo-channel-decline-\(entry.item.id)")
+          .onPress { decide(entry.item.id, false) }
+          Button(String(localized: "allo.channels.requests.approve", defaultValue: "Approve"))
+          .size(.sm)
+          .loading(busy.contains(entry.item.id))
+          .testID("allo-channel-approve-\(entry.item.id)")
+          .onPress { decide(entry.item.id, true) }
+        },
+      )
+      .label(alloRequesterName(person))
+    })
+    .itemKey { request, _ in request.id }
+    .emptyState(empty())
+    .topToolbar(
+      TopToolbar(String(localized: "allo.channels.requests.title", defaultValue: "Follow requests")).navigationBarBackButtonHidden(true),
+    )
+    .task(id: channel.id) { await channels.loadRequests(channel) }
+  }
+}
+
+/// One post on its own page (`/ch/<handle>/<postId>` in a host; where a post's time and a push open): the channel it is
+/// from (opening it), the post with its reactions. A deleted or missing post says so.
+public struct AlloChannelPostScreen: View {
+  let channels: AlloChannels
+  let handle: String
+  let postId: String
+  var onSignIn: () -> Void = {}
+  /// Opens the post's channel; none: the channel's row is not a link.
+  var onOpenChannel: ((AlloChannel) -> Void)? = none
+
+  func missing() -> Bool {
+    channels.openPhase[handle.lowercased()] == AlloChannelsPhase.failed || channels.singlePhase[postId] == AlloChannelsPhase.failed
+  }
+
+  func content() -> View {
+    VStack(alignment: .leading, spacing: .sm) {
+      if let channel = channels.channel(handle), let post = channels.post(channel, postId) {
+        ListItem(channel.title)
+        .supporting("@\(channel.handle) · " + alloFollowerLine(channel.followerCount))
+        .supportingLines(1)
+        .prefix(Avatar(channel.avatarUrl, { name: channel.title }).size(.lg))
+        .label(channel.title)
+        .testID("allo-channel-post-channel")
+        .onPress { if let open = onOpenChannel { open(channel) } }
+        AlloChannelPostView(channels: channels, channel: channel, post: post, onEdit: { _ in }, onSignIn: onSignIn, manage: false)
+      } else if missing() {
+        EmptyState(String(localized: "allo.channels.postNotFound", defaultValue: "Post not found"))
+        .description(String(localized: "allo.channels.postNotFoundDesc", defaultValue: "It may have been deleted, or its link may be wrong."))
+        .style(.compact)
+      } else {
+        AlloChannelFeedSkeleton()
+        .padding(.horizontal, .md)
+      }
+    }
+    .padding(.vertical, .md)
+    .frame(width: .full)
+  }
+
+  public var body: some View {
+    ScrollView {
+      content()
+    }
+    .topToolbar(
+      TopToolbar(channels.channel(handle)?.title ?? String(localized: "allo.channels.post", defaultValue: "Post")),
+    )
+    .task(id: "\(handle)|\(postId)|\(channels.host.readerId ?? "")") {
+      guard let channel = await channels.open(handle) else { return }
+      let _ = await channels.openPost(channel, postId)
+    }
   }
 }

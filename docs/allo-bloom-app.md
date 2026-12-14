@@ -10,9 +10,10 @@ que sigue este plan: [`bloom-migration.md`](./bloom-migration.md), [ADR 0003](./
 - **Una app 100 % Bloom** en `packages/frontend`, con la forma de la app Bloom de Gemies (`Gemies/packages/native`): `bloom.json`,
   `app/` (las rutas, una por archivo), `components/`, `lib/`, `state/`, `assets/` y `locales/` (en, es, it, los de la app Expo).
   Web (allo.you) y Android (`you.allo.app`, el mismo id y la misma firma que la app Expo), iOS después.
-- **Una capa fina sobre AlloSDK.** Las pantallas viven una sola vez en `packages/sdk/bloom` y son las mismas que usa Mention:
-  `AlloInboxScreen`, `AlloConversationScreen`, `AlloChannelsScreen`, `AlloChannelScreen`, `AlloChannelCreateForm`, el aviso de un
-  dispositivo nuevo y la lista de dispositivos. Tres capas (motor, lógica, pantallas); la app es el anfitrión: pone la navegación,
+- **Una capa fina sobre AlloSDK.** Las pantallas viven una sola vez en `packages/sdk/bloom` (los chats son los mismos que usa
+  Mention; los canales solo los aloja Allo, ADR 0004): `AlloInboxScreen`, `AlloConversationScreen`, `AlloChannelsScreen`,
+  `AlloChannelScreen` (con sus ajustes y las solicitudes de un canal privado), `AlloChannelPostScreen`, `AlloChannelCreateForm`, el
+  aviso de un dispositivo nuevo y la lista de dispositivos. Tres capas (motor, lógica, pantallas); la app es el anfitrión: pone la navegación,
   el tema y la sesión de Oxy. Lo que cambia entre anfitriones es una opción (`root`, `leading`), nunca un «si es Allo» en el SDK.
 - **La sesión de Oxy como en Gemies**: un `OxyAccount` con el client id de Allo, el diálogo de Oxy (`OxyAccountSheet`) para cada
   «Iniciar sesión» y `ProfileButton` en la barra lateral. La app es un dispositivo de los chats en cuanto la persona entra (sin PIN
@@ -31,7 +32,8 @@ Siguen la arquitectura de la app Expo donde tiene sentido:
 | `/` | Chats: `AlloInboxScreen` (raíz, con el menú) | `(tabs)/index` |
 | `/c/<id>` | Una conversación: `AlloConversationScreen` | `c/[id]` |
 | `/channels` | Canales: `AlloChannelsScreen` (raíz), crear con `AlloChannelCreateForm` | `(tabs)/updates` |
-| `/ch/<handle>`, `/ch/<handle>/<postId>` | Un canal y un post: `AlloChannelScreen`; para buscadores y lectores sin JavaScript, la página del servidor | `/ch/<handle>` (página pública del Worker) |
+| `/ch/<handle>` | Un canal: `AlloChannelScreen`; sus administradores abren desde la barra los ajustes y, si es privado, las solicitudes (hojas) | `/ch/<handle>` (página pública del Worker) |
+| `/ch/<handle>/<postId>` | Una publicación: `AlloChannelPostScreen` (la abren su hora y una notificación); para buscadores y lectores sin JavaScript, la página del servidor | `/ch/<handle>/<postId>` |
 | `/settings`, `/settings/<page>` | Ajustes: General (cuenta, cerrar sesión), Dispositivos, Privacidad, Bloqueados | `settings/*` |
 
 ## Fases

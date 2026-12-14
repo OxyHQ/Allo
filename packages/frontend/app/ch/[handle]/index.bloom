@@ -1,0 +1,21 @@
+import AlloApp
+import AlloChannelScreens
+import Routes
+import Session
+
+/// One channel (`/ch/<handle>`, the address allo.you's channel pages always had): AlloSDK's channel, its posts, Follow, its
+/// notifications and reactions, and for its admins the composer, its settings and a private channel's requests. A post's time
+/// opens the post (`/ch/<handle>/<postId>`); a deleted channel goes back to the channels.
+struct ChannelScreen: View {
+  let handle: String
+
+  var body: some View {
+    AlloChannelScreen(
+      channels: AlloApp.shared.channels(),
+      handle: handle,
+      onSignIn: { Session.shared.signIn() },
+      onOpenPost: { channel, post in push(Route.channelPost(handle: channel.handle, postId: post.id)) },
+      onDeleted: { replace(Route.channels) },
+    )
+  }
+}

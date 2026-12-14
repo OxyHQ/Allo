@@ -57,9 +57,7 @@
       "following": "フォロー中",
       "requested": "リクエスト済み",
       "request": "フォローをリクエスト",
-      "mute": "ミュート",
-      "unmute": "ミュート解除",
-      "muted": "ミュート中",
+      "muted": "通知オフ",
       "react": "リアクション",
       "edited": "編集済み",
       "video": "動画",
@@ -100,6 +98,28 @@
         "privateUnavailable": "非公開チャンネルにはこの端末で Allo の暗号化チャットが必要なため、ここでは作成できません。",
         "privateFailed": "この端末で非公開チャンネルを準備できませんでした。もう一度お試しください。",
         "submit": "チャンネルを作成"
+      },
+      "openPost": "投稿を開く",
+      "notificationsOn": "通知をオンにする",
+      "notificationsOff": "通知をオフにする",
+      "post": "投稿",
+      "postNotFound": "投稿が見つかりません",
+      "postNotFoundDesc": "削除されたか、リンクが間違っている可能性があります。",
+      "settings": {
+        "title": "チャンネル設定",
+        "delete": "チャンネルを削除",
+        "deleteTitle": "このチャンネルを削除しますか？",
+        "deleteMessage": "投稿とページはすべての人から消え、フォロワーにも届かなくなります。元に戻せません。",
+        "removePicture": "写真を削除"
+      },
+      "requests": {
+        "title": "フォローリクエスト",
+        "someone": "だれか",
+        "decline": "拒否",
+        "approve": "承認",
+        "failed": "リクエストを読み込めませんでした",
+        "empty": "リクエストはありません",
+        "emptyDesc": "このチャンネルのフォローを希望する人がここに表示されます。"
       }
     },
     "devices": {

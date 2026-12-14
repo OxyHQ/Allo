@@ -130,6 +130,12 @@ public final class AlloApp {
         let payload = try? authPayload(await session.account.send(.get, "/accounts"))
         return [you] + operatedOwners(payload, reader: reader)
       }
+      // Who asked to follow a private channel: their Oxy profile, read as the reader (`GET /users/:id`).
+      host.person = { id in
+        let body = try? await session.oxyClient().send(.get, "/users/\(percentEncoded(id))").json()
+        guard let found = body.flatMap({ alloRecipient($0["data"] ?? $0) }) else { return none }
+        return AlloChannelOwner(id: found.id, name: found.name, handle: found.handle, avatarUrl: oxyImageURL(found.avatar, variant: "thumb"))
+      }
       host.media = AlloChannelMediaPicker(view: { use, done, cancel in
         FileManagementScreen(
           account: session.account,

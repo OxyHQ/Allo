@@ -36,9 +36,7 @@
       "following": "Siguiendo",
       "requested": "Solicitado",
       "request": "Pedir seguir",
-      "mute": "Silenciar",
-      "unmute": "Dejar de silenciar",
-      "muted": "Silenciado",
+      "muted": "Notificaciones desactivadas",
       "react": "Reaccionar",
       "edited": "Editado",
       "video": "Vídeo",
@@ -79,6 +77,28 @@
         "standardDesc": "Público: cualquiera puede seguirlo, encontrarlo en Descubrir y leerlo en la web en su enlace.",
         "submit": "Crear canal",
         "title": "Nuevo canal"
+      },
+      "openPost": "Abrir publicación",
+      "notificationsOn": "Activar notificaciones",
+      "notificationsOff": "Silenciar notificaciones",
+      "post": "Publicación",
+      "postNotFound": "Publicación no encontrada",
+      "postNotFoundDesc": "Puede que se haya borrado o que el enlace esté mal.",
+      "settings": {
+        "title": "Ajustes del canal",
+        "delete": "Eliminar canal",
+        "deleteTitle": "¿Eliminar este canal?",
+        "deleteMessage": "Sus publicaciones y su página desaparecen para todos, y sus seguidores dejan de recibirlas. No se puede deshacer.",
+        "removePicture": "Quitar foto"
+      },
+      "requests": {
+        "title": "Solicitudes para seguir",
+        "someone": "Alguien",
+        "decline": "Rechazar",
+        "approve": "Aprobar",
+        "failed": "No se pudieron cargar las solicitudes",
+        "empty": "No hay solicitudes",
+        "emptyDesc": "Aquí aparecen las personas que piden seguir este canal."
       }
     },
     "chats": {

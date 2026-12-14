@@ -57,9 +57,7 @@
       "following": "Takip ediliyor",
       "requested": "İstek gönderildi",
       "request": "Takip isteği gönder",
-      "mute": "Sessize al",
-      "unmute": "Sesi aç",
-      "muted": "Sessizde",
+      "muted": "Bildirimler kapalı",
       "react": "Tepki ver",
       "edited": "Düzenlendi",
       "video": "Video",
@@ -100,6 +98,28 @@
         "privateUnavailable": "Özel kanallar bu cihazda Allo'nun şifreli sohbetlerini gerektirir, bu yüzden burada oluşturulamaz.",
         "privateFailed": "Özel kanal bu cihazda hazırlanamadı. Tekrar dene.",
         "submit": "Kanal oluştur"
+      },
+      "openPost": "Gönderiyi aç",
+      "notificationsOn": "Bildirimleri aç",
+      "notificationsOff": "Bildirimleri kapat",
+      "post": "Gönderi",
+      "postNotFound": "Gönderi bulunamadı",
+      "postNotFoundDesc": "Silinmiş olabilir ya da bağlantısı yanlış olabilir.",
+      "settings": {
+        "title": "Kanal ayarları",
+        "delete": "Kanalı sil",
+        "deleteTitle": "Bu kanal silinsin mi?",
+        "deleteMessage": "Gönderileri ve sayfası herkes için kaldırılır, takipçileri artık bunları almaz. Bu işlem geri alınamaz.",
+        "removePicture": "Fotoğrafı kaldır"
+      },
+      "requests": {
+        "title": "Takip istekleri",
+        "someone": "Biri",
+        "decline": "Reddet",
+        "approve": "Onayla",
+        "failed": "İstekler yüklenemedi",
+        "empty": "İstek yok",
+        "emptyDesc": "Bu kanalı takip etmek isteyenler burada görünür."
       }
     },
     "devices": {

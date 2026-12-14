@@ -57,9 +57,7 @@
       "following": "Seguint",
       "requested": "Sol·licitat",
       "request": "Demana seguir",
-      "mute": "Silencia",
-      "unmute": "Deixa de silenciar",
-      "muted": "Silenciat",
+      "muted": "Notificacions desactivades",
       "react": "Reacciona",
       "edited": "Editat",
       "video": "Vídeo",
@@ -100,6 +98,28 @@
         "privateUnavailable": "Els canals privats necessiten els xats xifrats d'Allo en aquest dispositiu, així que aquí no es poden crear.",
         "privateFailed": "No s'ha pogut preparar el canal privat en aquest dispositiu. Torna-ho a provar.",
         "submit": "Crea el canal"
+      },
+      "openPost": "Obre la publicació",
+      "notificationsOn": "Activa les notificacions",
+      "notificationsOff": "Silencia les notificacions",
+      "post": "Publicació",
+      "postNotFound": "No s'ha trobat la publicació",
+      "postNotFoundDesc": "Pot ser que s'hagi esborrat o que l'enllaç sigui incorrecte.",
+      "settings": {
+        "title": "Configuració del canal",
+        "delete": "Elimina el canal",
+        "deleteTitle": "Vols eliminar aquest canal?",
+        "deleteMessage": "Les seves publicacions i la seva pàgina desapareixen per a tothom, i els seguidors deixen de rebre-les. No es pot desfer.",
+        "removePicture": "Treu la foto"
+      },
+      "requests": {
+        "title": "Sol·licituds per seguir",
+        "someone": "Algú",
+        "decline": "Rebutja",
+        "approve": "Aprova",
+        "failed": "No s'han pogut carregar les sol·licituds",
+        "empty": "No hi ha sol·licituds",
+        "emptyDesc": "Aquí apareixen les persones que demanen seguir aquest canal."
       }
     },
     "devices": {
