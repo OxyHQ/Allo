@@ -588,6 +588,8 @@ func privateChannel() async -> [String] {
   let post = bob.thread(conversationId).first
   out.append("\(post?.sender ?? "-"):\(post?.text ?? "-")")
   out.append(outcomeName(await bob.publish("hola", inChannel: conversationId)))
+  // Nor by the chats' messaging path: a channel's conversation takes no reply, from a follower or anyone.
+  out.append(outcomeName(await bob.reply("hola", in: conversationId)))
   out.append(outcomeName(await bob.react("👍", to: post?.id ?? "", inChannel: conversationId)))
   await alice.sync()
   let mine = alice.thread(conversationId).first?.id ?? ""
@@ -603,7 +605,7 @@ func privateChannel() async -> [String] {
   return out
 }
 
-test("a private channel: its admin posts, an approved follower joins by itself and only reacts, admins come from the group") {
+test("a private channel: its admin posts, an approved follower joins by itself and only reacts (never a post, by publish or reply), admins come from the group") {
   #expect(await privateChannel() == [
     "true true",
     "forbidden",
@@ -611,6 +613,7 @@ test("a private channel: its admin posts, an approved follower joins by itself a
     "joined ch-1 1",
     "sent",
     "alice:primer post",
+    "failed forbidden",
     "failed forbidden",
     "sent",
     "👍 1",

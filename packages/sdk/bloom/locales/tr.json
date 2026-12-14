@@ -63,7 +63,6 @@
       "video": "Video",
       "file": "Dosya",
       "photo": "Fotoğraf",
-      "compose": "Yeni gönderi",
       "composePlaceholder": "Takipçilerine yaz…",
       "editPlaceholder": "Gönderiyi düzenle",
       "addMedia": "Fotoğraf veya video ekle",
@@ -99,12 +98,8 @@
         "privateFailed": "Özel kanal bu cihazda hazırlanamadı. Tekrar dene.",
         "submit": "Kanal oluştur"
       },
-      "openPost": "Gönderiyi aç",
       "notificationsOn": "Bildirimleri aç",
       "notificationsOff": "Bildirimleri kapat",
-      "post": "Gönderi",
-      "postNotFound": "Gönderi bulunamadı",
-      "postNotFoundDesc": "Silinmiş olabilir ya da bağlantısı yanlış olabilir.",
       "settings": {
         "title": "Kanal ayarları",
         "delete": "Kanalı sil",
@@ -120,7 +115,16 @@
         "failed": "İstekler yüklenemedi",
         "empty": "İstek yok",
         "emptyDesc": "Bu kanalı takip etmek isteyenler burada görünür."
-      }
+      },
+      "earlier": "Önceki gönderiler",
+      "linkCopied": "Bağlantı kopyalandı",
+      "reactedWith": "%{emoji} ile tepki verdin",
+      "attached_one": "{{count}} fotoğraf veya video",
+      "attached_other": "{{count}} fotoğraf veya video",
+      "editing": "Gönderi düzenleniyor",
+      "share": "Kanalı paylaş",
+      "info": "Kanal bilgisi",
+      "unfollow": "Takibi bırak"
     },
     "devices": {
       "waiting": "Katılmayı bekliyor",

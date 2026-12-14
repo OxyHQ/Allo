@@ -63,7 +63,6 @@
       "video": "视频",
       "file": "文件",
       "photo": "照片",
-      "compose": "新帖子",
       "composePlaceholder": "写给你的关注者…",
       "editPlaceholder": "编辑帖子",
       "addMedia": "添加照片或视频",
@@ -99,12 +98,8 @@
         "privateFailed": "无法在此设备上设置私密频道。请重试。",
         "submit": "创建频道"
       },
-      "openPost": "打开帖子",
       "notificationsOn": "开启通知",
       "notificationsOff": "关闭通知",
-      "post": "帖子",
-      "postNotFound": "找不到帖子",
-      "postNotFoundDesc": "它可能已被删除，或链接有误。",
       "settings": {
         "title": "频道设置",
         "delete": "删除频道",
@@ -120,7 +115,16 @@
         "failed": "无法加载请求",
         "empty": "没有请求",
         "emptyDesc": "请求关注此频道的人会显示在这里。"
-      }
+      },
+      "earlier": "更早的帖子",
+      "linkCopied": "链接已复制",
+      "reactedWith": "你用 %{emoji} 回应了",
+      "attached_one": "{{count}} 张照片或视频",
+      "attached_other": "{{count}} 张照片或视频",
+      "editing": "正在编辑帖子",
+      "share": "分享频道",
+      "info": "频道信息",
+      "unfollow": "取消关注"
     },
     "devices": {
       "waiting": "等待加入",

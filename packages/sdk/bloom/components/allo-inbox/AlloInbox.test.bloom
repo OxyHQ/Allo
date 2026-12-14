@@ -1,3 +1,4 @@
+import AlloChannels
 import AlloChat
 import AlloInbox
 import AlloShare
@@ -73,4 +74,59 @@ test("a chats screen shows the skeleton while the device starts, the chats once 
 test("chats already held stay in view while the device starts again or cannot reach Allo") {
   #expect(alloChatsView(AlloChatPhase.starting, holding: true) == AlloChatsView.ready)
   #expect(alloChatsView(AlloChatPhase.unavailable("unreachable"), holding: true) == AlloChatsView.ready)
+}
+
+// MARK: The conversation's channel mode
+
+func channelPost(_ id: String, _ at: Double) -> AlloChannelPost {
+  AlloChannelPost(id: id, channelId: "c1", text: id, publishedAt: at)
+}
+
+test("a channel's posts are the thread's messages: oldest first, one sender, dated and run as a chat's") {
+  let start = 1_796_896_800_000.0
+  // The feed comes newest first.
+  let feed = [channelPost("p3", start + 5_400_000.0), channelPost("p2", start + 60_000.0), channelPost("p1", start)]
+  let stamps = alloChannelStamps(feed, channelId: "c1")
+  #expect(stamps.map { $0.id } == ["p1", "p2", "p3"])
+  #expect(stamps.map { $0.sender } == ["c1", "c1", "c1"])
+  let lines = alloThreadStamps(stamps, me: "", today: "Today", yesterday: "Yesterday", now: Date(millisecondsSince1970: start + 86_400_000.0 * 30.0))
+  #expect(lines.map { $0.id } == ["day-p1", "p1", "p2", "day-p3", "p3"])
+  #expect(lines.map { $0.continues } == [false, false, true, false, false])
+}
+
+test("a link to a post the feed's pages do not hold yet adds it to the thread, once; a deleted one is not shown") {
+  let feed = [channelPost("p2", 2.0), channelPost("p1", 1.0)]
+  #expect(alloChannelThreadPosts(feed, focused: none).map { $0.id } == ["p2", "p1"])
+  #expect(alloChannelThreadPosts(feed, focused: channelPost("p1", 1.0)).map { $0.id } == ["p2", "p1"])
+  #expect(alloChannelThreadPosts(feed, focused: channelPost("p0", 0.5)).map { $0.id } == ["p2", "p1", "p0"])
+  var gone = channelPost("p0", 0.5)
+  gone.state = "deleted"
+  #expect(alloChannelThreadPosts(feed, focused: gone).map { $0.id } == ["p2", "p1"])
+}
+
+test("a post's reactions are the bubble's pills, the most chosen first; a press takes the reader's back or makes it theirs") {
+  let post = alloChannelPost(JSON.parse("{\"id\":\"p1\",\"text\":\"x\",\"reactions\":[{\"emoji\":\"❤️\",\"count\":2},{\"emoji\":\"👍\",\"count\":12},{\"emoji\":\"😮\",\"count\":0}],\"myReaction\":\"👍\"}"), channelId: "c1")!
+  #expect(alloChannelReactionPills(post) == ["👍 12", "❤️ 2"])
+  #expect(alloChannelPillEmoji("👍 12") == "👍")
+  #expect(alloChannelNextReaction(post, "👍") == none)
+  #expect(alloChannelNextReaction(post, "❤️") == "❤️")
+}
+
+test("only the channel's owner and its admins get the composer, never a follower, and none once it is deleted") {
+  var channel = AlloChannel(id: "c1", handle: "news")
+  channel.viewer.following = true
+  #expect(!alloChannelComposes(channel))
+  channel.viewer.admin = true
+  #expect(alloChannelComposes(channel))
+  channel.state = "deleted"
+  #expect(!alloChannelComposes(channel))
+}
+
+test("a channel's link and a post's: its page at allo.you") {
+  let channel = AlloChannel(id: "c1", handle: "notasdenate")
+  #expect(alloChannelAddress(channel) == "https://allo.you/ch/notasdenate")
+  #expect(alloChannelAddress(channel, postId: "p1") == "https://allo.you/ch/notasdenate/p1")
+  var given = channel
+  given.url = "https://allo.you/ch/notas"
+  #expect(alloChannelAddress(given, postId: "p1") == "https://allo.you/ch/notas/p1")
 }

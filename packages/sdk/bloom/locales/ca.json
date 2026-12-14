@@ -63,7 +63,6 @@
       "video": "Vídeo",
       "file": "Fitxer",
       "photo": "Foto",
-      "compose": "Publicació nova",
       "composePlaceholder": "Escriu als teus seguidors…",
       "editPlaceholder": "Edita la publicació",
       "addMedia": "Afegeix fotos o vídeos",
@@ -99,12 +98,8 @@
         "privateFailed": "No s'ha pogut preparar el canal privat en aquest dispositiu. Torna-ho a provar.",
         "submit": "Crea el canal"
       },
-      "openPost": "Obre la publicació",
       "notificationsOn": "Activa les notificacions",
       "notificationsOff": "Silencia les notificacions",
-      "post": "Publicació",
-      "postNotFound": "No s'ha trobat la publicació",
-      "postNotFoundDesc": "Pot ser que s'hagi esborrat o que l'enllaç sigui incorrecte.",
       "settings": {
         "title": "Configuració del canal",
         "delete": "Elimina el canal",
@@ -120,7 +115,16 @@
         "failed": "No s'han pogut carregar les sol·licituds",
         "empty": "No hi ha sol·licituds",
         "emptyDesc": "Aquí apareixen les persones que demanen seguir aquest canal."
-      }
+      },
+      "earlier": "Publicacions anteriors",
+      "linkCopied": "Enllaç copiat",
+      "reactedWith": "Has reaccionat amb %{emoji}",
+      "attached_one": "{{count}} foto o vídeo",
+      "attached_other": "{{count}} fotos o vídeos",
+      "editing": "Editant la publicació",
+      "share": "Comparteix el canal",
+      "info": "Informació del canal",
+      "unfollow": "Deixa de seguir"
     },
     "devices": {
       "waiting": "Esperant per unir-se",

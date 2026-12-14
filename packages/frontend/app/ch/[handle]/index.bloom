@@ -1,20 +1,20 @@
 import AlloApp
-import AlloChannelScreens
+import AlloChannels
+import AlloInbox
 import Routes
 import Session
 
-/// One channel (`/ch/<handle>`, the address allo.you's channel pages always had): AlloSDK's channel, its posts, Follow, its
-/// notifications and reactions, and for its admins the composer, its settings and a private channel's requests. A post's time
-/// opens the post (`/ch/<handle>/<postId>`); a deleted channel goes back to the channels.
+/// One channel (`/ch/<handle>`, the address allo.you's channel pages always had): Allo's conversation in its channel mode, the same
+/// screen as a chat (AlloSDK's `AlloConversationView`). Its posts are the thread's messages; its owner and admins publish from the
+/// composer, everyone else follows it and its notifications from the bar; its name opens its info (settings and requests for its
+/// admins). Signed out it reads a standard channel, and Follow asks for sign-in. A deleted channel goes back to the channels.
 struct ChannelScreen: View {
   let handle: String
 
   var body: some View {
-    AlloChannelScreen(
-      channels: AlloApp.shared.channels(),
-      handle: handle,
+    AlloConversationView(
+      mode: AlloConversationMode.channel(AlloApp.shared.channels(), handle),
       onSignIn: { Session.shared.signIn() },
-      onOpenPost: { channel, post in push(Route.channelPost(handle: channel.handle, postId: post.id)) },
       onDeleted: { replace(Route.channels) },
     )
   }

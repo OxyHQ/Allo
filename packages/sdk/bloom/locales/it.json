@@ -63,7 +63,6 @@
       "video": "Video",
       "file": "File",
       "photo": "Foto",
-      "compose": "Nuovo post",
       "composePlaceholder": "Scrivi ai tuoi follower…",
       "editPlaceholder": "Modifica il post",
       "addMedia": "Aggiungi foto o video",
@@ -99,12 +98,8 @@
         "privateFailed": "Impossibile preparare il canale privato su questo dispositivo. Riprova.",
         "submit": "Crea canale"
       },
-      "openPost": "Apri post",
       "notificationsOn": "Attiva le notifiche",
       "notificationsOff": "Disattiva le notifiche",
-      "post": "Post",
-      "postNotFound": "Post non trovato",
-      "postNotFoundDesc": "Potrebbe essere stato eliminato, o il link potrebbe essere sbagliato.",
       "settings": {
         "title": "Impostazioni del canale",
         "delete": "Elimina canale",
@@ -120,7 +115,16 @@
         "failed": "Impossibile caricare le richieste",
         "empty": "Nessuna richiesta",
         "emptyDesc": "Qui compaiono le persone che chiedono di seguire questo canale."
-      }
+      },
+      "earlier": "Post precedenti",
+      "linkCopied": "Link copiato",
+      "reactedWith": "Hai reagito con %{emoji}",
+      "attached_one": "{{count}} foto o video",
+      "attached_other": "{{count}} foto o video",
+      "editing": "Modifica del post",
+      "share": "Condividi canale",
+      "info": "Info sul canale",
+      "unfollow": "Smetti di seguire"
     },
     "devices": {
       "waiting": "In attesa di unirsi",

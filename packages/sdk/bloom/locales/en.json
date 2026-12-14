@@ -42,7 +42,6 @@
       "video": "Video",
       "file": "File",
       "photo": "Photo",
-      "compose": "New post",
       "composePlaceholder": "Write to your followers…",
       "editPlaceholder": "Edit the post",
       "addMedia": "Add photos or videos",
@@ -78,12 +77,8 @@
         "submit": "Create channel",
         "title": "New channel"
       },
-      "openPost": "Open post",
       "notificationsOn": "Turn on notifications",
       "notificationsOff": "Turn off notifications",
-      "post": "Post",
-      "postNotFound": "Post not found",
-      "postNotFoundDesc": "It may have been deleted, or its link may be wrong.",
       "settings": {
         "title": "Channel settings",
         "delete": "Delete channel",
@@ -99,7 +94,16 @@
         "failed": "Couldn't load the requests",
         "empty": "No requests",
         "emptyDesc": "People who ask to follow this channel appear here."
-      }
+      },
+      "earlier": "Earlier posts",
+      "linkCopied": "Link copied",
+      "reactedWith": "Reacted with %{emoji}",
+      "attached_one": "{{count}} photo or video",
+      "attached_other": "{{count}} photos or videos",
+      "editing": "Editing the post",
+      "share": "Share channel",
+      "info": "Channel info",
+      "unfollow": "Unfollow"
     },
     "chats": {
       "unavailable": "Chats aren't available yet",

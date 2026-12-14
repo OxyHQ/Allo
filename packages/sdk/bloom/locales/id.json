@@ -63,7 +63,6 @@
       "video": "Video",
       "file": "File",
       "photo": "Foto",
-      "compose": "Postingan baru",
       "composePlaceholder": "Tulis untuk pengikut Anda…",
       "editPlaceholder": "Edit postingan",
       "addMedia": "Tambahkan foto atau video",
@@ -99,12 +98,8 @@
         "privateFailed": "Tidak bisa menyiapkan kanal privat di perangkat ini. Coba lagi.",
         "submit": "Buat kanal"
       },
-      "openPost": "Buka postingan",
       "notificationsOn": "Nyalakan notifikasi",
       "notificationsOff": "Matikan notifikasi",
-      "post": "Postingan",
-      "postNotFound": "Postingan tidak ditemukan",
-      "postNotFoundDesc": "Mungkin sudah dihapus, atau tautannya salah.",
       "settings": {
         "title": "Pengaturan saluran",
         "delete": "Hapus saluran",
@@ -120,7 +115,16 @@
         "failed": "Tidak dapat memuat permintaan",
         "empty": "Tidak ada permintaan",
         "emptyDesc": "Orang yang meminta mengikuti saluran ini muncul di sini."
-      }
+      },
+      "earlier": "Postingan sebelumnya",
+      "linkCopied": "Tautan disalin",
+      "reactedWith": "Bereaksi dengan %{emoji}",
+      "attached_one": "{{count}} foto atau video",
+      "attached_other": "{{count}} foto atau video",
+      "editing": "Mengedit postingan",
+      "share": "Bagikan saluran",
+      "info": "Info saluran",
+      "unfollow": "Berhenti mengikuti"
     },
     "devices": {
       "waiting": "Menunggu bergabung",

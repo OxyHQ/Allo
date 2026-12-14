@@ -1,21 +1,21 @@
 import AlloApp
-import AlloChannelScreens
+import AlloChannels
+import AlloInbox
 import Routes
 import Session
 
-/// One post of a channel (`/ch/<handle>/<postId>`, the address of its page on allo.you): AlloSDK's post with its reactions, and
-/// its channel, which opens the channel. Where a post's time and a channel post's notification open.
+/// A post's link (`/ch/<handle>/<postId>`, the address of its page on allo.you, and where a channel post's notification opens): the
+/// channel's conversation, the same as `/ch/<handle>`, with that post read when its pages do not hold it and highlighted.
 struct ChannelPostScreen: View {
   let handle: String
   let postId: String
 
   var body: some View {
-    AlloChannelPostScreen(
-      channels: AlloApp.shared.channels(),
-      handle: handle,
-      postId: postId,
+    AlloConversationView(
+      mode: AlloConversationMode.channel(AlloApp.shared.channels(), handle),
+      focus: postId,
       onSignIn: { Session.shared.signIn() },
-      onOpenChannel: { channel in push(Route.channel(handle: channel.handle)) },
+      onDeleted: { replace(Route.channels) },
     )
   }
 }

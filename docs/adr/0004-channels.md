@@ -162,17 +162,28 @@ every verified device of its admins (role `admin`) and of each approved follower
   functions for Allo's API), the followed list, Discover, one channel's feed, follow, mute, react, and the admin's
   publish, edit and delete; private channels read their posts through host functions (`AlloPrivateChannelFeed`,
   the host's `AlloChat`), so the module never imports the engine and a host with no chat device builds without it.
-- **Screens** (`components/allo-channel-screens`, a folder name of its own: two folders of one name are one module): `AlloChannelsScreen` (followed + Discover), `AlloChannelScreen` (header,
-  follower count, Follow / Following, mute, the feed, reactions; the composer for admins), `AlloChannelComposer`.
+- **Screens** (`components/allo-channel-screens`, a folder name of its own: two folders of one name are one module): `AlloChannelsScreen` (followed + Discover).
   Bloom's bases only (Button, Surface, TopToolbar, ListItem, Avatar, Skeleton, EmptyState); pure flow layout; the theme
   is the host's; no shadows; strings in the SDK's locales.
+- **One channel is the conversation** (owner, 2026-12-14, replacing `AlloChannelScreen`, `AlloChannelComposer` and
+  `AlloChannelPostScreen`): Allo's one conversation screen (`AlloConversationView`, `components/allo-inbox`) in its channel
+  mode, as WhatsApp's channels are. The posts are the thread's messages, drawn by the chats' own pieces (the thread's
+  lines and day labels, BloomUI's bubble with its reactions, the long press's menu: quick reactions, Copy, Share, and Edit
+  and Delete for an admin; photos in the media viewer). The toolbar is the chat's: the channel's picture, name and
+  followers; a press opens the channel's info (about, Share, notifications, Follow / Unfollow, and for admins its
+  settings and a private channel's requests). The bar: the composer only for the owner and the admins it added
+  (`POST /v1/channels/:id/posts` checks it again; `AlloChannels.publish` sends nothing for anyone else; a private
+  channel's conversation takes no `reply` or attachment from the chats' bar, and its engine seals a follower's reactions
+  only); for everyone else the channel's state, Following with its notifications or Follow. A standard channel has no
+  conversation in the engine: the mode hands the API's posts to the thread as its messages (no conversation is made on
+  the server). `/ch/<handle>/<postId>` opens the channel's conversation with that post read and highlighted.
 - **Admin screens** (approved 2026-12-14): `AlloChannelSettingsScreen` (name, about and picture, `PATCH`; delete the
   channel behind a confirmation, `DELETE`, then the host goes back to the list), `AlloChannelRequestsScreen` (a
   private channel's follow requests, approve or decline; an approved account's devices join the group by themselves,
-  ADR 0003 3.1, so approving needs no device call) and `AlloChannelPostScreen` (one post, `/ch/<handle>/<postId>`,
-  with its reactions: where a post's time and a push open).
+  ADR 0003 3.1, so approving needs no device call), as `AlloChannelSettingsForm` and `AlloChannelRequestsList`, pages
+  of the channel's info sheet.
 - **Hosts** own navigation and theme. The Allo app is the host: `/channels` (a root destination), `/ch/<handle>`,
-  `/ch/<handle>/<postId>`, and the admin screens pushed from the channel's toolbar. **Mention hosts nothing of
+  `/ch/<handle>/<postId>` (both the channel's conversation), and the admin sheets from the channel's info. **Mention hosts nothing of
   channels** (owner, 2026-12-14): its `/channels` wrappers are removed and its addresses answer 404. No app-specific
   branch inside the SDK; the screens load lazily.
 - **Built** (2026-12-11): the screens and the logic, 17 `bloom test` cases over a fake host. The create form
