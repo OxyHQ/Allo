@@ -83,6 +83,8 @@ export const channelFollows = pgTable(
     accountId: text().notNull(),
     state: text({ enum: CHANNEL_FOLLOW_STATES }).notNull(),
     muted: boolean().notNull().default(false),
+    /** When the follower last opened the channel: its posts after it are unread in their chats. Starts at the follow. */
+    lastReadAt: timestamptz().notNull().defaultNow(),
     createdAt: createdAt(),
   },
   (t) => [

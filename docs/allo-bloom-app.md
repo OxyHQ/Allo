@@ -29,9 +29,9 @@ Siguen la arquitectura de la app Expo donde tiene sentido:
 
 | Ruta | Pantalla | Antes (Expo) |
 | --- | --- | --- |
-| `/` | Chats: `AlloInboxScreen` (raíz, con el menú) | `(tabs)/index` |
+| `/` | Chats: `AlloInboxScreen` (raíz, con el menú): las conversaciones y los canales que sigues o administras en una sola lista, por última actividad, con no leídos y silencio | `(tabs)/index` |
 | `/c/<id>` | Una conversación: `AlloConversationScreen` | `c/[id]` |
-| `/channels` | Canales: `AlloChannelsScreen` (raíz), crear con `AlloChannelCreateForm` | `(tabs)/updates` |
+| `/channels` | Descubrir canales: `AlloChannelsScreen` (raíz: buscar y seguir), crear con `AlloChannelCreateForm`. Los canales que sigues o administras son filas de los chats (`/`), como en Telegram | `(tabs)/updates` |
 | `/ch/<handle>` | Un canal: la conversación (`AlloConversationView`) en su modo canal, como los canales de WhatsApp; su nombre abre la info (ajustes y solicitudes para sus administradores); para buscadores y lectores sin JavaScript, la página del servidor | `/ch/<handle>` (página pública del Worker) |
 | `/ch/<handle>/<postId>` | Enlace a una publicación (y donde abre su notificación): la conversación del canal con esa publicación resaltada | `/ch/<handle>/<postId>` |
 | `/settings`, `/settings/<page>` | Ajustes: General (cuenta, cerrar sesión), Dispositivos, Privacidad, Bloqueados | `settings/*` |

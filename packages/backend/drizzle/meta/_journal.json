@@ -141,6 +141,13 @@
       "when": 1797062160603,
       "tag": "0019_member_inbox",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797282820412,
+      "tag": "0020_channel_follow_read",
+      "breakpoints": true
     }
   ]
 }

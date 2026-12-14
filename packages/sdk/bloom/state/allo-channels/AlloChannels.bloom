@@ -50,6 +50,16 @@ public struct AlloChannelViewer: Equatable {
   public var requested: Bool = false
   public var muted: Bool = false
   public var admin: Bool = false
+  /// The posts since the reader last opened it (`PUT /v1/channels/:id/read`), as the reader's chats count them; 0 for an admin.
+  public var unread: Int = 0
+}
+
+/// A channel's newest post as its row in the reader's chats shows it: its words, the kind of its first medium (`image`, `video`,
+/// `file`, or empty) and when (epoch milliseconds).
+public struct AlloChannelLastPost: Equatable {
+  public var text: String = ""
+  public var media: String = ""
+  public var at: Double = 0.0
 }
 
 /// A channel, as the API gives it.
@@ -70,6 +80,8 @@ public struct AlloChannel: Equatable, Identifiable {
   /// Its page on the web, none for a private channel.
   public var url: String? = none
   public var viewer: AlloChannelViewer = AlloChannelViewer()
+  /// The newest live post, on the lists that are the reader's chats; none otherwise, or with no post.
+  public var lastPost: AlloChannelLastPost? = none
 
   public var isPrivate: Bool { kind == "private" }
   /// What a row and the toolbar call it: its name, else its handle.
@@ -135,6 +147,14 @@ public func alloChannel(_ value: JSONValue?) -> AlloChannel? {
       requested: viewer["requested"]?.bool == true,
       muted: viewer["muted"]?.bool == true,
       admin: viewer["admin"]?.bool == true,
+      unread: max(viewer["unread"]?.int ?? 0, 0),
+    )
+  }
+  if let last = object["lastPost"]?.object {
+    channel.lastPost = AlloChannelLastPost(
+      text: alloChannelString(last, "text") ?? "",
+      media: alloChannelString(last, "media") ?? "",
+      at: alloChannelTime(last["publishedAt"]),
     )
   }
   return channel
@@ -423,7 +443,10 @@ public final class AlloChannels {
   }
 
   /// Keeps `channel` everywhere it is listed.
-  func keep(_ channel: AlloChannel) {
+  func keep(_ given: AlloChannel) {
+    // A read of one channel carries no newest post (only the chat lists do): the one held stays.
+    var channel = given
+    if channel.lastPost == none, let held = known[channel.id] { channel.lastPost = held.lastPost }
     known[channel.id] = channel
     handles[channel.handle.lowercased()] = channel.id
     followed = followed.map { $0.id == channel.id ? channel : $0 }
@@ -458,6 +481,26 @@ public final class AlloChannels {
     return feedOf(channel).posts.filter { $0.state == "live" }
   }
 
+  /// The channels that are rows of the reader's chats: the ones they follow (not a request still waiting) and the ones they run,
+  /// each once, live.
+  public var inChats: [AlloChannel] {
+    let theirs = yours.filter { $0.state == "live" }
+    let ids = theirs.map { $0.id }
+    return theirs + followed.filter { $0.viewer.following && $0.state == "live" && !ids.contains($0.id) }
+  }
+
+  /// The reader opened the channel: its posts are read in their chats (`PUT /v1/channels/:id/read`, a follower's only). The count
+  /// goes to zero at once.
+  public func markRead(_ channel: AlloChannel) async {
+    guard signedIn, channel.viewer.following else { return }
+    if let held = known[channel.id], held.viewer.unread > 0 {
+      var next = held
+      next.viewer.unread = 0
+      keep(next)
+    }
+    let _ = await call("PUT", "/v1/channels/\(percentEncoded(channel.id))/read")
+  }
+
   /// Whether the reader may read the channel's posts.
   public func canRead(_ channel: AlloChannel) -> Bool {
     if !channel.isPrivate { return true }
@@ -474,7 +517,7 @@ public final class AlloChannels {
       return
     }
     if followed.isEmpty { followedPhase = AlloChannelsPhase.loading }
-    let (status, body) = await call("GET", "/v1/channels", query: ["followed": "1"])
+    let (status, body) = await call("GET", "/v1/channels", query: ["followed": "1", "limit": "50"])
     if ok(status) {
       followed = keepAll(alloChannelPage(body).0)
       followedPhase = AlloChannelsPhase.ready
@@ -702,6 +745,7 @@ public final class AlloChannels {
     feeds[channel.id] = held
     var touched = channel
     touched.lastPostAt = post.publishedAt
+    touched.lastPost = AlloChannelLastPost(text: post.text, media: post.media.first?.kind ?? "", at: post.publishedAt)
     keep(touched)
     return true
   }

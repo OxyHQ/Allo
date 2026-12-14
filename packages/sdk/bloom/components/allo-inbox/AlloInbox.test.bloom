@@ -130,3 +130,35 @@ test("a channel's link and a post's: its page at allo.you") {
   given.url = "https://allo.you/ch/notas"
   #expect(alloChannelAddress(given, postId: "p1") == "https://allo.you/ch/notas/p1")
 }
+
+// MARK: Channels in the chats
+
+func listed(_ id: String, _ handle: String, at: Double, unread: Int = 0, muted: Bool = false, text: String = "", media: String = "") -> AlloChannel {
+  var channel = AlloChannel(id: id, handle: handle, name: handle.uppercased())
+  channel.viewer.following = true
+  channel.viewer.unread = unread
+  channel.viewer.muted = muted
+  channel.lastPost = AlloChannelLastPost(text: text, media: media, at: at)
+  return channel
+}
+
+test("a channel's row: its name, its newest post's first line (or what it holds), when, unread and muted") {
+  let rows = alloChannelInboxRows([listed("c1", "news", at: 5.0, unread: 3, muted: true, text: "Big news\nand more"), listed("c2", "pics", at: 2.0, media: "image")])
+  #expect(rows.map { $0.id } == ["channel-c1", "channel-c2"])
+  #expect(rows.map { $0.name } == ["NEWS", "PICS"])
+  #expect(rows.map { $0.lastLine } == ["Big news", "Photo"])
+  #expect(rows.map { $0.channel } == ["news", "pics"])
+  #expect(rows.map { $0.unread } == [3, 0])
+  #expect(rows.map { $0.muted } == [true, false])
+  var quiet = AlloChannel(id: "c3", handle: "quiet")
+  quiet.lastPostAt = 7.0
+  #expect(alloChannelInboxRows([quiet])[0].lastAt == 7.0)
+  #expect(alloChannelInboxRows([quiet])[0].lastLine == "")
+}
+
+test("one list, as Telegram's: chats and channels together, the latest activity first") {
+  let chats = [AlloInboxRow(id: "v1", name: "Ana", picture: "", lastLine: "hola", lastAt: 4.0, unread: 1), AlloInboxRow(id: "v2", name: "Bo", picture: "", lastLine: "ok", lastAt: 1.0, unread: 0)]
+  let channels = alloChannelInboxRows([listed("c1", "news", at: 5.0), listed("c2", "pics", at: 2.0)])
+  #expect(alloInboxMerged(chats, channels).map { $0.id } == ["channel-c1", "v1", "channel-c2", "v2"])
+  #expect(alloInboxMerged(chats, []).map { $0.id } == ["v1", "v2"])
+}

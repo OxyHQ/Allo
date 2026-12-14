@@ -18,7 +18,8 @@
       "empty": "まだメッセージはありません",
       "emptyHint": "送受信したメッセージはエンドツーエンドで暗号化され、ここに表示されます。",
       "title": "チャット",
-      "new": "新しいメッセージ"
+      "new": "新しいメッセージ",
+      "channel": "チャンネル"
     },
     "chats": {
       "unavailable": "チャットはまだ利用できません",
@@ -42,15 +43,10 @@
       "open": "Allo を開く"
     },
     "channels": {
-      "title": "チャンネル",
-      "tabFollowing": "フォロー中",
-      "tabDiscover": "見つける",
       "search": "チャンネルを検索",
       "loadFailed": "チャンネルを読み込めませんでした",
       "discoverEmpty": "まだチャンネルはありません",
       "noResults": "チャンネルが見つかりません",
-      "followingEmpty": "まだチャンネルをフォローしていません",
-      "followingEmptyDesc": "フォロー中のチャンネルがここに表示されます。「見つける」で探してみましょう。",
       "followers_one": "フォロワー {{count}} 人",
       "followers_other": "フォロワー {{count}} 人",
       "follow": "フォロー",
@@ -124,7 +120,8 @@
       "editing": "投稿を編集中",
       "share": "チャンネルを共有",
       "info": "チャンネル情報",
-      "unfollow": "フォローをやめる"
+      "unfollow": "フォローをやめる",
+      "discoverTitle": "チャンネルを探す"
     },
     "devices": {
       "waiting": "参加を待っています",

@@ -1,11 +1,12 @@
-// The channel screens (ADR 0004 §6), once for every app: `AlloChannelsScreen` (the channels the reader follows, theirs, and
-// Discover), and the sheets of a channel's info for its admins, `AlloChannelSettingsForm` and `AlloChannelRequestsList`. One
-// channel is no screen of its own: it is the conversation in its channel mode (`AlloInbox`'s `AlloConversationView`), its posts
+// The channel screens (ADR 0004 §6), once for every app: `AlloChannelsScreen` (Discover and New channel; the channels the reader
+// follows or runs are rows of their chats, `AlloInboxScreen`), and the sheets of a channel's info for its admins,
+// `AlloChannelSettingsForm` and `AlloChannelRequestsList`. One channel is no screen of its own: it is the conversation in its
+// channel mode (`AlloInbox`'s `AlloConversationView`), its posts
 // the thread's messages, as WhatsApp's channels are. They draw `AlloChannels` (the logic) and nothing else.
 //
 // The host owns navigation and the theme: it places a screen in its route, opens a channel (`onOpen`), and asks for sign-in
 // (`onSignIn`); nothing here pushes, paints a background of its own or knows which app it is in. Bloom's bases only (TopToolbar,
-// Segmented, Search, ListItem, Avatar, Card, Button, Menu, Image, TextEditor, EmptyState, the skeleton), laid out in flow.
+// Search, ListItem, Avatar, Card, Button, Menu, Image, TextEditor, EmptyState, the skeleton), laid out in flow.
 
 import AlloChannels
 
@@ -133,12 +134,9 @@ public struct AlloChannelRow: View {
 }
 
 /// Which list `AlloChannelsScreen` shows.
-public enum AlloChannelsTab: String {
-  case following
-  case discover
-}
-
-/// The channels: the reader's (followed, and the ones they run) and Discover with its search. Signed out it is Discover alone.
+/// Discover: the standard channels by followers, or the ones that match a search, each with Follow; and New channel for a reader
+/// with an account to make one for. The channels the reader follows or runs are no list of their own: they are rows of their chats
+/// (`AlloInboxScreen`), as Telegram's are. Signed out, Follow asks for sign-in.
 public struct AlloChannelsScreen: View {
   let channels: AlloChannels
   let onOpen: (AlloChannel) -> Void
@@ -149,76 +147,39 @@ public struct AlloChannelsScreen: View {
   var root: Bool = false
   var leading: View? = none
 
-  @State private var tab: String = AlloChannelsTab.following.rawValue
   @State private var query: String = ""
   @State private var creating: Bool = false
 
-  func shown() -> String { channels.signedIn ? tab : AlloChannelsTab.discover.rawValue }
-
-  func rows() -> [AlloChannel] {
-    if shown() == AlloChannelsTab.discover.rawValue { return channels.discovered }
-    let theirs = channels.yours.map { $0.id }
-    return channels.yours + channels.followed.filter { !theirs.contains($0.id) }
-  }
-
-  func phase() -> AlloChannelsPhase {
-    shown() == AlloChannelsTab.discover.rawValue ? channels.discoverPhase : channels.followedPhase
-  }
-
   func head() -> View {
     VStack(alignment: .leading, spacing: .sm) {
-      if channels.signedIn {
-        Segmented($tab) {
-          Option(AlloChannelsTab.following.rawValue, String(localized: "allo.channels.tabFollowing", defaultValue: "Following"))
-          Option(AlloChannelsTab.discover.rawValue, String(localized: "allo.channels.tabDiscover", defaultValue: "Discover"))
-        }
-        .frame(width: .full)
-      }
-      if shown() == AlloChannelsTab.discover.rawValue {
-        Search($query)
-        .placeholder(String(localized: "allo.channels.search", defaultValue: "Search channels"))
-        .label(String(localized: "allo.channels.search", defaultValue: "Search channels"))
-        .autocapitalize(.none)
-        .autocorrect(false)
-        .onClearText { query = "" }
-        .frame(width: .full)
-      }
+      Search($query)
+      .placeholder(String(localized: "allo.channels.search", defaultValue: "Search channels"))
+      .label(String(localized: "allo.channels.search", defaultValue: "Search channels"))
+      .autocapitalize(.none)
+      .autocorrect(false)
+      .onClearText { query = "" }
+      .frame(width: .full)
     }
     .padding(.horizontal, .md)
     .padding(.vertical, .sm)
     .frame(width: .full)
   }
 
-  func reload() async {
-    if shown() == AlloChannelsTab.discover.rawValue {
-      await channels.discover(query)
-    } else {
-      await channels.loadFollowed()
-    }
-  }
-
   func empty() -> View {
     VStack(alignment: .leading, spacing: .none) {
-      if phase() == AlloChannelsPhase.loading || phase() == AlloChannelsPhase.idle {
+      if channels.discoverPhase == AlloChannelsPhase.loading || channels.discoverPhase == AlloChannelsPhase.idle {
         AlloChannelListSkeleton()
-      } else if phase() == AlloChannelsPhase.failed {
+      } else if channels.discoverPhase == AlloChannelsPhase.failed {
         EmptyState(String(localized: "allo.channels.loadFailed", defaultValue: "Couldn't load channels"))
         .style(.compact)
-        .action(Button(String.common(.retry)).onPress { Task { await reload() } })
-      } else if shown() == AlloChannelsTab.discover.rawValue {
+        .action(Button(String.common(.retry)).onPress { Task { await channels.discover(query) } })
+      } else {
         EmptyState(
           channels.searched.isEmpty
             ? String(localized: "allo.channels.discoverEmpty", defaultValue: "No channels yet")
             : String(localized: "allo.channels.noResults", defaultValue: "No channels found"),
         )
         .style(.compact)
-      } else {
-        EmptyState(String(localized: "allo.channels.followingEmpty", defaultValue: "You don't follow any channel yet"))
-        .description(String(localized: "allo.channels.followingEmptyDesc", defaultValue: "Channels you follow appear here. Find some in Discover."))
-        .style(.compact)
-        .action(
-          Button(String(localized: "allo.channels.tabDiscover", defaultValue: "Discover")).onPress { tab = AlloChannelsTab.discover.rawValue },
-        )
       }
     }
     .frame(width: .full)
@@ -234,7 +195,7 @@ public struct AlloChannelsScreen: View {
   }
 
   func toolbar() -> View {
-    let title = String(localized: "allo.channels.title", defaultValue: "Channels")
+    let title = String(localized: "allo.channels.discoverTitle", defaultValue: "Discover channels")
     if !(channels.signedIn && !channels.owners.isEmpty) {
       return alloChannelsToolbar(title, root: root, leading: leading, trailing: actions)
     }
@@ -251,20 +212,14 @@ public struct AlloChannelsScreen: View {
   }
 
   public var body: some View {
-    VirtualList(rows(), { entry in
-      AlloChannelRow(
-        channels: channels,
-        channel: entry.item,
-        follow: shown() == AlloChannelsTab.discover.rawValue,
-        onOpen: onOpen,
-        onSignIn: onSignIn,
-      )
+    VirtualList(channels.discovered, { entry in
+      AlloChannelRow(channels: channels, channel: entry.item, follow: true, onOpen: onOpen, onSignIn: onSignIn)
     })
     .itemKey { channel, _ in channel.id }
     .headerContent(head())
     .headerFitsContent()
     .emptyState(empty())
-    .onEndReached(shown() == AlloChannelsTab.discover.rawValue && channels.discoverCursor != none ? { Task { await channels.discoverMore() } } : none, 0.5)
+    .onEndReached(channels.discoverCursor != none ? { Task { await channels.discoverMore() } } : none, 0.5)
     .topToolbar(toolbar())
     .sheet(
       creating,
@@ -282,10 +237,10 @@ public struct AlloChannelsScreen: View {
       },
       { onDismiss: { creating = false } },
     )
+    // The accounts the reader can make a channel for (New channel), and what they follow (each row's Follow).
     .task(id: channels.host.readerId ?? "") { await channels.loadFollowed() }
-    // Discover's search waits 300 ms after the last key.
-    .task(id: "\(shown())|\(query)") {
-      if shown() != AlloChannelsTab.discover.rawValue { return }
+    // The search waits 300 ms after the last key.
+    .task(id: query) {
       if !query.isEmpty {
         do { try await sleep(for: .milliseconds(300.0)) } catch { return }
       }

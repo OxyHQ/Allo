@@ -18,7 +18,8 @@
       "empty": "Encara no hi ha missatges",
       "emptyHint": "Els missatges que envies i reps apareixen aquí, xifrats d'extrem a extrem.",
       "title": "Xat",
-      "new": "Missatge nou"
+      "new": "Missatge nou",
+      "channel": "Canal"
     },
     "chats": {
       "unavailable": "Els xats encara no estan disponibles",
@@ -42,15 +43,10 @@
       "open": "Obre Allo"
     },
     "channels": {
-      "title": "Canals",
-      "tabFollowing": "Seguint",
-      "tabDiscover": "Descobreix",
       "search": "Cerca canals",
       "loadFailed": "No s'han pogut carregar els canals",
       "discoverEmpty": "Encara no hi ha canals",
       "noResults": "No s'ha trobat cap canal",
-      "followingEmpty": "Encara no segueixes cap canal",
-      "followingEmptyDesc": "Els canals que segueixes apareixen aquí. Troba'n a Descobreix.",
       "followers_one": "{{count}} seguidor",
       "followers_other": "{{count}} seguidors",
       "follow": "Segueix",
@@ -124,7 +120,8 @@
       "editing": "Editant la publicació",
       "share": "Comparteix el canal",
       "info": "Informació del canal",
-      "unfollow": "Deixa de seguir"
+      "unfollow": "Deixa de seguir",
+      "discoverTitle": "Descobreix canals"
     },
     "devices": {
       "waiting": "Esperant per unir-se",

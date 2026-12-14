@@ -18,7 +18,8 @@
       "empty": "Ancora nessun messaggio",
       "emptyHint": "I messaggi che invii e ricevi compaiono qui, crittografati end-to-end.",
       "title": "Chat",
-      "new": "Nuovo messaggio"
+      "new": "Nuovo messaggio",
+      "channel": "Canale"
     },
     "chats": {
       "unavailable": "Le chat non sono ancora disponibili",
@@ -42,15 +43,10 @@
       "open": "Apri Allo"
     },
     "channels": {
-      "title": "Canali",
-      "tabFollowing": "Seguiti",
-      "tabDiscover": "Scopri",
       "search": "Cerca canali",
       "loadFailed": "Impossibile caricare i canali",
       "discoverEmpty": "Ancora nessun canale",
       "noResults": "Nessun canale trovato",
-      "followingEmpty": "Non segui ancora nessun canale",
-      "followingEmptyDesc": "I canali che segui compaiono qui. Trovane alcuni in Scopri.",
       "followers_one": "{{count}} follower",
       "followers_other": "{{count}} follower",
       "follow": "Segui",
@@ -124,7 +120,8 @@
       "editing": "Modifica del post",
       "share": "Condividi canale",
       "info": "Info sul canale",
-      "unfollow": "Smetti di seguire"
+      "unfollow": "Smetti di seguire",
+      "discoverTitle": "Scopri canali"
     },
     "devices": {
       "waiting": "In attesa di unirsi",

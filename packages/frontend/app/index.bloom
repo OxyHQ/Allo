@@ -1,10 +1,12 @@
 import AlloApp
+import AlloChannels
 import AlloInbox
 import Routes
 import Shell
 
 /// Chats (`/`), the app's first screen: AlloSDK's recent chats over this installation's device, with New message and the notice of a
-/// device that started using the person's chats. A root of the stack, so its toolbar leads with the app's menu. Signed out it is the
+/// device that started using the person's chats. The channels the person follows or runs are rows of the same list, by their newest
+/// post, with their unread count; one opens its conversation (`/ch/<handle>`). A root of the stack, so its toolbar leads with the app's menu. Signed out it is the
 /// invitation to sign in.
 struct ChatsScreen: View {
   var body: some View {
@@ -27,6 +29,8 @@ private struct ChatsInbox: View {
         onOpen: { conversation in push(Route.conversation(id: conversation)) },
         root: true,
         leading: MenuButton(),
+        channels: AlloApp.shared.channels(),
+        onOpenChannel: { handle in push(Route.channel(handle: handle)) },
       )
     }
   }
