@@ -1,9 +1,10 @@
 /**
  * Channels (ADR 0004).
  *
- * `/v1/channels` takes the Oxy session alone: a standard channel is public,
- * so a reader need not be a device (Mention web follows and reads without
- * one). A private channel's posts travel through the signed conversation
+ * `/v1/channels` takes the Oxy session: a standard channel is public, so a
+ * reader need not be a device. Three routes also take an Oxy service acting
+ * for a person (ADR 0066), for Mention's one-shot channel move (ADR 0004 §8):
+ * reading a channel, creating one and publishing a post (`callerOf`). A private channel's posts travel through the signed conversation
  * routes; only its directory entry and its requests are here.
  *
  * `/public/channels` takes no session at all and serves only live standard
@@ -29,7 +30,8 @@ import { z } from 'zod';
 import type { ChannelAuthority } from '../services/channels/channelAuthority';
 import * as channels from '../services/channels/channelService';
 import * as publicChannels from '../services/channels/publicChannelService';
-import { unauthorized } from '../utils/httpErrors';
+import { firstPartyDelegationOf, isServiceCaller } from '../middleware/firstPartyDelegation';
+import { forbidden, unauthorized } from '../utils/httpErrors';
 import { asyncRoute } from './v1/asyncRoute';
 import { parseBody, parseParam, parseQuery } from './v1/validate';
 
@@ -44,7 +46,23 @@ export interface ChannelRouteDeps {
   authority?: ChannelAuthority;
 }
 
-function callerOf(req: Request): channels.ChannelCaller {
+/**
+ * Who is asking. A route takes an Oxy session alone unless it passes
+ * `'delegable'`: then an Oxy service acting for a person (ADR 0066, verified by
+ * Oxy in `oxy.middleware.auth()`, see `middleware/firstPartyDelegation.ts`) is
+ * the person it acts for, and `channelAuthority` admits it as an admin only of
+ * the account it acts through. Today that is the Mention channel move's three
+ * routes (ADR 0004 §8); any other service caller is refused on every route.
+ */
+function callerOf(
+  req: Request,
+  accepts: 'session' | 'delegable' = 'session',
+): channels.ChannelCaller {
+  if (isServiceCaller(req)) {
+    const delegation = accepts === 'delegable' ? firstPartyDelegationOf(req) : null;
+    if (!delegation) throw forbidden('This route takes an Oxy session.');
+    return { accountId: delegation.personId, req };
+  }
   const accountId = Reflect.get(req, 'userId');
   if (typeof accountId !== 'string' || accountId.length === 0) throw unauthorized();
   return { accountId, req };
@@ -60,7 +78,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps = {}): Router {
     '/channels',
     asyncRoute(async (req, res) => {
       const channel = await channels.createChannel(
-        callerOf(req),
+        callerOf(req, 'delegable'),
         parseBody(createChannelRequestSchema, req),
         opts,
       );
@@ -97,7 +115,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps = {}): Router {
   router.get(
     '/channels/:id',
     asyncRoute(async (req, res) => {
-      res.json({ channel: await channels.getChannel(callerOf(req), id(req), opts) });
+      res.json({ channel: await channels.getChannel(callerOf(req, 'delegable'), id(req), opts) });
     }),
   );
 
@@ -190,7 +208,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps = {}): Router {
     '/channels/:id/posts',
     asyncRoute(async (req, res) => {
       const { post, created } = await channels.createPost(
-        callerOf(req),
+        callerOf(req, 'delegable'),
         id(req),
         parseBody(createChannelPostRequestSchema, req),
         opts,
