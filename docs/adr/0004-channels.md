@@ -72,10 +72,11 @@ Links are kept in the text and detected by the client; the server never fetches 
 ## 3. API (`/v1/channels`, the Oxy session; public reads under `/public/channels`, no session)
 
 Standard channels need no device: a signed-in reader with no chat device (the web before its device registers) follows
-and reads them. Every route takes the reader's Oxy session alone, except three that also take an Oxy first-party
+and reads them. Every route takes the reader's Oxy session alone, except four that also take an Oxy first-party
 service acting for a person (oxy ADR 0066 `actingFor`, verified by Oxy; the admin check then runs on that person):
 `GET /v1/channels/:id`, `POST /v1/channels` and `POST /v1/channels/:id/posts`, the ones the move of Mention's channel
-(§8) calls. The instance signature
+(§8) calls, and `POST /v1/channels/:id/follow` for the person themselves only (never through an account they
+operate), with which the move follows the channel for the people who followed it on Mention. The instance signature
 stays for the messaging platform; a private channel's posts travel through the signed conversation routes.
 
 | Route | Who | What |
@@ -216,6 +217,10 @@ separate go, after he has checked the channel in Allo. Three passes, each its ow
    else is copied to Oxy storage first. Each success is a row of Mention's `channel_moves` (migration `0198`, `pre`:
    `mention_post_id` → `allo_channel_handle`, `allo_post_id`, `moved_at`): the move's own record, for the report, the
    rerun and the rollback, never a redirect table.
+   **Followers** (owner, 2026-12-14): the channel's local Mention followers follow it on Allo too. A one-shot of its
+   own (Mention's `moveChannelFollowersToAllo`, plan first) acts for each follower themselves (`actingFor` with no
+   requester) and calls `POST /v1/channels/:id/follow`, which already-following answers unchanged. Federated
+   followers and accounts that are not a person's are skipped.
 3. **Delete** (`--mode=delete --confirm=moveChannelToAllo`, a separate go): only posts with a `channel_moves` row, through
    Mention's own deletion path (`DELETE /posts/:id`'s), so caches and federation tombstones behave.
 
