@@ -57,9 +57,7 @@
       "following": "Abonné",
       "requested": "Demandé",
       "request": "Demander à suivre",
-      "mute": "Masquer",
-      "unmute": "Réactiver",
-      "muted": "Masquée",
+      "muted": "Notifications désactivées",
       "react": "Réagir",
       "edited": "Modifié",
       "video": "Vidéo",
@@ -100,6 +98,28 @@
         "privateUnavailable": "Les chaînes privées ont besoin des discussions chiffrées d'Allo sur cet appareil, elles ne peuvent donc pas être créées ici.",
         "privateFailed": "Impossible de préparer la chaîne privée sur cet appareil. Réessayez.",
         "submit": "Créer la chaîne"
+      },
+      "openPost": "Ouvrir la publication",
+      "notificationsOn": "Activer les notifications",
+      "notificationsOff": "Désactiver les notifications",
+      "post": "Publication",
+      "postNotFound": "Publication introuvable",
+      "postNotFoundDesc": "Elle a peut-être été supprimée, ou son lien est erroné.",
+      "settings": {
+        "title": "Paramètres de la chaîne",
+        "delete": "Supprimer la chaîne",
+        "deleteTitle": "Supprimer cette chaîne ?",
+        "deleteMessage": "Ses publications et sa page disparaissent pour tout le monde, et ses abonnés ne les reçoivent plus. C'est irréversible.",
+        "removePicture": "Retirer la photo"
+      },
+      "requests": {
+        "title": "Demandes d'abonnement",
+        "someone": "Quelqu'un",
+        "decline": "Refuser",
+        "approve": "Accepter",
+        "failed": "Impossible de charger les demandes",
+        "empty": "Aucune demande",
+        "emptyDesc": "Les personnes qui demandent à suivre cette chaîne apparaissent ici."
       }
     },
     "devices": {

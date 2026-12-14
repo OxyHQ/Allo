@@ -57,9 +57,7 @@
       "following": "Seguindo",
       "requested": "Solicitado",
       "request": "Pedir para seguir",
-      "mute": "Silenciar",
-      "unmute": "Reativar",
-      "muted": "Silenciado",
+      "muted": "Notificações desativadas",
       "react": "Reagir",
       "edited": "Editado",
       "video": "Vídeo",
@@ -100,6 +98,28 @@
         "privateUnavailable": "Canais privados precisam dos chats criptografados do Allo neste dispositivo, por isso não podem ser criados aqui.",
         "privateFailed": "Não foi possível preparar o canal privado neste dispositivo. Tente novamente.",
         "submit": "Criar canal"
+      },
+      "openPost": "Abrir publicação",
+      "notificationsOn": "Ativar notificações",
+      "notificationsOff": "Desativar notificações",
+      "post": "Publicação",
+      "postNotFound": "Publicação não encontrada",
+      "postNotFoundDesc": "Pode ter sido apagada, ou o link pode estar errado.",
+      "settings": {
+        "title": "Definições do canal",
+        "delete": "Eliminar canal",
+        "deleteTitle": "Eliminar este canal?",
+        "deleteMessage": "As publicações e a página desaparecem para todos, e os seguidores deixam de as receber. Não é possível desfazer.",
+        "removePicture": "Remover foto"
+      },
+      "requests": {
+        "title": "Pedidos para seguir",
+        "someone": "Alguém",
+        "decline": "Recusar",
+        "approve": "Aprovar",
+        "failed": "Não foi possível carregar os pedidos",
+        "empty": "Sem pedidos",
+        "emptyDesc": "As pessoas que pedem para seguir este canal aparecem aqui."
       }
     },
     "devices": {

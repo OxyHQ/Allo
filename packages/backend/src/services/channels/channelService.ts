@@ -557,6 +557,22 @@ export async function listPosts(
   };
 }
 
+/** One post of a standard channel, as a signed-in reader sees it (its reactions and theirs). */
+export async function getPost(
+  caller: ChannelCaller,
+  channelId: string,
+  postId: string,
+  deps: ChannelDeps = {},
+): Promise<ChannelPost> {
+  const db = deps.db ?? getDb();
+  const row = await standardChannel(channelId, db);
+  const post = await findChannelPost(row.id, postId, db);
+  if (!post) throw notFound('Post not found');
+  if (post.state === 'deleted') throw new AlloHttpError('gone', 'This post was deleted');
+  const [projected] = await toPosts(row, [post], caller.accountId, db);
+  return projected;
+}
+
 export async function createPost(
   caller: ChannelCaller,
   channelId: string,

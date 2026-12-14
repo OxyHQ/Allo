@@ -57,9 +57,7 @@
       "following": "Mengikuti",
       "requested": "Diminta",
       "request": "Minta ikuti",
-      "mute": "Bisukan",
-      "unmute": "Bunyikan",
-      "muted": "Dibisukan",
+      "muted": "Notifikasi mati",
       "react": "Beri reaksi",
       "edited": "Diedit",
       "video": "Video",
@@ -100,6 +98,28 @@
         "privateUnavailable": "Kanal privat memerlukan chat terenkripsi Allo di perangkat ini, jadi tidak bisa dibuat di sini.",
         "privateFailed": "Tidak bisa menyiapkan kanal privat di perangkat ini. Coba lagi.",
         "submit": "Buat kanal"
+      },
+      "openPost": "Buka postingan",
+      "notificationsOn": "Nyalakan notifikasi",
+      "notificationsOff": "Matikan notifikasi",
+      "post": "Postingan",
+      "postNotFound": "Postingan tidak ditemukan",
+      "postNotFoundDesc": "Mungkin sudah dihapus, atau tautannya salah.",
+      "settings": {
+        "title": "Pengaturan saluran",
+        "delete": "Hapus saluran",
+        "deleteTitle": "Hapus saluran ini?",
+        "deleteMessage": "Postingan dan halamannya hilang untuk semua orang, dan pengikutnya tidak lagi menerimanya. Ini tidak bisa dibatalkan.",
+        "removePicture": "Hapus foto"
+      },
+      "requests": {
+        "title": "Permintaan mengikuti",
+        "someone": "Seseorang",
+        "decline": "Tolak",
+        "approve": "Setujui",
+        "failed": "Tidak dapat memuat permintaan",
+        "empty": "Tidak ada permintaan",
+        "emptyDesc": "Orang yang meminta mengikuti saluran ini muncul di sini."
       }
     },
     "devices": {

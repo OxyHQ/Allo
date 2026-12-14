@@ -57,9 +57,7 @@
       "following": "Gefolgt",
       "requested": "Angefragt",
       "request": "Folgen anfragen",
-      "mute": "Stummschalten",
-      "unmute": "Stummschaltung aufheben",
-      "muted": "Stummgeschaltet",
+      "muted": "Benachrichtigungen aus",
       "react": "Reagieren",
       "edited": "Bearbeitet",
       "video": "Video",
@@ -100,6 +98,28 @@
         "privateUnavailable": "Private Kanäle brauchen Allos verschlüsselte Chats auf diesem Gerät und können hier daher nicht erstellt werden.",
         "privateFailed": "Der private Kanal konnte auf diesem Gerät nicht eingerichtet werden. Versuche es erneut.",
         "submit": "Kanal erstellen"
+      },
+      "openPost": "Beitrag öffnen",
+      "notificationsOn": "Benachrichtigungen einschalten",
+      "notificationsOff": "Benachrichtigungen ausschalten",
+      "post": "Beitrag",
+      "postNotFound": "Beitrag nicht gefunden",
+      "postNotFoundDesc": "Er wurde vielleicht gelöscht, oder der Link ist falsch.",
+      "settings": {
+        "title": "Kanaleinstellungen",
+        "delete": "Kanal löschen",
+        "deleteTitle": "Diesen Kanal löschen?",
+        "deleteMessage": "Seine Beiträge und seine Seite verschwinden für alle, und seine Follower erhalten sie nicht mehr. Das lässt sich nicht rückgängig machen.",
+        "removePicture": "Bild entfernen"
+      },
+      "requests": {
+        "title": "Folge-Anfragen",
+        "someone": "Jemand",
+        "decline": "Ablehnen",
+        "approve": "Annehmen",
+        "failed": "Die Anfragen konnten nicht geladen werden",
+        "empty": "Keine Anfragen",
+        "emptyDesc": "Hier erscheinen Personen, die diesem Kanal folgen möchten."
       }
     },
     "devices": {

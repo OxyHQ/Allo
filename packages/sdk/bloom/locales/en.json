@@ -36,9 +36,7 @@
       "following": "Following",
       "requested": "Requested",
       "request": "Ask to follow",
-      "mute": "Mute",
-      "unmute": "Unmute",
-      "muted": "Muted",
+      "muted": "Notifications off",
       "react": "React",
       "edited": "Edited",
       "video": "Video",
@@ -79,6 +77,28 @@
         "privateUnavailable": "Private channels need Allo's encrypted chats on this device, so they can't be made here.",
         "submit": "Create channel",
         "title": "New channel"
+      },
+      "openPost": "Open post",
+      "notificationsOn": "Turn on notifications",
+      "notificationsOff": "Turn off notifications",
+      "post": "Post",
+      "postNotFound": "Post not found",
+      "postNotFoundDesc": "It may have been deleted, or its link may be wrong.",
+      "settings": {
+        "title": "Channel settings",
+        "delete": "Delete channel",
+        "deleteTitle": "Delete this channel?",
+        "deleteMessage": "Its posts and its page go for everyone, and its followers stop getting them. This can't be undone.",
+        "removePicture": "Remove picture"
+      },
+      "requests": {
+        "title": "Follow requests",
+        "someone": "Someone",
+        "decline": "Decline",
+        "approve": "Approve",
+        "failed": "Couldn't load the requests",
+        "empty": "No requests",
+        "emptyDesc": "People who ask to follow this channel appear here."
       }
     },
     "chats": {

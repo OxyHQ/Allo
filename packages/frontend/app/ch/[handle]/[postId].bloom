@@ -1,0 +1,21 @@
+import AlloApp
+import AlloChannelScreens
+import Routes
+import Session
+
+/// One post of a channel (`/ch/<handle>/<postId>`, the address of its page on allo.you): AlloSDK's post with its reactions, and
+/// its channel, which opens the channel. Where a post's time and a channel post's notification open.
+struct ChannelPostScreen: View {
+  let handle: String
+  let postId: String
+
+  var body: some View {
+    AlloChannelPostScreen(
+      channels: AlloApp.shared.channels(),
+      handle: handle,
+      postId: postId,
+      onSignIn: { Session.shared.signIn() },
+      onOpenChannel: { channel in push(Route.channel(handle: channel.handle)) },
+    )
+  }
+}

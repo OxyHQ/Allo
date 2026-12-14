@@ -92,6 +92,7 @@ stays for the messaging platform; a private channel's posts travel through the s
 | `PUT /v1/channels/:id/mute` | Follower | `{ muted }` |
 | `GET /v1/channels/:id/requests` · `POST …/requests/:accountId/approve` · `…/decline` | Admin (private) | Approving adds the account to the conversation as `member`; its devices join by external commit (ADR 0003, 3.1) |
 | `GET /v1/channels/:id/posts?cursor=` | Signed in (standard) | Newest first, `reactions: [{ emoji, count }]`, `myReaction` |
+| `GET /v1/channels/:id/posts/:postId` | Signed in (standard) | One post with its reactions and `myReaction` (the app's post page); a deleted one 410 |
 | `POST /v1/channels/:id/posts` | Admin (standard) | `{ text, media?, sourceRef?, publishedAt? }`; `publishedAt` (in the past) only with `sourceRef` (imports); the same `sourceRef` answers the existing post (200) |
 | `PATCH /v1/channels/:id/posts/:postId` · `DELETE …` | Admin | Edit (`edited_at`) · delete (tombstone) |
 | `PUT /v1/channels/:id/posts/:postId/reaction` · `DELETE …` | Follower or any signed-in reader (standard) | `{ emoji }`, one per person |
