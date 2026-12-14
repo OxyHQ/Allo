@@ -2,8 +2,8 @@
  * Devices of the new system (ADR 0003, 3.1): every installation of a first-party app registers itself with the
  * account's Oxy session and is active at once: a web page with an Oxy app assertion (its origin), an Android app with
  * its public Oxy client id, read in Oxy's registry (B6, Telegram's model: no attestation). A device is a client
- * instance (its keys, its MLS leaves, its signed requests); every other device of the account hears `device.added` and
- * may remove it (`DELETE /v1/instances/:id`, which re-keys every conversation).
+ * instance (its keys, its MLS leaves, its signed requests); the account's devices are listed in Settings → Devices, where any
+ * one may be removed (`DELETE /v1/instances/:id`, which re-keys every conversation).
  */
 import { z } from 'zod';
 import {
@@ -27,6 +27,11 @@ export const oxyClientIdSchema = z.string().regex(/^oxy_dk_[0-9a-f]{16,64}$/);
 /**
  * `POST /v1/devices`: no `appId` (every first-party device is in the `allo` space) and no approval. An Android device
  * without an app assertion names its app by `clientId` (B6).
+ *
+ * `replaces`: the device this installation was until its stored state stopped opening (its keys lost with the browser's
+ * or the app's data). The server revokes it in the same transaction that registers this one, so an installation is one
+ * device of the account, never a new one beside a ghost. It must be a device of the same account (404 otherwise); one
+ * already revoked is accepted as it is.
  */
 export const registerDeviceRequestSchema = z.object({
   platform: platformSchema,
@@ -34,6 +39,7 @@ export const registerDeviceRequestSchema = z.object({
   signingPublicKey: ed25519PublicKeySchema,
   transferPublicKey: x25519PublicKeySchema,
   clientId: oxyClientIdSchema.optional(),
+  replaces: instanceIdSchema.optional(),
 });
 export type RegisterDeviceRequest = z.infer<typeof registerDeviceRequestSchema>;
 
@@ -43,10 +49,12 @@ export const registerDeviceResponseSchema = z.object({
   applicationId: applicationIdSchema,
   /** The device's entry in the account's directory, published in the next Key Transparency epoch. */
   directoryUpdateId: idSchema,
+  /** The device `replaces` named, now revoked; absent when the request named none. */
+  replaced: instanceIdSchema.optional(),
 });
 export type RegisterDeviceResponse = z.infer<typeof registerDeviceResponseSchema>;
 
-/** Server → client, to every socket of the account: a device was added ("Mention en Pixel empezó a usar tus chats"). */
+/** Server → client, to every socket of the account: a device was added (its list in Settings → Devices changed; never a notice in the chats). */
 export const deviceAddedEventSchema = z.object({
   instanceId: instanceIdSchema,
   applicationId: applicationIdSchema,

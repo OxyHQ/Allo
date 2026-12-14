@@ -2,8 +2,11 @@
  * Devices of the new system (ADR 0003, 3.1–3.3): an app installation registers itself with the account's Oxy session
  * as a listed first-party app, and is ACTIVE at once (B1): no `pending`, no challenge, no approval. The same transaction
  * appends the device to the account's directory (published in the next Key Transparency epoch, B2), and every other
- * socket of the account hears `device.added`, the alert after the fact ("Mention en Pixel empezó a usar tus chats").
+ * socket of the account hears `device.added` (its devices list in Settings changed; nothing is said in the chats).
  * Removal is `revokeInstance`, which also records the change.
+ *
+ * An installation whose stored state stopped opening registers again naming the device it was (`replaces`): that device
+ * is revoked in the same transaction, so one installation is one device of the account and a lost state leaves no ghost.
  *
  * Which app it is (B6, Telegram's model): an Oxy app assertion when one is sent (the web's, by its origin), verified
  * for this session and person; else, for an Android device only, the public Oxy client id it declares, read in Oxy's
@@ -19,13 +22,23 @@ import {
 import type { RegisterDeviceRequest, RegisterDeviceResponse } from '@allo/shared-types';
 import { getDb, type AlloDatabase } from '../../db';
 import { appendDeviceDirectoryUpdate } from '../../db/platform/deviceDirectoryRepository';
-import { insertInstance, type InstanceRow } from '../../db/platform/instanceRepository';
+import {
+  findInstanceById,
+  insertInstance,
+  type InstanceRow,
+} from '../../db/platform/instanceRepository';
 import { readFirstPartyDeviceApps } from '../../config/firstPartyDevices';
 import { oxy } from '../../oxy';
 import { getRealtime } from '../../runtime/realtime';
 import { announceEpoch, schedulePublish } from '../kt/ktDirectory';
-import { AlloHttpError, forbidden, unauthorized } from '../../utils/httpErrors';
-import { nudgeConversationsAwaitingAccount } from './instanceService';
+import { AlloHttpError, forbidden, notFound, unauthorized } from '../../utils/httpErrors';
+import { logger } from '../../utils/logger';
+import {
+  announceRevoked,
+  nudgeConversationsAwaitingAccount,
+  revokeWithin,
+  type RevocationNudges,
+} from './instanceService';
 import { toClientInstance } from './wire';
 
 /** Every first-party device is a device of the same conversations (B5). */
@@ -91,7 +104,25 @@ export async function registerDevice(
     throw forbidden('This app is not a first-party Allo device');
   }
   const db = deps.db ?? getDb();
-  const { row, updateId } = await db.transaction(async (tx) => {
+  const { row, updateId, replaced } = await db.transaction(async (tx) => {
+    // The device this installation was: the same account's, revoked here so it never stays beside the new one.
+    let replaced: { target: InstanceRow; nudges: RevocationNudges } | null = null;
+    if (request.replaces) {
+      const target = await findInstanceById(request.replaces, tx);
+      if (
+        !target ||
+        target.accountId !== session.userId ||
+        target.appId !== FIRST_PARTY_APP_SPACE
+      ) {
+        throw notFound('The device to replace is not a device of this account');
+      }
+      if (target.status !== 'revoked') {
+        const { nudges } = await revokeWithin(target, tx);
+        replaced = { target, nudges };
+      } else {
+        replaced = { target, nudges: new Map() };
+      }
+    }
     let inserted: InstanceRow;
     try {
       inserted = await insertInstance(
@@ -130,8 +161,18 @@ export async function registerDevice(
       },
       tx,
     );
-    return { row: inserted, updateId: update.id };
+    return { row: inserted, updateId: update.id, replaced };
   });
+  if (replaced) {
+    logger.warn('[devices] an installation registered again in place of its own device', {
+      replaced: replaced.target.id,
+      device: row.id,
+      platform: request.platform,
+    });
+    if (replaced.target.status !== 'revoked') {
+      await announceRevoked(replaced.target, replaced.nudges);
+    }
+  }
   getRealtime().deviceAdded(session.userId, {
     instanceId: row.id,
     applicationId: app.applicationId,
@@ -144,5 +185,6 @@ export async function registerDevice(
     device: toClientInstance(row),
     applicationId: app.applicationId,
     directoryUpdateId: updateId,
+    ...(replaced ? { replaced: replaced.target.id } : {}),
   };
 }

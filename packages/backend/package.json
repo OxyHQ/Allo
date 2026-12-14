@@ -14,7 +14,8 @@
     "clean": "rm -rf dist",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "bun src/db/migrate.ts",
-    "db:clean-cut": "bun src/db/cleanCut.ts"
+    "db:clean-cut": "bun src/db/cleanCut.ts",
+    "db:device-repair": "bun src/db/deviceRepair.ts"
   },
   "dependencies": {
     "@allo/shared-types": "workspace:*",

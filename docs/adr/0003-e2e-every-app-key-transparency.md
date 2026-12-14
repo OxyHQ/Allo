@@ -17,15 +17,16 @@ Allo and in Mention, with no PIN, no approval step and no passkey, at no extra c
    dispositivos de cada persona.
 4. La lista de dispositivos de cada cuenta está en un registro público que no se puede reescribir (Key Transparency,
    como WhatsApp). Si alguien, incluso Oxy, añadiera un dispositivo a escondidas, se vería.
-5. Cuando se añade un dispositivo, los demás avisan: "Mention en Pixel empezó a usar tus chats", con un botón para
-   quitarlo. Es un aviso después, nunca un paso que te frena.
+5. Entrar en un aparato simplemente funciona: ningún aviso en los chats. Tus dispositivos están en Ajustes →
+   Dispositivos (en Allo, y en Mention en Privacidad → Chat), donde puedes quitar cualquiera. Cada app en cada aparato
+   es un solo dispositivo, siempre el mismo (decisión del dueño, 2026-12-14).
 6. El historial llega solo al dispositivo nuevo desde tus otros dispositivos. Si no hay ninguno encendido, llega
    cuando se encienda uno.
 7. Mention manda un post a alguien al instante, como Instagram Direct.
 8. Chats secretos solo en Allo móvil: viven en ese aparato y nunca se sincronizan.
 9. Coste extra: cero. Todo corre en el backend y la base de datos que Allo ya tiene.
 10. Lo que no se defiende del todo, dicho claro: un Oxy totalmente comprometido podría añadir un dispositivo, pero
-    quedaría en el registro público y todos tus dispositivos lo avisarían.
+    quedaría en el registro público y en la lista de dispositivos de Ajustes.
 
 ## 1. What changes and what stays
 
@@ -119,6 +120,12 @@ migration, no re-key, no compatibility code.
   devices the log lists.
 - A device is one installation of one app: it carries its app (`client_application_id`, verified), platform, a device
   name, `notify` (5.2) and its keys. A third-party app is never a device.
+- **One installation is one device, for good** (the owner, 2026-12-14). Its identity and state live in the platform's
+  secret storage (`SecretVault`: IndexedDB under a non-extractable key on the web, the Keystore or Keychain on a phone),
+  are reused on every start, and one tab at a time writes them (`withExclusiveLock`, the browser's Web Locks). An
+  installation never registers again silently: when its stored state no longer opens, it logs the failure and registers
+  **in place of** the device it was (`POST /v1/devices` with `replaces`), which the server revokes in the same
+  transaction, so no ghost stays beside it.
 
 ### 3.2 Key Transparency
 
@@ -135,26 +142,30 @@ key directory**, the design WhatsApp deployed: Meta's `akd` (Apache-2.0, Rust; `
   against a signed root it accepts; before trusting a newer root, an audit proof from the root it already holds. A
   client that sees a proof fail stops trusting that list and says so.
 - **Self-monitoring**: each device checks its own account's history proof at every start and whenever the epoch moves
-  (the socket tells it). That check, not the server's word, is what raises the alert of 3.3.
+  (the socket tells it). That check, not the server's word, is what the devices list of 3.3 rests on.
 - **Gossip**: devices put the root they hold into the encrypted messages they send; a member who sees a different root
   for the same epoch reports a split view. The signed roots are also published in public (an endpoint, and a mirror
   in a public git repository written by CI) so anyone can audit that the log only grows.
 - **Contact verification** (optional): two people can compare a code computed from both accounts' current lists and the
   epoch; it changes only when a device of either account changes.
 
-### 3.3 Alerts and removal
+### 3.3 The devices list and removal
 
-- When a device is added to an account, every other device of that account shows a notice: "Mention en Pixel empezó a
-  usar tus chats", with **Quitar**. It is a notice after the fact, never a step before chatting.
-- Quitar (from any of the person's devices, or from the Oxy session if every device is lost) revokes the device: the
-  log records it, and an elector of each conversation commits the removal of its leaves, which re-keys the group.
-- Members of a shared conversation see a quiet line when a contact's device list changes ("Ana tiene un dispositivo
-  nuevo"), as Signal and WhatsApp do; the contact verification code changes with it.
+Amended 2026-12-14 (the owner: "you connect and can chat normally, like Telegram"): signing in on a device just works,
+and nothing about devices is ever said in the chats.
+
+- The person's devices are a list in Settings → Devices (Allo) and in Mention's Settings → Privacy → Chat
+  (`AlloDevicesList`): each device's app, platform and when it was last seen, this one marked. There is no notice in the
+  inbox or in a conversation when a device is added, theirs or a contact's.
+- **Remove** there (from any of the person's devices, or from the Oxy session if every device is lost) revokes the
+  device: the log records it, and an elector of each conversation commits the removal of its leaves, which re-keys the
+  group.
+- The contact verification code (3.2) still changes when a device of either account changes, for whoever compares it.
 
 ### 3.4 Lost every device
 
 The person signs in on a new device: it registers (3.1) and receives new messages at once. The old devices are
-revoked from the Oxy session (3.3). History from before is gone unless the optional backup exists (4.3). Contacts see
+revoked from the Oxy session (3.3, Settings → Devices). History from before is gone unless the optional backup exists (4.3). Contacts see
 the device change.
 
 ## 4. History on a new device
@@ -785,3 +796,22 @@ Mention can only send in place once it is a device that encrypts, so the milesto
   encryption on top. 8.5's choice between an Allo bucket and Oxy files is settled for the Bloom path: Oxy files, the
   ciphertext a private, encrypted file of the sender's. The wire format, the chunked cipher, the limits and what each
   server learns are [ADR 0005](./0005-encrypted-attachments.md).
+
+### 2026-12-14: one installation, one device; nothing about devices in the chats (the owner's call)
+
+- **What the owner saw**: "A new device started using your chats" repeated many times in Mention's chats (tapping it did
+  nothing), and two chats with the same person.
+- **Why**: an installation became a new device whenever its stored state did not open, silently, leaving the old one
+  active (a ghost) and an alert on every other device. On the web the state lived in `localStorage` (a 5 MB quota that
+  throws on a full write), and two tabs could start at once (two storage keys, two registrations) and overwrite each
+  other's state. A message to someone whose devices the log did not list was kept in a separate waiting conversation
+  even when a chat with them existed, so the inbox showed the person twice. The server already kept one 1:1 conversation
+  per pair (`dm_key`, unique; find-or-create).
+- **Decided**: 3.1 and 3.3 above. The device notices and `AlloChat.alerts` are gone; devices live only in Settings →
+  Devices (Allo) and Settings → Privacy → Chat (Mention). The state moves to `SecretVault` (one read of the old
+  `localStorage` copy), one tab writes it at a time (Bloom's `withExclusiveLock`), and a state that does not open is
+  logged and replaced (`replaces`, additive, approved). Waiting messages live inside the person's chat, and nothing is
+  held as waiting once a chat with them exists. End to end stays, with no PIN (the final model of 2026-12-11).
+- **The damage already done**: a one-time repair (`db:device-repair`, the `Repair ghost devices (one time)` workflow):
+  its report counts devices, ghosts and duplicate 1:1 conversations first; the ghosts are revoked only after the owner
+  approves that count. Not a recurring cleanup: nothing revokes devices by age.
