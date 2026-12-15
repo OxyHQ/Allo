@@ -247,8 +247,9 @@ public struct MlsKtEpoch: Codable, Equatable {
 }
 
 /// What `open` made of one event: `joined` (then `groupId`, `unverified`), `application` (then `text`, `plaintext`,
-/// `sender`, `message`), `commit` (then `removedSelf`), `proposal`, `control` (then `control`), `own`, or `dropped` (a
-/// channel's message from a non-admin that is not a reaction, thrown away; then `sender`).
+/// `sender`, `message`), `commit` (then `removedSelf`, and the accounts it brought in or took out: `accountsAdded`,
+/// `accountsRemoved`), `proposal`, `control` (then `control`), `own`, or `dropped` (a channel's message from a non-admin
+/// that is not a reaction, thrown away; then `sender`).
 public struct MlsOpened: Codable, Equatable {
   public let kind: String
   public let epoch: Int?
@@ -259,6 +260,8 @@ public struct MlsOpened: Codable, Equatable {
   public let sender: MlsSender?
   public let message: JSONValue?
   public let removedSelf: Bool?
+  public let accountsAdded: [String]?
+  public let accountsRemoved: [String]?
   public let control: JSONValue?
 }
 
@@ -276,8 +279,20 @@ public struct MlsDirect: Equatable {
 public struct MlsChannel: Codable, Equatable {
   public let channelId: String
   public let admins: [String]
+  /// The approved followers whose devices the group admits besides the admins' (none in a channel from before the list).
+  public let members: [String]?
   public let admin: Bool
   public let dropped: Int
+}
+
+/// What `removeRevoked` found in a group: `clean` (nothing to remove), `selfRevoked` (this device is the one removed),
+/// `waiting` (another device, the elector, commits it) or `commit` (then `event`, the commit to post; pending until
+/// `mergePending`, or `clearPending` when the server refuses it). `unverified`: accounts to look up first, nothing decided
+/// about them.
+public struct MlsRemoval: Equatable {
+  public let status: String
+  public let event: JSONValue?
+  public let unverified: [String]
 }
 
 /// An external join ready to post: `event` is the body of `POST /v1/conversations/:id/events`.
@@ -558,6 +573,35 @@ public struct MlsEngine: Equatable {
       fields["key"] = String.encode(k)
     }
     return try await self.json("channelAdmins", fields)
+  }
+
+  /// An admin's commit writing the private channel's approved followers (`members`) into its group, as the event to post:
+  /// their devices may then join; an account left out loses its devices' leaves in the same commit. Pending until
+  /// `mergePending`. A non-admin's call throws `forbidden`.
+  public func channelMembers(_ groupId: String, members: [String], key: String? = none) async throws -> JSONValue {
+    var fields: [String: JSONValue] = [
+      "groupId": String.encode(groupId),
+      "members": Array.encode(members, { String.encode($0) }),
+    ]
+    if let k = key {
+      fields["key"] = String.encode(k)
+    }
+    return try await self.json("channelMembers", fields)
+  }
+
+  /// Removes from the group every device the verified lists no longer hold (a removed device), in one commit by the group's
+  /// elector; `force` commits it from this device even when it is not the elector (it must send now).
+  public func removeRevoked(_ groupId: String, force: Bool = false, key: String? = none) async throws -> MlsRemoval {
+    var fields: [String: JSONValue] = ["groupId": String.encode(groupId), "force": Bool.encode(force)]
+    if let k = key {
+      fields["key"] = String.encode(k)
+    }
+    let ok = try await self.json("removeRevoked", fields)
+    return MlsRemoval(
+      status: ok["status"]?.string ?? "",
+      event: ok["event"],
+      unverified: (ok["unverified"]?.array ?? []).compactMap { $0.string },
+    )
   }
 
   /// The channel a group is, or none for a conversation that is no channel.

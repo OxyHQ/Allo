@@ -341,7 +341,7 @@ async fn the_log_cannot_be_swapped_or_rolled_back() {
 
 /// Key Transparency answers for fixed devices, for the Bloom tests of AlloSDK's `AlloChat` (they cannot run `allo-kt`):
 /// `ALLO_KT_FIXTURE=<path> cargo test --test messaging kt_fixture` writes them as a Bloom file. Alice has Mention and Allo,
-/// Bob has Allo; then Alice adds a third device. The seeds are test-only constants.
+/// Bob has Allo; then Alice adds a third device; then she removes her Mention device. The seeds are test-only constants.
 #[tokio::test]
 async fn kt_fixture() {
     use ed25519_dalek::SigningKey;
@@ -396,6 +396,18 @@ async fn kt_fixture() {
     later["signingPublicKey"] = keys["signingPublicKey"].clone();
     let (pa3, aa3) = kt.lookup("alice").await.unwrap();
     let (pb3, ab3) = kt.lookup("bob").await.unwrap();
+    // Then Alice removes her Mention device.
+    kt.publish(vec![(
+        "alice".into(),
+        device_list_value(&[entry_of(&devices[1]), entry_of(&devices[3])]),
+    )])
+    .await
+    .unwrap();
+    let mut revoked = signed(&kt.head().await.unwrap(), None);
+    revoked["vrfPublicKey"] = keys["vrfPublicKey"].clone();
+    revoked["signingPublicKey"] = keys["signingPublicKey"].clone();
+    let (pa4, aa4) = kt.lookup("alice").await.unwrap();
+    let (pb4, ab4) = kt.lookup("bob").await.unwrap();
     let seeds: serde_json::Map<String, Value> = devices
         .iter()
         .map(|(_, id, _, seed)| {
@@ -412,6 +424,8 @@ async fn kt_fixture() {
         "lookup": { "alice": signed(&aa, Some(&pa)), "bob": signed(&ab, Some(&pb)) },
         "laterEpoch": later,
         "laterLookup": { "alice": signed(&aa3, Some(&pa3)), "bob": signed(&ab3, Some(&pb3)) },
+        "revokedEpoch": revoked,
+        "revokedLookup": { "alice": signed(&aa4, Some(&pa4)), "bob": signed(&ab4, Some(&pb4)) },
     });
     // The fixture must verify as the engine verifies it.
     let mut s = Session::new();

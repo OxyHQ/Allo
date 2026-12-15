@@ -28,6 +28,18 @@ func strings(_ list: [String]) -> JSONValue {
   Array.encode(list, { String.encode($0) })
 }
 
+/// Standard base64 of an ASCII text (a control event's JSON payload, as the server writes it).
+func asciiBase64(_ text: String) -> String {
+  let printable = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+  var codes: [String: Int] = [:]
+  var n = 32
+  for c in printable.characters {
+    codes[String(c)] = n
+    n += 1
+  }
+  return alloStandardBase64(base64URLEncoded(text.characters.map { codes[String($0)] ?? 63 }))
+}
+
 func values(_ list: [JSONValue]) -> JSONValue {
   Array.encode(list, { $0 })
 }
@@ -73,6 +85,8 @@ final class FakeAllo {
   var deliveries: [String: [JSONValue]] = [:]
   var seq = 0
   var later = false
+  /// Alice removed her Mention device: the log's third stage (`revokedEpoch`, `revokedLookup`).
+  var revokedStage = false
   var removed: [String] = []
   var registrations = 0
   /// The status a registration answers: 201, or 200 for a retry whose earlier answer was lost (the same device).
@@ -127,19 +141,40 @@ final class FakeAllo {
     self.deliveries[to] = list
   }
 
+  /// The backend revoking `instance` (`revokeWithin`): the log stops listing it, its leaves stop receiving, and every other
+  /// leaf of its conversations hears `instance_revoked` with the epoch the log no longer lists it at.
+  func revoke(_ instance: String) {
+    self.revokedStage = true
+    let ktEpoch = fixture()["revokedEpoch"]?["epoch"]?.int ?? 0
+    let account = self.accountOf[instance] ?? ""
+    for conversation in self.conversations {
+      if conversation.leaves[instance] == none {
+        continue
+      }
+      conversation.leaves.removeValue(forKey: instance)
+      let control = "{\"t\":\"instance_revoked\",\"instanceId\":\"\(instance)\",\"accountId\":\"\(account)\",\"ktEpoch\":\(ktEpoch)}"
+      for to in conversation.leaves.keys.sorted() {
+        self.deliver(to, conversation, "control", "", asciiBase64(control))
+      }
+    }
+  }
+
   func handle(_ request: AlloRequest) -> AlloReply {
     let path = request.path
     let me = request.headers["X-Allo-Instance"] ?? ""
     if path.hasPrefix("/v1/kt/") {
       let source = fixture()
       if path == "/v1/kt/epoch" {
+        if self.revokedStage {
+          return reply(200, source["revokedEpoch"] ?? JSONValue.null)
+        }
         return reply(200, (self.later ? source["laterEpoch"] : source["epoch"]) ?? JSONValue.null)
       }
       let account = path.replacingOccurrences(of: "/v1/kt/lookup/", with: "")
       if self.hidden.contains(account) {
         return fail(404, "not_found")
       }
-      guard let found = (self.later ? source["laterLookup"] : source["lookup"])?[account] else {
+      guard let found = (self.revokedStage ? source["revokedLookup"] : self.later ? source["laterLookup"] : source["lookup"])?[account] else {
         return fail(404, "not_found")
       }
       return reply(200, found)
@@ -340,6 +375,9 @@ final class FakeAllo {
           conversation.epoch = conversation.epoch + 1
           conversation.groupInfo = request.body?["commit"]?["groupInfo"]?.string ?? conversation.groupInfo
           conversation.leaves[me] = account
+          for gone in request.body?["commit"]?["removedLeaves"]?.array ?? [] {
+            conversation.leaves.removeValue(forKey: gone.string ?? "")
+          }
         } else {
           for to in others {
             self.deliver(to, conversation, kind, me, payload)
@@ -713,8 +751,9 @@ func privateChannel() async -> [String] {
   }
   let conversationId = made?.id ?? ""
   out.append("\(alice.channels.count) \(alice.conversations.count) \(made?.channelId ?? "-") \(server.conversations[0].kind)")
-  // The backend approved Bob's request: his device joins by itself.
+  // The backend approved Bob's request, and Alice's device writes him into the group: only then does his device join.
   server.conversations[0].members.append("bob")
+  out.append("\(await alice.syncChannelMembers(conversationId, members: ["bob"]))")
   do {
     let joined = try await bob.joinChannel(conversationId: conversationId)
     out.append("joined \(joined.channelId) \(bob.channels.count)")
@@ -752,6 +791,7 @@ test("a private channel: its admin posts, an approved follower joins by itself a
     "true true",
     "forbidden",
     "1 0 ch-1 channel",
+    "true",
     "joined ch-1 1",
     "sent",
     "alice:primer post",
@@ -764,6 +804,44 @@ test("a private channel: its admin posts, an approved follower joins by itself a
     "true",
     "sent",
     "primer post|ahora sí",
+  ])
+}
+
+@MainActor
+func sendAfterRevoke() async -> [String] {
+  let server = FakeAllo()
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.revoke.mention")
+  let allo = chat(server, "alice", "a-allo", store: "test.chat.revoke.allo")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.revoke.bob")
+  var out: [String] = ["\(await mention.start()) \(await allo.start()) \(await bob.start())"]
+  out.append(outcomeName(await mention.send("before", to: "bob")))
+  await allo.sync()
+  await bob.sync()
+  let conversation = server.conversations[0]
+  out.append(conversation.leaves.keys.sorted().joined(","))
+  // Alice removes her Mention device: the server revokes it and tells the others; the group's elector commits the
+  // Remove once the log no longer lists it.
+  server.revoke("a-mention")
+  await allo.sync()
+  await bob.sync()
+  out.append("\(conversation.leaves.keys.sorted().joined(",")) \(conversation.epoch)")
+  // Bob sends after the revoke: Alice's Allo device reads it; the removed device's leaf is gone from the group.
+  out.append(outcomeName(await bob.send("after", to: "alice")))
+  await allo.sync()
+  out.append(allo.thread(conversation.id).map { $0.text }.joined("|"))
+  out.append(bob.membershipChanges.map { "\($0.added.joined(","))/\($0.removed.joined(","))" }.joined(" "))
+  return out
+}
+
+test("a removed device is taken out of its conversations by the elector, and what is sent after it reaches only the devices left") {
+  #expect(await sendAfterRevoke() == [
+    "true true true",
+    "sent",
+    "a-allo,a-mention,b-allo",
+    "a-allo,b-allo 1",
+    "sent",
+    "before|after",
+    "",
   ])
 }
 
