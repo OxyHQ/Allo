@@ -9,7 +9,7 @@
  * reader that returns it is {@link findPushTarget}, for the delivery worker.
  */
 
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { publicColumns } from '@oxy.so/db/assert';
 import { uuidv7 } from '@oxy.so/db';
 import { getDb, type AlloDatabaseOrTransaction } from '../index';
@@ -233,12 +233,30 @@ export async function setTransferPublicKey(
   return row ?? null;
 }
 
+/**
+ * Gives `token` to ONE device: the app installation that holds it now. A phone's token is the app's, not the account's,
+ * so a device of another account it was given to before (the person switched accounts, or signed out without reaching
+ * Allo) stops getting pushes on this phone in the same step. Run in a transaction (`setInstancePushToken`).
+ */
 export async function setPushToken(
   id: string,
   provider: InstancePushProvider,
   token: string,
-  db: AlloDatabaseOrTransaction = getDb(),
+  db: AlloDatabaseOrTransaction,
 ): Promise<void> {
+  await db.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${`push:${provider}:${token}`}, 0))`,
+  );
+  await db
+    .update(clientInstances)
+    .set({ pushProvider: null, pushToken: null, updatedAt: new Date() })
+    .where(
+      and(
+        eq(clientInstances.pushProvider, provider),
+        eq(clientInstances.pushToken, token),
+        ne(clientInstances.id, id),
+      ),
+    );
   await db
     .update(clientInstances)
     .set({ pushProvider: provider, pushToken: token, updatedAt: new Date() })

@@ -33,9 +33,8 @@ import {
   findPushTargets,
   type PushTarget,
 } from '../db/platform/instanceRepository';
-import type { PushPlatform } from '../config/push';
 import { sendPush, type PushDispatchResult } from '../services/push/dispatch';
-import type { PushDevice, PushNotification } from '../services/push/delivery';
+import { pushDeviceFor, type PushDevice, type PushNotification } from '../services/push/delivery';
 import { getRealtime, type Realtime } from '../runtime/realtime';
 import { logger } from '../utils/logger';
 
@@ -54,11 +53,6 @@ export function backoffMs(attempts: number): number {
 export function pushNotificationFor(conversationId: string, eventId: string): PushNotification {
   return { title: 'Allo', body: 'New message', data: { conversationId, eventId } };
 }
-
-const PLATFORM_BY_PROVIDER: Record<NonNullable<PushTarget['pushProvider']>, PushPlatform> = {
-  fcm: 'android',
-  apns: 'ios',
-};
 
 export interface DeliveryWorkerDeps {
   db?: AlloDatabase;
@@ -149,9 +143,13 @@ export async function runDeliveryTick(deps: DeliveryWorkerDeps = {}): Promise<De
         ];
       }),
     );
-  } catch {
+  } catch (error: unknown) {
     // Authority outage must not consume or kill notifications. Release the lease
     // with bounded retry, irrespective of previous PSP/push attempt counts.
+    logger.warn('[delivery] messaging authorization unavailable; deferring the batch', {
+      claimed: claimed.length,
+      error,
+    });
     for (const delivery of claimed)
       await deferDelivery(
         delivery.id,
@@ -243,10 +241,7 @@ async function handleOne(
     return 'nudged';
   }
   if (kind === 'app_message' && !quiet && target.pushProvider && target.pushToken) {
-    const device: PushDevice = {
-      platform: PLATFORM_BY_PROVIDER[target.pushProvider],
-      token: target.pushToken,
-    };
+    const device = pushDeviceFor(target.pushProvider, target.pushToken);
     const outcome = await ctx.push(
       [device],
       pushNotificationFor(delivery.conversationId, delivery.eventId),

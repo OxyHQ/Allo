@@ -1,8 +1,8 @@
 // The device's push notifications (Bloom's `Notifications`: Android's FCM; the web and iOS have no token yet, so nothing below sends
 // anything there). Once the person is signed in and this installation can chat, its token is given to Allo
-// (`AlloChat.registerPush`, `PUT /v1/instances/me/push`), again for each new token the platform hands out and for each account the
+// (`AlloChat.registerPush`, `PUT /v1/devices/me/push`), again for each new token the platform hands out and for each account the
 // device switches to: the chats' generic "New message" (ADR 0003 5.2) and a channel's new posts (ADR 0004 §3, on by default, off per
-// channel) reach it. A tapped notification opens what it is about (`alloPushTarget`).
+// channel) reach it; signing out takes it back (`AlloApp.signOut`). A tapped notification opens what it is about (`alloPushTarget`).
 
 import AlloChat
 
@@ -47,6 +47,8 @@ public final class AlloPush {
   /// Keeps this device's token given to Allo for `account`'s device of the chats; asks for the permission to show notifications the
   /// first time (the system's own prompt; nothing where it was answered). Returns the call that stops following new tokens.
   public func follow(_ chat: AlloChat, account: String) async -> () -> Void {
+    // A new session gives the token again: signing out took it back (`AlloApp.signOut`), even for the same account.
+    held = none
     if await Permissions.status(.notifications) == .undetermined {
       let _ = await Permissions.request(.notifications)
     }

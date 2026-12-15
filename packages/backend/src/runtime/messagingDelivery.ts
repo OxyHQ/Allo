@@ -53,9 +53,9 @@ export class MessagingDelivery {
     try {
       while (this.pending.length)
         await this.deliver(this.pending.splice(0, MESSAGE_ACCESS_MAX_RESOURCES));
-    } catch {
+    } catch (error: unknown) {
       // No fallback room emit. The durable sync stream remains authoritative.
-      logger.warn('Live messaging delivery authorization unavailable');
+      logger.warn('Live messaging delivery authorization unavailable', { error });
     } finally {
       this.scheduled = false;
       if (this.pending.length) {

@@ -124,8 +124,8 @@ A connected socket joins the rooms `instance:<id>` and `account:<accountId>`.
 | POST | `/v1/instances/:id/approve` | instance-signed | `ApproveInstanceRequest` | `InstanceResponse` | `not_found`, `forbidden`, `unauthorized` (bad approval signature), `validation_failed` |
 | POST | `/v1/instances/:id/reject` | instance-signed | — | `InstanceResponse` | `not_found`, `forbidden` |
 | POST | `/v1/instances/:id/revoke` | instance-signed | — | `InstanceResponse` | `not_found`, `forbidden` |
-| PUT | `/v1/instances/me/push` | instance-signed | `SetPushTokenRequest` | `204` | `validation_failed` |
-| DELETE | `/v1/instances/me/push` | instance-signed | — | `204` | — |
+| PUT | `/v1/instances/me/push` | instance-signed | `SetPushTokenRequest` | `204` | `validation_failed` (legacy: `/v1/devices/me/push`) |
+| DELETE | `/v1/instances/me/push` | instance-signed | — | `204` | — (legacy: `/v1/devices/me/push`) |
 | PUT | `/v1/instances/me/transfer-key` | instance-signed | `SetTransferKeyRequest` `{ transferPublicKey }` | `InstanceResponse` | `validation_failed` |
 
 `DELETE /v1/instances/:id` is the ONE instance route the Oxy session alone can
@@ -168,6 +168,13 @@ appends a `control` event `{ t: "instance_revoked", instanceId, accountId }` to
 each of those conversations, delivered to every other active leaf; the
 revoked instance's sockets are disconnected and it receives `instance.revoked`
 first.
+
+### Device push (`devicePush.ts`)
+
+| method | path | auth | request | response | errors |
+| --- | --- | --- | --- | --- | --- |
+| PUT | `/v1/devices/me/push` | instance-signed | `SetPushTokenRequest` | `204` (the token is this device's alone: another device holding it loses it) | `validation_failed` |
+| DELETE | `/v1/devices/me/push` | instance-signed | — | `204` (on sign-out, before the Oxy session ends) | — |
 
 ### Enrollment approval message
 

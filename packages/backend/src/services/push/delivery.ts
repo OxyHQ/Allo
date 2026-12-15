@@ -20,6 +20,20 @@ export interface PushDevice {
   readonly token: string;
 }
 
+/**
+ * The one map from the provider a device registered with (`push_provider`) to the sender that speaks it. Chat push
+ * (`workers/deliveryWorker.ts`) and channel push (`services/channels/channelPush.ts`) both read it.
+ */
+export const PUSH_PLATFORM_BY_PROVIDER: Readonly<Record<'fcm' | 'apns', PushPlatform>> = {
+  fcm: 'android',
+  apns: 'ios',
+};
+
+/** The device a registered provider and token are. */
+export function pushDeviceFor(provider: 'fcm' | 'apns', token: string): PushDevice {
+  return { platform: PUSH_PLATFORM_BY_PROVIDER[provider], token };
+}
+
 /** A notification, in the only shape the senders ever see. */
 export interface PushNotification {
   /** Only incoming calls use APNs VoIP and data-only FCM. */
