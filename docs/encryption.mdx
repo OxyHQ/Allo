@@ -1,152 +1,105 @@
 ---
 title: Encryption
-description: What runs now (MLS groups, the instance model, encrypted storage on the device, E2EE history transfer and the recovery-phrase backup), where the detail lives, and the gaps the new engine still has.
+description: What runs today (the Rust OpenMLS engine, devices in a Key Transparency log, encrypted state and attachments), and what is not built.
 order: 2
 ---
 
 # Encryption
 
-Allo encrypts every conversation, direct or group, as one MLS group
-(RFC 9420). Each installation of the app is its own cryptographic instance
-with its own Ed25519 key and its own leaf in every group it is in; the
-backend stores and relays ciphertext and never holds a key that opens any of
-it. This page says what runs and points at the pages that say how. The
-static-ECDH design this replaced is described only in the ADR's "what is
-replaced" table.
+Every chat in Allo is end to end encrypted with MLS (RFC 9420), and every key is made and used inside one Rust engine,
+`allo-engine` (`packages/engine`), on the person's device. Each app installation is one device with its own keys; who
+an account's devices are is published in a Key Transparency log that every device checks before it encrypts to anyone.
+The backend stores and relays ciphertext and never holds a key that opens it. The decisions are
+[ADR 0003](./adr/0003-e2e-every-app-key-transparency) (its decision log is the newest truth) and
+[ADR 0005](./adr/0005-encrypted-attachments); the binding rules are
+[`the-allo-platform.md`](./agent-rules/the-allo-platform.md).
 
 ## What runs
 
-**MLS, through `CryptoEngine`.** `@allo/core` wraps the `ts-mls` library
-behind one interface (`packages/core/src/crypto/engine.ts`). Ciphersuite
-`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`; a leaf's credential names
-`accountId:instanceId`; every key package an instance publishes is signed by
-its long-lived instance key. Adds, removes and updates are commits that rotate
-the group secret, so an instance that is removed holds nothing for the next
-epoch. Text, edits, deletions, reactions, read receipts, typing and the
-group's name are all application messages inside the group: the server sees
-none of them. The crypto provider is pure JavaScript on every platform and
-never calls `crypto.subtle`, because Hermes has no WebCrypto and one provider
-means one key format. All of it, including the invariants the library does
-not enforce and the SDK does, is [Allo Platform cryptography](./platform/crypto).
+**The engine.** OpenMLS 0.9.2 with the RustCrypto provider (`openmls_rust_crypto`), ciphersuite 1
+(`MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`). A leaf's basic credential is `accountId:deviceId`, signed by the
+device's long-lived Ed25519 key, which every key package and leaf of the device reuses. Commits and application
+messages are `PrivateMessage` (the server sees an epoch, never a proposal); external commits are `PublicMessage`.
+Application messages are padded to a multiple of 256 bytes. The engine is sans-I/O and reached through one JSON
+request/reply function: wasm on the web, a JNI `.so` on Android, a C ABI on iOS. AlloSDK's `AlloChat` is the only thing
+that drives it.
 
-**The instance model.** The first instance on an account is active at once;
-every later one is pending until an existing active instance signs its id,
-its public key and a server-issued challenge, after the user has compared the
-challenge's fingerprint. The approval and the challenge are published, so any
-client verifies an account's whole approval chain from the listing before it
-adds a leaf, and never on the server's word. Every request that touches a
-conversation carries an Ed25519 signature over the method, path, timestamp
-and body hash, so a stolen Oxy token alone cannot act inside one. Revoking an
-instance refuses its signature, cuts its sockets, and has a remaining leaf
-commit its removal. Sections 6 and 7 of the crypto page.
+**Devices.** An installation registers itself with `POST /v1/devices`, vouched by the person's Oxy session and the app's
+identity (an Oxy app assertion on the web, the app's public Oxy client id on Android, with no attestation). It is active
+at once: no approval, no PIN, no recovery phrase. Every request that acts as the device carries an Ed25519 signature
+over the method, path, timestamp and body digest (`X-Allo-Instance`, `X-Allo-Timestamp`, `X-Allo-Signature`), and so
+does the socket's handshake. An Oxy token alone cannot act as an existing device; it can register a new one, which is
+published in the log like any other.
 
-**Joining by yourself.** Every commit's author also uploads, in the same
-request, the MLS GroupInfo of the new epoch (`external_pub` plus the ratchet
-tree; nothing secret, and nothing the server did not already hold). A device
-that is a member with no leaf — a new account's first device, a new device of
-a member — fetches it and joins by an external commit of its own, so nobody
-else has to be online; a device that lost its group state but kept its key
-replaces its own leaf the same way. Who gets in is decided by the members,
-not by the server: each one verifies the joiner's credential against the
-account's approval chain before the library sees the commit, and a forged
-joiner is dropped with the state untouched. A conversation from before stored
-GroupInfos still waits for another device to add it, and the app says which
-is happening. Section 5 of the crypto page.
+**Key Transparency.** Each account's device list (each device's id, app, platform, signing key and transfer key) is a
+versioned value in an auditable key directory, `allo-kt` (Meta's `akd`, the design WhatsApp runs). Every registration
+and revocation is published in an epoch whose root hash is signed by Allo's log key. The engine pins the log's keys on
+the first epoch it trusts and accepts an account's device list only from a lookup proof at a signed epoch, never rolled
+back. It encrypts only to devices that list holds, so the server cannot add a reader to anyone's conversation without
+publishing that device in the log.
 
-**Media.** A file is encrypted on the device with a fresh random key under
-AES-256-GCM, uploaded as an opaque blob under an unguessable id, and the key,
-nonce and digest travel only inside the encrypted `media` message; a
-thumbnail is a second blob under its own key, named by the same message. The
-server checks size and digest and nothing else. Section 4 of the crypto page.
-The Bloom apps (Allo, Mention's chat) send photos, videos and files the same
-way in spirit with the bytes on Oxy files: encoded at the app's upload quality,
-sealed a 1 MiB chunk at a time under a fresh AES-256-GCM key in the engine
-(`fileKey`/`fileSeal`/`fileOpen`), the ciphertext uploaded as a private,
-encrypted Oxy file of the sender's, and the key, a JPEG thumbnail and a
-BlurHash only inside the `attachment` message. [ADR 0005](./adr/0005-encrypted-attachments).
+**Who gets into a group.** The members decide, not the server. A 1:1 conversation is a group of every verified device
+of both people; its group context names the two accounts for good, and a private channel's names its admins and
+approved followers. Every member checks a joiner against the joiner's verified device list and refuses a device of an
+account the context does not name, whoever signs the commit (engine rules 4 and 7). In a private channel only an
+admin's commits are processed and a follower's device can send nothing but reactions (rule 6).
 
-**History for a new device.** A new instance is a new MLS leaf and decrypts
-live traffic from its Welcome onward; old messages reach it as an encrypted
-archive of decrypted timelines and media keys, never as group state. Two
-paths, both end to end. A transfer: the device that added the new instance
-to the account's groups offers its archive once, chunked and encrypted under
-a fresh key that is HPKE-sealed to the new instance's X25519 transfer key,
-with the manifest signed by the donor; the new instance accepts on its own
-only after verifying, from the listing and never from the server's word,
-that the donor is an active instance of the same account whose approval
-chain checks out and whose key signed the manifest. A backup: one archive
-per account under a key derived from a 12-word recovery phrase
-(BIP39 → HKDF-SHA256 bound to the account id), shown once and stored
-nowhere; a wrong phrase is refused before any download by a key check, and
-the writing instance's signature is verified before import. The server
-stores chunks (`blobs`), `history_offers` and `account_backups`, keeps a
-chunk while an offer or the backup names it and a day after, and opens none
-of it. Delivery receipts are encrypted messages like read receipts. Sections
-12 to 16 of the crypto page.
+**Joining by yourself.** Every commit's author uploads the new epoch's GroupInfo (`external_pub` and the ratchet tree,
+nothing secret). A device that is not in a conversation yet joins by an external commit built from it, so nobody else
+has to be online.
 
-**Storage on the device.** Everything the SDK persists (group states, key
-package private halves, decrypted timelines, the outbox, media keys) is
-encrypted at rest with AES-256-GCM under a random storage key kept in the
-platform secret store, namespaced by app, account and instance. Section 8 of
-the crypto page.
+**Removing a device.** `DELETE /v1/devices/:id`, from any of the person's devices or from the Oxy session alone, revokes
+the device in the log and tells each of its conversations (`instance_revoked`, with the first epoch whose list can lack
+it). Once a member's verified list lacks the device, the conversation's elector commits the MLS Remove, which re-keys
+the group without it. The server stops delivering to the revoked device at once.
 
-What the server does and does not see, the actors it is designed against, and
-the acceptance tests of the issue are in the
+**State on the device.** The engine's whole state (identity, groups, key packages), the verified device lists and the
+device's record of its chats (the last 200 messages of each conversation) are one blob sealed with AES-256-GCM under a
+random storage key (`exportSealed`). The blob and the key live in Bloom's `SecretVault`: the Keystore on Android, the
+Keychain on iOS, and on the web IndexedDB under a non-extractable WebCrypto key.
+
+**Attachments.** A photo, video or file is encoded at the person's upload quality, then sealed on the device in 1 MiB
+chunks under a fresh 32-byte key with AES-256-GCM (a STREAM construction: a chunk moved or a file cut short does not
+open), and uploaded as a private, encrypted Oxy file of the sender's, at most 100 MiB. The key, a small JPEG thumbnail
+and a BlurHash travel only inside the MLS message. Oxy and Allo's server see an opaque file of a size, never what it is
+or which conversation it belongs to.
+
+**Push.** A chat's push says "New message" with the conversation and event ids and nothing else.
+
+**What is not end to end, on purpose.** A standard channel (ADR 0004) is public: the server stores its posts and
+reactions, and allo.you serves them. A private channel is an MLS group like a chat.
+
+What the server sees, who the design defends against and what it does not defend is the
 [threat model](./platform/threat-model).
 
-## Known gaps
+## Not built
 
-These are properties the engine does not yet have. Each has a place in the
-[roadmap](./platform/roadmap).
+Each of these is planned in ADR 0003 (section in brackets) or not planned at all; none of it runs today.
 
-- **Losing every device and the recovery phrase loses history.** The server
-  holds chunks under a key it never had and cannot help. A backup that was
-  never enabled is the same loss. The phrase alone is not enough either:
-  restoring needs an active instance, so a device awaiting approval restores
-  after it is approved, and only the first instance on an account with none
-  left can restore at once.
-- **The recovery phrase approves nothing.** Trust on first use for the first
-  instance is unchanged: when an account has no active instance, whoever
-  holds a valid Oxy token becomes the root of the approval chain, and that
-  window includes a user who lost or revoked every device. A recovery
-  mechanism that could approve instead is designed and not built.
-- **A stolen phrase plus an active instance reads the whole backup.** The
-  key check is verified on the device, so nothing on the server notices or
-  rate-limits a phrase being tried. `disable()` from any active instance
-  deletes the server copy.
-- **The elector offers history once, ever, per new device.** An offer that
-  expired unconsumed after seven days is not repeated on its own;
-  `client.history.offerTo` from any active device makes a new one.
-- **A revoked instance keeps the current epoch until a remaining leaf commits
-  the Remove.** It no longer receives events from the server, but ciphertext
-  of that epoch it obtains by other means is readable to it until then.
-- **The approval chain cannot be verified from outside when an approver was
-  revoked**, because another account's listing carries active instances only.
-  Such an instance is refused rather than trusted.
-- **No fingerprint comparison between accounts.** The chain proves an
-  instance belongs to an Oxy account id; that the account is the person the
-  user thinks it is remains Oxy's and the user's problem.
-- **`ts-mls` is unaudited**, single-maintainer and pure TypeScript. The spike
-  checked protocol behaviour, not side channels. OpenMLS and mls-rs remain to
-  be compared on device.
-- **Metadata and traffic analysis are not hidden**: membership, timing,
-  sizes (in 256-byte steps), presence and the existence of typing traffic are
-  visible to the operator.
-- **Malicious JavaScript on the web origin** runs with the page's authority
-  and can use the keys. CSP and Trusted Types are designed, not built.
-- **No per-account typing attribution, no push previews, no key package
-  pruning.** Listed with what the tree does instead in section 10 of the
-  crypto page.
-- **A compromised endpoint reads plaintext after decryption.** Encryption is
-  end to end, not end to eye.
+- **History on a new device** (§4). A new device reads messages from its join onward. Nothing sends it the history the
+  person's other devices hold.
+- **A backup** (§4.3, optional, later). Losing every device loses the messages held on them; the server holds nothing
+  it could restore them from.
+- **Self-monitoring, audit proofs and gossip** (§3.2). A device does not yet check its own account's history proof, does
+  not verify an audit proof between two epochs it holds (it takes a newer signed epoch under the pinned keys), and does
+  not compare roots with other members. Settings → Devices lists what the server says (`GET /v1/devices`), not a
+  verified list. So a device the server published for an account is visible in the log, but nothing on the account's
+  own devices raises it yet, and a split view of the log would not be noticed.
+- **The public mirror of signed roots** (§3.2) and the **contact verification code** (§3.2).
+- **Secret chats** (§6), **group chats** in AlloSDK, **push previews** (§8.4).
+- **A strict Content Security Policy for allo.you** (§5.3): Allo's `bloom.json` declares none yet. A script running in
+  the page's origin can use the device's keys while it runs and read what the page shows; it cannot export them.
+- **An external audit** of the engine, the log and the routes (phase 8). OpenMLS itself has had one (SRLabs); Allo's
+  use of it has not.
+
+Always true of this design: a revoked device keeps the current epoch's keys until the elector's Remove lands; metadata
+(who talks to whom, when, sizes in 256-byte steps) is visible to the operator; and a compromised endpoint reads
+plaintext after decryption.
 
 ## Where the code is
 
-`packages/core/src/crypto/` (engine, provider, request signing and the chain
-check, at-rest cipher, the transfer key, archive chunking, the backup key),
-`packages/core/src/history/` and `backup/` (export, import, offers, the
-backup lifecycle), `packages/core/src/sync/` and `outbox/` (epoch gating,
-pending commits, the queue), `packages/backend/src/middleware/instanceAuth.ts`
-and `services/platform/` (the server's half, `historyService.ts` and
-`backupService.ts` included). The wire contract is
-[API v1](./platform/api-v1).
+`packages/engine/src/` (`engine.rs` the MLS rules, `messaging.rs` devices, signing and sealing, `directory.rs` and
+`kt.rs` the verified device lists, `file.rs` the attachment cipher), `packages/engine/kt/` (`allo-kt`),
+`packages/sdk/bloom/state/allo-chat/` (`AlloChat`, `AlloAttachments`), and on the backend
+`middleware/instanceAuth.ts`, `services/platform/deviceService.ts`, `deviceRevocation.ts` and `services/kt/`. The legacy
+TypeScript stack (`packages/core`, `packages/react`, `spikes/mls`) is not used by any app and is being deleted.

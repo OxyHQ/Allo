@@ -1,161 +1,126 @@
-<!-- Moved verbatim from AGENTS.md; the rules below are unchanged and binding. -->
-
 # The Allo platform
 
-The chat transport was replaced, not extended. The decision and the design are
-in `docs/adr/0001-clean-break-platform.md` and `docs/platform/`. The app runs on
-it: `@allo/core` (headless SDK: instances, MLS end-to-end encryption, sync,
-outbox, media) and `@allo/react` (provider and hooks) are workspace packages
-under `packages/`, and the legacy REST/Socket.IO chat path is deleted from the
-frontend. `utils/api.ts` survives ONLY for profile settings, the directory and
-reports.
+Binding rules for the chat transport, MLS and key handling. Ask the owner before changing any of them (AGENTS.md). The
+decisions are [ADR 0003](../adr/0003-e2e-every-app-key-transparency.md) (its decision log is the newest truth),
+[ADR 0004](../adr/0004-channels.md) (channels) and [ADR 0005](../adr/0005-encrypted-attachments.md) (attachments); the
+app's shape is [`frontend-architecture.md`](./frontend-architecture.md).
 
-**`lib/allo/` is the only place the frontend constructs the client.** Screens
-use `@allo/react` hooks and the pure projections in `lib/chat/model.ts`
-(`ConversationView` → Bloom's `ChatSummary`, `TimelineItemView` → Bloom's
-`MessageListItem`, names and times already strings), fed by
-`hooks/useChatContext.ts`. The seam holds every platform adapter:
-`storage.native.ts` (expo-sqlite, one `kv` table, `batch` in a transaction) and
-`storage.web.ts` (IndexedDB), `secrets.native.ts` (expo-secure-store,
-`WHEN_UNLOCKED_THIS_DEVICE_ONLY`) and `secrets.web.ts`, `session.ts` (the
-`OxyServices` instance from `useOxy()`), `people.ts` (the ONE place the chat path
-asks Oxy about a person; coalesced `users.getMany`, filling `usersStore`),
-`push.ts`, `useMediaUri.ts`, and `AlloRoot.tsx`, which owns the lifecycle: one
-client per signed-in account, `stop()` on an account switch, `reset()` (wipe and
-best-effort self-revoke) on sign-out. **Nothing on the chat path may fall back
-to AsyncStorage**; `__tests__/allo/noLegacyChatPath.test.ts` is a TypeScript-AST
-census that enforces it, plus no `socket.io-client`, no legacy endpoint, and
-`@allo/core` value imports only inside `lib/allo/`.
+The pieces, from the bottom up:
 
-**A session that is not there is not a sign-out.** Oxy clears the bearer on an
-unrecoverable 401 and reports a locally signed-out session while KEEPING the
-stored one, because it expects to restore it. `AlloRoot` therefore only ever
-`stop()`s a client when the account goes away; it never resets one. Leaving
-this device is a deliberate act and goes through `lib/allo/signOut.ts`, which
-runs `reset()` while the token is still alive — the only moment the revoke can
-be authenticated — and reports whether it landed. Getting this backwards is
-what turned a page reload into a permanent "approve this device": the revoke
-could not land (its credential was the bearer that had just gone), so the
-server kept an ACTIVE instance whose signing key had just been deleted, and
-the next start enrolled a stranger that the ghost alone could have approved.
-`__tests__/allo/sessionGap.test.tsx` holds that line, and
-`__tests__/allo/reload.test.ts` runs the whole journey over the real web
-adapters.
+- **`allo-engine`** (`packages/engine`, Rust, OpenMLS 0.9.2): everything that touches a key. Sans-I/O: it opens no
+  socket, file or URL; the host feeds it requests and performs what it returns. One JSON request/reply function
+  (`src/api.rs`) reached through three bindings: wasm for the web (`scripts/build-wasm.sh`), a JNI `.so` per ABI for
+  Android (`scripts/build-android.sh`), a C ABI static library for iOS (`scripts/build-ios.sh`). `MlsEngine`
+  (`packages/engine/bloom`) is its Bloom wrapper.
+- **`AlloChat`** (`packages/sdk/bloom/state/allo-chat/AlloChat.bloom`): one app installation as a device of one
+  account's chats. It drives the engine through `MlsEngine`, talks to `/v1` and the `/v1` socket, and keeps the device's
+  state.
+- **AlloSDK's screens** (`packages/sdk/bloom/components`): the chats, the conversation, the channels, the devices list,
+  the send sheet. Allo's app (`packages/frontend`) and Mention host the same ones.
+- **The backend** (`packages/backend`): stores and relays ciphertext, keeps the device registry, and runs the Key
+  Transparency directory (`allo-kt`, `packages/engine/kt`) as a child process.
 
-**Enrollment is a gate, not a setting.** `EnrollmentGate` renders the app only
-for an `active` instance. A second device sits on a "approve this device" screen
-until an active device approves it from Settings → Devices
-(`app/(chat)/settings/devices.tsx`: `useOwnInstances` + `usePendingEnrollments`,
-approve with the challenge so a swapped one is refused, reject, revoke). A
-revoked device gets "start over" (`reset()` then `start()`). Both sides show the
-same challenge fingerprint for an out-of-band comparison: the pending device
-reads its own from `instance.enrollment?.fingerprint` (present only while it is
-pending), the approver from `usePendingEnrollments()`.
+## Rules
 
-**And the pending screen has a second way out, because there need not be
-anybody to approve.** A device whose signing key is gone leaves an instance the
-account still calls active that nothing can sign for; when it is the last one,
-waiting is forever. "Use this device instead" is `client.reclaimAccount()`:
-revoke every active instance with the Oxy session (`DELETE /v1/instances/:id`,
-the one instance route a session alone may call), wipe, and register into the
-now-empty account, which the bootstrap rule makes active. It is destructive,
-it sits behind a confirmation that says the other devices are signed out and
-their messages are gone, and the trade it makes — a stolen Oxy token can take
-the account over going forward, though it can read nothing from before and
-cannot do it quietly — is written down in `docs/platform/threat-model.md` §4.
+**Every key lives in the engine, and nowhere else.** The device's Ed25519 signing key, its X25519 transfer key, MLS
+group state, request signatures (`signRequest`, `signSocket`), Key Transparency verification, the at-rest sealing of
+the device's state (`exportSealed`/`restoreSealed`) and the attachment cipher (`fileKey`/`fileSeal`/`fileOpen`) are
+engine operations. Bloom code, a host and the backend never implement any of them. Why: one audited library (OpenMLS,
+ADR 0003 §2.1) and one implementation for every app and platform; a second crypto path is a second thing to get wrong.
 
-**A lost STORAGE key is survivable and a lost SIGNING key is not.** They are
-separate secrets. Without the storage key every row of the namespace is
-ciphertext nobody will ever read again, so `start()` drops them and carries on;
-the signing key survives, the registration meets `idempotency_conflict`, and
-the device ADOPTS the instance it already has — still active, nobody asked to
-approve anything. Without the signing key there is nothing to adopt.
-`src/__tests__/recovery.test.ts` in `@allo/core` runs both.
+**`AlloChat` is the only thing that drives the engine.** A host makes one `AlloChat` per signed-in account
+(`AlloApp.chat()` in `packages/frontend/state/allo-app/AlloApp.bloom`) and hands it an `AlloChatHost`: the account, the
+platform, a device name, the Oxy session and the app's proof as functions (`authorization`, `appAssertion`,
+`clientId`), `notify`, `tellRecipient` and the attachments host. Screens read the `AlloChat`; nothing else calls `/v1`
+for chats. Why: the SDK never holds an Oxy token, and Allo and Mention behave the same because they run the same code.
 
-**The web secret store is the platform's documented weak point.** A browser has
-no Keychain; the storage key, the signing key, the transfer key and, once
-backup is on, the backup key sit in IndexedDB (`allo-secrets`) where any script
-on the origin can read them. Never move them to `localStorage` or a cookie; see
-the header of `lib/allo/secrets.web.ts`.
+**One installation is one device, registered by itself and active at once.** The first `start()` makes the keys and
+registers with `POST /v1/devices`: the Oxy session plus an Oxy app assertion (`X-Oxy-App-Assertion`, the page's origin)
+on the web, or the app's public Oxy client id (`clientId`) on Android, read in Oxy's registry with no attestation (ADR
+0003, "B6 without Play Integrity"). An app outside the first-party list (`config/firstPartyDevices.ts`) is refused. There is no pending state,
+no approval, no PIN and no recovery phrase. A retry of the same registration is answered with the same device (200).
+Why: sign in with Oxy and chat at once (ADR 0003, B1).
 
-**History reaches a new device by transfer or by backup, never by copying
-state.** Both are `@allo/core` (`client.history`, `client.backup`; `docs/platform/crypto.md`
-sections 12 to 16) reached through `useHistoryTransfer` and `useBackup` in
-`@allo/react`. The transfer is automatic: the device that added a newly
-approved device to the account's groups offers its history once, and the new
-device accepts on its own only from a verified same-account donor. The app's
-part is a banner in the conversation list while `progress.phase !== 'idle'`
-("Receiving history from <device name>", the device from `fromInstanceId`);
-it makes no decision about trust. Settings has "Backup and recovery"
-(`app/(chat)/settings/backup.tsx`): enabling shows the twelve words ONCE behind
-an explicit "I wrote them down" confirmation, and **the app never persists the
-phrase anywhere**, not in state, storage, logs or the clipboard on its own;
-the SDK keeps only the derived key. The screen also offers "refresh now" and a
-confirmed "disable". A "Restore from recovery phrase" screen (12-word input)
-is offered to a fresh instance whose account has a remote backup
-(`status.remote.exists` after `refreshStatus()`) before the empty conversation
-list. **Restore only works on an active instance**: `client.backup.restore`
-refuses otherwise, so the pending-approval screen may say a backup exists and
-that approval comes first, and nothing more. A wrong phrase is refused before
-any download (`RecoveryPhraseError`); a backup not signed by an instance of
-this account is refused (`UntrustedInstanceError`). Losing every device and
-the phrase loses history, and the screens say so rather than implying the
-server can help. The screens and the banner are specified with the Phase 3
-change and built alongside it; `navigationTargets` covers the new routes.
+**A device's state survives, or it is replaced, never duplicated.** The engine's state, the verified device lists and
+the device's record of its chats are one blob sealed under a storage key, kept in Bloom's `SecretVault`
+(`allo.<accountId>`: the Keystore or Keychain on a phone, IndexedDB under a non-extractable WebCrypto key on the web).
+One tab of a web origin writes it at a time (`withExclusiveLock`). A state that no longer opens is logged, and the next
+registration names the device it was (`replaces`), which the server revokes in the same transaction. Never let an
+installation register a second device beside its first, and never keep keys in `localStorage` or a cookie. Why: in
+December 2026 lost web state silently became new devices, leaving ghosts beside them (ADR 0003, 2026-12-14).
 
-**Chatting with somebody who has not installed Allo works, and the app says
-what is happening rather than refusing.** Any Oxy user is a valid participant:
-`createDirect`/`createGroup` no longer reject an account with no instance, so
-`useCreateConversation` and the screens behind it (`new.tsx`, the profile
-"message" button) have no "not found" case to catch and show only real
-failures. The SDK lists such people in `ConversationView.unreachableMemberAccountIds`
-and, while NOBODY else in the conversation can read, holds each own message
-`pending` with `holdReason: 'no_reachable_member'`. The words are one pure
-function, `unreachableCopy` in `lib/chat/model.ts`, and three places draw them:
-a note banner above the composer in `ConversationScreen` ("<Name> hasn't set up
-Allo yet. Your messages will be delivered when they join."; a group counts
-them), the held message's clock, whose accessible name `transcriptItems` sets to
-"Waiting for <Name> to join" (only on a held own message), and the list row,
-whose preview `chatSummary` replaces with "Waiting for <Name>". The composer is never disabled for this, the name comes through the
-people layer and an id never reaches the screen ("this person" while the
-lookup is out), and nothing here polls: the person's first device joins by
-itself the moment it is active (next paragraph), and the server's nudge wakes
-the elector only for a conversation it cannot join by itself.
-`__tests__/allo/unreachableBanner.test.tsx` runs that data path over a real
-`@allo/core` client and the fake server, both ends, with the real English copy.
+**The Key Transparency log is the root of trust.** Every registration and revocation is appended to
+`device_directory_updates` in the transaction that makes it; `allo-kt` (Meta's `akd`) publishes the queued changes as
+epochs whose root hash is signed by Allo's log key (`services/kt/`, the `ktPublisher` worker every 5 s, sooner after a
+device change). The engine pins the log's keys on the first epoch it trusts (`ktTrustEpoch`) and keeps an account's
+device list only from a lookup proof at a signed epoch (`ktAcceptLookup`), never rolled back. It encrypts only to
+devices that list holds and admits a joiner only if the list holds it. Never seal to, add or admit a device on the
+server's word. Why: the server cannot give someone a reader without publishing it in the log.
 
-**A device joins a conversation by itself; nobody has to be online.** Every
-commit's author uploads the new epoch's MLS GroupInfo with it, and a device
-that is a member with no leaf (a new account's first device, a newly approved
-second device, a device whose group state was lost) joins by an external
-commit built from it, admitted by every member against the account's approval
-chain and never on the server's word (`docs/platform/crypto.md` section 5).
-The elector that used to add it is now the fallback for a conversation whose
-last commit predates the stored GroupInfo. The screen reads it off
-`ConversationView.joinState`, through one pure function, `joinNotice` in
-`lib/chat/model.ts`, drawn as the composer's notice in `ConversationScreen`:
-`joining` is "Joining the conversation…" with a spinner in the notice icon's
-slot (`Composer`'s `noticeBusy`), `waiting_for_member` is "This device is still
-being added to the conversation." plus "Another device in the conversation has
-to be online." and no spinner, `joined` is nothing. Never key that notice on
-`joined` alone again: the two `false` states mean opposite things to the
-person reading them. `__tests__/allo/joinNotice.test.tsx` runs both over a
-real client and the fake server — a second device joining with the first and
-the other member switched off, the GET on `group-info` held behind a gate so
-"joining" is on screen for certain before the join lands; and
-`server.keepGroupInfo = false` for the waiting text and the elector clearing it.
+**A conversation admits only the accounts its own context names** (engine rule 7). A direct conversation's group names
+its two accounts for good; a private channel's names its admins and approved followers. A commit or external join
+bringing a device of any other account is refused, whoever signs it. Why: without it a server could bring a third
+account's verified device into a 1:1 conversation (#426).
 
-**A conversation this device refused a commit in is closed, and stays closed.**
-When the server lets in a joiner this device cannot verify (an instance outside
-the account's approval chain), the SDK refuses the commit, the group moves on
-without this device, and `ConversationView.integrity` becomes
-`'refused_commit'` for good. `composerNotice` in `lib/chat/model.ts` puts that
-ahead of the join state: the composer is replaced by "This conversation cannot
-continue securely: a device that could not be verified was added." with the
-error icon (`Composer`'s `noticeError`), and there is deliberately no retry,
-dismiss or "trust anyway" — every way out is accepting the device it could not
-verify. An echo the outbox has given up on (`holdReason: 'epoch_stalled'`) gets
-the clock label "Waiting for the conversation to catch up" through
-`transcriptItems`' `stalledLabel`. The third case of `joinNotice.test.tsx`
-drives it with a real forged joiner: a second client for Bob whose pending
-instance the fake server is made to list as an unapproved active root.
+**A device joins a conversation by itself.** Every commit's author uploads the new epoch's GroupInfo with it. A device
+that is not in a conversation yet reads it (`GET /v1/conversations/:id/group-info`) and joins by external commit; every
+member admits it only against the joiner's verified device list. Nobody has to be online. A device that joins sees
+messages from its join onward.
+
+**The log decides removals; the elector commits them.** `DELETE /v1/devices/:id`, with the Oxy session alone (from
+any of the person's devices, or from a session with no device left), revokes in one transaction: the row under
+`FOR UPDATE`, a `revoked` entry in the directory, the device's leaves marked removed, an `instance_revoked` control
+event in each conversation carrying `ktEpoch` (the first epoch whose list can lack the device), and its sockets
+disconnected. A member's device acts only once its verified list at `ktEpoch` or later lacks the device; then the
+conversation's elector commits the MLS Remove, which re-keys it (`removeRevoked`, #424). Never remove a leaf on the
+event alone. Until that Remove lands, the revoked device still holds the current epoch's keys; it no longer receives
+events from the server.
+
+**Nothing about devices is said in the chats.** A person's devices are a list in Settings → Devices
+(`AlloDevicesList`, over `GET /v1/devices`; in Mention, Settings → Privacy → Chat), this one marked and each other one
+with Remove. There is no notice in the inbox or a conversation when a device of theirs or a contact's is added. Why:
+the owner's call of 2026-12-14, after repeated device notices made the chats unusable.
+
+**Signing out keeps the device; Remove ends it.** `AlloApp.signOut()` takes the device's push token back
+(`DELETE /v1/devices/me/push`) while the session can still sign the request, then ends the Oxy session. The sealed state
+stays, so signing in again on the same installation reopens the same device. Removing a device (or the device removing
+itself) wipes its vault. Why: one installation is one device, for good.
+
+**A chat's push carries no content.** The delivery worker sends "New message" with `{ conversationId, eventId }` and
+nothing else. A standard channel's post is public, so its push carries the channel's name and the post's opening words
+(`services/channels/channelPush.ts`); a private channel's posts are MLS messages like a chat's. Only a device that takes the person's notifications (`notify`; an app
+beside an installed Allo does not) gives a token (`PUT /v1/devices/me/push`, signed by the device). Previews are not
+built (ADR 0003 §8.4).
+
+**A message to someone with no device waits on the sender's device.** `AlloChat.send` to an account the log lists no
+device for keeps the text, sealed, on the sending device, and records only who waits for whom
+(`POST /v1/pending-chats`). When the recipient's first device is published, the sender hears `pending.ready` (or reads
+`GET /v1/pending-chats/ready` at start), verifies the new device, creates the 1:1 conversation, posts the waiting
+messages and closes the wait. Only that one device holds the text until then.
+
+**Attachments are sealed before they leave the device** (ADR 0005). A photo or video is encoded at the person's upload
+quality, sealed in 1 MiB chunks under a fresh AES-256-GCM key (`fileSeal`), and uploaded as a private, encrypted Oxy
+file of the sender's (at most 100 MiB). The key, a small JPEG thumbnail and a BlurHash travel only inside the MLS
+message.
+
+**Channels are two different things** (ADR 0004). A standard channel is public and not end to end: the server stores
+its posts and allo.you serves them. A private channel is an MLS group (`AlloChat.createChannel`, `joinChannel`) whose
+admins publish and whose followers can only react; the engine refuses a follower's post.
+
+**Do not build UI for what is not built.** History on a new device (ADR 0003 §4), the optional backup (§4.3), secret
+chats (§6), group chats in AlloSDK, the calls and status clients, push previews and the iOS app are planned, not built.
+A screen for any of them waits for the code under it. Why: a page that promises something the device does not do
+misleads the person who trusts it.
+
+**The legacy TypeScript stack is not the app.** `packages/core` (`@allo/core`, on `ts-mls`), `packages/react`
+(`@allo/react`) and `spikes/mls` are still in the tree and still built and tested by the root scripts, but no app uses
+them, and they are being deleted. On the backend the retired enrollment flow is the same: `/v1/instances` (register,
+approve, reject, pending), history offers (`/v1/instances/me/history-offers`), the account backup
+(`/v1/accounts/me/backup`), their tables (`history_offers`, `account_backups`) and the enrollment columns of
+`client_instances` are kept only until that cleanup. Never build on them, and never describe them as how Allo works.
+
+**A web device is only as safe as its page.** On the web the vault's wrapping key is a non-extractable `CryptoKey`, so a
+script cannot export the keys, but a script running in the origin can use them while it runs and read what the page
+shows. Every page of an origin that runs the engine needs a strict Content Security Policy (`script-src` with
+`'wasm-unsafe-eval'` for the engine and no `'unsafe-inline'`, `'unsafe-eval'` or third-party script) and Trusted Types
+(ADR 0003 §5.3). Allo's `bloom.json` declares no such policy for allo.you yet.

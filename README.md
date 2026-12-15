@@ -13,40 +13,19 @@
 
 ---
 
-<table>
-<tr>
-<td valign="top" width="50%">
-
-### 🔐 Encrypted where it counts
-
-Direct messages are encrypted on the device before they leave it. The server stores
-ciphertext and public keys, never private key material.
-
-Private keys live in the iOS Keychain and the Android Keystore through
-`expo-secure-store`. Only the public half of a device bundle ever reaches the backend.
-
-</td>
-<td valign="top" width="50%">
-
-### 📱 Device first
-
-Messages are written locally first and the server is secondary.
-
-Mutations made offline are queued and replayed on reconnect, so the app keeps working
-without a network.
-
-</td>
-</tr>
-</table>
+Chats are end to end encrypted on the device before they leave it. Every chat is an MLS group of the people's devices,
+run by a Rust engine on OpenMLS (`packages/engine`) that holds every key. Each app installation registers itself as a
+device of the person's chats when they sign in with Oxy (no approval step, no PIN, no recovery phrase), and every
+account's devices are published in a Key Transparency log that each device checks before it encrypts to anyone. The
+server stores ciphertext and public keys, never a key that opens a message. Photos, videos and files are sealed on the
+device and stored as private, encrypted Oxy files.
 
 > [!NOTE]
-> Every conversation is an MLS group. The app encrypts, decrypts and stores messages on
-> the device through the Allo platform SDK (`packages/core`, consumed by the app via
-> `packages/react`); the server carries ciphertext and public keys. Each installation is
-> a *device* with its own signing key, approved by one that is already signed in.
-> [`docs/platform/`](docs/platform/) describes the design and its threat model, including
-> what the web build cannot protect: its keys live in IndexedDB, readable by any script on
-> the origin.
+> The app reaches the engine only through AlloSDK's `AlloChat` (`packages/sdk/bloom`), the same code Mention runs.
+> On the web the keys are sealed under a non-extractable WebCrypto key in IndexedDB: a script running in the page's
+> origin can use them while it runs, though it cannot export them. [`docs/encryption.mdx`](docs/encryption.mdx) and
+> the [threat model](docs/platform/threat-model.md) say what is defended and what is not built yet (history on a new
+> device, backups, group chats).
 
 ## Packages
 
@@ -56,17 +35,18 @@ The repo is a Bun workspace monorepo. Everything lives under `packages/`.
 |---|---|
 | [`packages/frontend`](packages/frontend/) | The app for the web (allo.you) and Android, 100% Bloom: a thin host over AlloSDK's screens ([`docs/allo-bloom-app.md`](docs/allo-bloom-app.md)) |
 | [`packages/sdk`](packages/sdk/) | `@oxy.so/allo-sdk` for other apps, and AlloSDK's Bloom screens (`bloom/`) every Oxy app shows |
-| [`packages/engine`](packages/engine/) | The end-to-end engine (Rust, OpenMLS), for Android, iOS and the web (wasm) |
+| [`packages/engine`](packages/engine/) | The end-to-end engine (Rust, OpenMLS), for Android, iOS and the web (wasm), and `allo-kt`, the Key Transparency directory (`kt/`) |
 | [`@allo/backend`](packages/backend/) | Express API and Socket.IO server — PostgreSQL via drizzle, for every domain |
-| [`@allo/shared-types`](packages/shared-types/) | TypeScript types shared by both |
+| [`@allo/shared-types`](packages/shared-types/) | The `/v1` wire contract: zod schemas and types |
+| `packages/core`, `packages/react`, `spikes/mls` | Legacy: the retired app's TypeScript SDK and its spike. No app uses them; they are being deleted |
 
 Identity and sessions come from the Oxy platform rather than from a login system in this
 repo: oxy's Bloom packages (`OxyCore`, `OxyServices`) in the app,
 `@oxy.so/core/server` for the backend's auth, CORS and rate limit middleware, and
 Bloom for the app's UI.
 
-There is no `controllers/`, `middleware/` or `sockets/` directory in the backend. Routes
-hold their own handlers and the Socket.IO wiring sits directly in `server.ts`.
+There is no `controllers/` directory in the backend: routes hold their own handlers and call `services/`, the
+Socket.IO server is `src/runtime/socket.ts`, and `server.ts` only boots.
 
 ## Quick start
 
@@ -74,7 +54,7 @@ You need Node 20.19+, Bun and a PostgreSQL instance. The root `engines` field pi
 `>=20.19.0` and Bun `>=1.0.0`.
 
 ```bash
-bun install            # postinstall builds @allo/shared-types for you
+bun install            # postinstall builds the contracts, the SDK and @allo/shared-types (and the legacy core, react)
 bun run dev:backend    # bun --watch with hot reload
 ```
 
@@ -135,10 +115,11 @@ the rollout it lands on.
 
 ## The Allo platform
 
-The chat transport was replaced, not extended. The decision and the design are in
-[`docs/adr/0001-clean-break-platform.md`](docs/adr/0001-clean-break-platform.md) and
-[`docs/platform/`](docs/platform/). The app reaches it through AlloSDK's `AlloChat` (each installation a device of the
-person's chats, ADR 0003) over the Rust engine, whose keys stay in the engine.
+The chat transport was replaced, not extended ([ADR 0001](docs/adr/0001-clean-break-platform.md)), and then rebuilt on
+the Rust engine with a device per app installation and Key Transparency
+([ADR 0003](docs/adr/0003-e2e-every-app-key-transparency.md)). Channels are
+[ADR 0004](docs/adr/0004-channels.md); encrypted attachments [ADR 0005](docs/adr/0005-encrypted-attachments.md). The
+binding rules for agents are [`docs/agent-rules/the-allo-platform.md`](docs/agent-rules/the-allo-platform.md).
 
 ## Documentation
 
@@ -147,9 +128,10 @@ Describing the system as it runs today:
 | Doc | Subject |
 |---|---|
 | [Overview](docs/index.mdx) | What Allo is and how the pieces fit together |
-| [Architecture](docs/architecture.mdx) | Packages, data flow, and the realtime transport |
-| [Encryption](docs/encryption.mdx) | Device keys, static ECDH derivation, and what is not implemented |
-| [API reference](docs/api.mdx) | The REST and Socket.IO surface |
+| [Architecture](docs/architecture.mdx) | Packages, the device, the backend, realtime and deploy |
+| [Encryption](docs/encryption.mdx) | The engine, devices, Key Transparency, and what is not built |
+| [Threat model](docs/platform/threat-model.md) | What the server sees, who is defended against, and what is not |
+| [The app](docs/allo-bloom-app.md) | The Bloom app's routes, phases and deploy (in Spanish) |
 
 Per package detail lives in [`packages/backend/README.md`](packages/backend/README.md) and
 [`packages/sdk/README.md`](packages/sdk/README.md).
@@ -162,12 +144,3 @@ Issues and pull requests are welcome. Fork, branch, make the change, run
 ## License
 
 [MIT](LICENSE). Copyright (c) 2024-present OxyHQ.
-
-For the supervised messaging UI, the existing local harness also accepts
-`?harnessSupervised=1` on the initial URL. It uses the real Allo client and MLS
-engine with the in-memory transport and minimal people fixtures. In that browser,
-`window.dispatchEvent(new CustomEvent('allo:harness-policy', { detail: 'blocked' }))`
-withholds the conversation; `unavailable` simulates authority failure and `allowed`
-restores it. These controls exist only behind `ALLO_HARNESS=1`; they are visual
-fixtures, not authorization proofs. The backend's supervised messaging tests run
-against PostgreSQL and the real Oxy SDK transport to a bounded authority fixture.

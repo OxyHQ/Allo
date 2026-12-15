@@ -1,8 +1,7 @@
 # La app Allo en Bloom
 
-Estado: en construcción, 2026-12-11. Sustituye a la app Expo de `packages/frontend`, que nunca se lanzó: es un corte limpio
-(la app Expo se borra cuando la de Bloom la reemplaza; queda en el historial de git, no se archiva nada). Decisiones del dueño
-que sigue este plan: [`bloom-migration.md`](./bloom-migration.md), [ADR 0003](./adr/0003-e2e-every-app-key-transparency.md) y
+Estado: en uso, revisado el 2026-12-16. Sustituyó a la app Expo de `packages/frontend`, que nunca se lanzó y ya está borrada
+(queda en el historial de git). Decisiones del dueño que sigue este plan: [`bloom-migration.md`](./bloom-migration.md), [ADR 0003](./adr/0003-e2e-every-app-key-transparency.md) y
 [ADR 0004](./adr/0004-channels.md).
 
 ## Resumen
@@ -12,36 +11,37 @@ que sigue este plan: [`bloom-migration.md`](./bloom-migration.md), [ADR 0003](./
   Web (allo.you) y Android (`you.allo.app`, el mismo id y la misma firma que la app Expo), iOS después.
 - **Una capa fina sobre AlloSDK.** Las pantallas viven una sola vez en `packages/sdk/bloom` (los chats son los mismos que usa
   Mention; los canales solo los aloja Allo, ADR 0004): `AlloInboxScreen`, `AlloConversationScreen`, `AlloChannelsScreen`,
-  `AlloConversationView` (la misma conversación para un chat y, en su modo canal, para un canal con sus ajustes y solicitudes), `AlloChannelCreateForm`, el
-  aviso de un dispositivo nuevo y la lista de dispositivos. Tres capas (motor, lógica, pantallas); la app es el anfitrión: pone la navegación,
+  `AlloConversationView` (la misma conversación para un chat y, en su modo canal, para un canal con sus ajustes y solicitudes), `AlloChannelCreateForm`
+  y la lista de dispositivos (`AlloDevicesList`, solo en Ajustes → Dispositivos: en los chats nunca se dice nada de dispositivos). Tres capas (motor, lógica, pantallas); la app es el anfitrión: pone la navegación,
   el tema y la sesión de Oxy. Lo que cambia entre anfitriones es una opción (`root`, `leading`), nunca un «si es Allo» en el SDK.
 - **La sesión de Oxy como en Gemies**: un `OxyAccount` con el client id de Allo, el diálogo de Oxy (`OxyAccountSheet`) para cada
-  «Iniciar sesión» y `ProfileButton` en la barra lateral. La app es un dispositivo de los chats en cuanto la persona entra (sin PIN
-  ni aprobación): `POST /v1/devices` con la aserción de Oxy (Play Integrity en Android, el origen `https://allo.you` en la web, que
-  el registro de Oxy ya declara para Allo y que el CORS de la API ya admite, #360).
+  «Iniciar sesión» y `ProfileButton` en la barra lateral. La app es un dispositivo de los chats en cuanto la persona entra (sin PIN,
+  sin aprobación, sin frase de recuperación): `POST /v1/devices` con la sesión de Oxy y, en la web, la aserción de Oxy (el origen
+  `https://allo.you`, que el registro de Oxy ya declara para Allo y que el CORS de la API ya admite, #360); en Android, el client
+  id público de Allo (`alloOxyClientId`), sin atestación (ADR 0003, «B6 without Play Integrity»). Una instalación es un solo
+  dispositivo, siempre el mismo; cerrar sesión no lo borra (solo retira su token de push).
 - **El armazón de Bloom**: `AiChatShell` (barra lateral fija desde 768, cajón por debajo) con `NavigationStack` y sus pestañas;
   los ajustes en `SettingsDialog` de BloomUI (un diálogo en la web, las pantallas de la pila en Android). Cada pantalla usa
   `TopToolbar`, `Button` y las superficies de Bloom; flujo puro, el tema en la raíz, sin sombras, esqueletos y nunca spinners.
 
 ## Rutas
 
-Siguen la arquitectura de la app Expo donde tiene sentido:
-
-| Ruta | Pantalla | Antes (Expo) |
-| --- | --- | --- |
-| `/` | Chats: `AlloInboxScreen` (raíz, con el menú): las conversaciones y los canales que sigues o administras en una sola lista, por última actividad, con no leídos y silencio | `(tabs)/index` |
-| `/c/<id>` | Una conversación: `AlloConversationScreen` | `c/[id]` |
-| `/channels` | Descubrir canales: `AlloChannelsScreen` (raíz: buscar y seguir), crear con `AlloChannelCreateForm`. Los canales que sigues o administras son filas de los chats (`/`), como en Telegram | `(tabs)/updates` |
-| `/ch/<handle>` | Un canal: la conversación (`AlloConversationView`) en su modo canal, como los canales de WhatsApp; su nombre abre la info (ajustes y solicitudes para sus administradores); para buscadores y lectores sin JavaScript, la página del servidor | `/ch/<handle>` (página pública del Worker) |
-| `/ch/<handle>/<postId>` | Enlace a una publicación (y donde abre su notificación): la conversación del canal con esa publicación resaltada | `/ch/<handle>/<postId>` |
-| `/settings`, `/settings/<page>` | Ajustes: General (cuenta, cerrar sesión), Dispositivos, Privacidad, Bloqueados | `settings/*` |
+| Ruta | Pantalla |
+| --- | --- |
+| `/` | Chats: `AlloInboxScreen` (raíz, con el menú): las conversaciones y los canales que sigues o administras en una sola lista, por última actividad, con no leídos y silencio |
+| `/c/<id>` | Una conversación: `AlloConversationScreen` |
+| `/channels` | Descubrir canales: `AlloChannelsScreen` (raíz: buscar y seguir), crear con `AlloChannelCreateForm`. Los canales que sigues o administras son filas de los chats (`/`), como en Telegram |
+| `/ch/<handle>` | Un canal: la conversación (`AlloConversationView`) en su modo canal, como los canales de WhatsApp; su nombre abre la info (ajustes y solicitudes para sus administradores); para buscadores y lectores sin JavaScript, la página del servidor |
+| `/ch/<handle>/<postId>` | Enlace a una publicación (y donde abre su notificación): la conversación del canal con esa publicación resaltada |
+| `/plus` | Allo Plus: el muro de pago de OxyServices (`PlusScreen`) |
+| `/settings`, `/settings/<page>` | Ajustes: General (cuenta, idioma, cerrar sesión), Chats (calidad de subida de fotos y vídeos; Original es de Plus), Plus, Dispositivos, Privacidad (estado en línea, Bloqueados, Quién puede escribirte) |
 
 ## Fases
 
-1. **Esta entrega**: la app, sus rutas y ajustes; dispositivos (lista y quitar, `GET /v1/devices`,
-   `DELETE /v1/devices/:id`, en AlloSDK para cualquier anfitrión); privacidad (estado en línea y bloqueados, `/api/profile`);
+1. **La primera entrega** (hecho): la app, sus rutas y ajustes; dispositivos (lista y quitar, `GET /v1/devices`,
+   `DELETE /v1/devices/:id`, en AlloSDK para cualquier anfitrión); privacidad (estado en línea y bloqueados, `/api/profile`; quién puede escribirte y las solicitudes);
    CI (`bloom check`, `bloom test`, compilación Kotlin de Android), despliegue web en el Worker de allo.you detrás de un
-   interruptor (`vars.BLOOM_WEB_DEPLOY`) y release Android `bloom-native` solo a mano. La app Expo se borra.
+   interruptor (`vars.BLOOM_WEB_DEPLOY`) y release Android `bloom-native`. La app Expo, borrada.
 2. **Notificaciones** (hecho, 2026-12-14): en Android, con la sesión iniciada y el dispositivo listo, la app pide el permiso del
    sistema una vez y da su token a Allo (`AlloChat.registerPush`, `PUT /v1/devices/me/push`, firmado por el dispositivo; al cerrar sesión lo retira, `AlloApp.signOut`), otra vez
    con cada token nuevo y con cada cuenta (`state/allo-push`). Llegan el «New message» genérico de los chats y las publicaciones
@@ -49,11 +49,13 @@ Siguen la arquitectura de la app Expo donde tiene sentido:
    su publicación (`/ch/<handle>/<postId>`) o su conversación (`/c/<id>`). Sin página de ajustes propia: el interruptor es el de
    cada canal. La web y iOS aún no tienen token.
 3. **Chats secretos** (solo móvil, ligados al dispositivo, con temporizador): un tipo de conversación del motor con solo este
-   dispositivo y los del otro, y la caducidad de los mensajes. Toca MLS y las claves, así que espera un ADR aprobado por el dueño
+   dispositivo y los del otro, y la caducidad de los mensajes. Diseñados en ADR 0003 §6, sin construir; tocan MLS y las claves
    (AGENTS.md: preguntar antes de cambiar el transporte, MLS o las claves). Sin interfaz falsa mientras tanto.
 4. **Llamadas**: solo en Allo, cuando el motor lleve los mensajes `call` (el backend ya tiene la señalización). Sin pestaña de
    llamadas hasta entonces.
-5. **Lo demás de la app Expo**: perfil `/@handle`, estados, copia de seguridad, compartir (`/share?text=&to=`), la tarjeta de un
+5. **El historial en un dispositivo nuevo y la copia de seguridad opcional** (ADR 0003 §4 y §4.3, sin frase ni PIN): sin
+   pantalla hasta que el motor los tenga.
+6. **Lo demás de la app Expo**: chats de grupo, perfil `/@handle`, estados, compartir (`/share?text=&to=`), la tarjeta de un
    enlace de mention.org. Cada uno, cuando el motor o el SDK lo tengan.
 
 ## SEO de los canales públicos
@@ -68,10 +70,10 @@ y los límites: por allo.you no se llega a ninguna ruta de la API.
 
 ## Despliegue
 
-- **Web**: `deploy-web.yml` construye `packages/frontend` con `bloom build web --renderer dom --release` contra Bloom `main`, oxy
-  `main` y el motor en wasm de este mismo commit, y sube el Worker `allo-frontend` (allo.you). No despliega nada hasta que el
+- **Web**: `deploy-web.yml` construye `packages/frontend` con `bloom build web --renderer dom --release` contra el commit de Bloom
+  que fija `packages/frontend/bloom.pin`, oxy `main` y el motor en wasm de este mismo commit, y sube el Worker `allo-frontend` (allo.you). No despliega nada hasta que el
   dueño confirme y se ponga `vars.BLOOM_WEB_DEPLOY=true`.
 - **Android**: `android-release.yml` con el builder `bloom-native` de oxy, `you.allo.app`, firmado con `OXY_UPLOAD_*` en la
-  máquina de compilación de Oxy, en la pista `beta` de Play. Sale sola tras un push que toca la app o con el cron diario si Bloom
-  u oxy se movieron; la versión la calcula el workflow (la última etiqueta `android-native-v*` más un parche). La primera
+  máquina de compilación de Oxy, en la pista `beta` de Play, con Bloom en el commit de `bloom.pin`. Sale sola tras un push que toca
+  la app o con el cron diario si el pin de Bloom u oxy se movieron; la versión la calcula el workflow (la última etiqueta `android-native-v*` más un parche). La primera
   (2.3.0, 2003000, por encima de la 2.2.0 de la app Expo) se lanza a mano.
