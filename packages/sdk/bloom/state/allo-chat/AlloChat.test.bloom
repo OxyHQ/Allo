@@ -395,7 +395,7 @@ final class FakeAllo {
         }
         conversation.members = conversation.members.filter { $0 != account }
         conversation.requests = conversation.requests.filter { $0 != account }
-        conversation.leaves = conversation.leaves.filter { $0.value != account }
+        self.leave(account, conversation)
         return AlloReply(status: 204, text: "")
       }
       if path == base + "/group-info" {
@@ -428,6 +428,14 @@ final class FakeAllo {
           conversation.leaves[me] = account
           for gone in request.body?["commit"]?["removedLeaves"]?.array ?? [] {
             conversation.leaves.removeValue(forKey: gone.string ?? "")
+          }
+          // A member commit adding devices (`addDevices`): their leaves, and their Welcome.
+          for leaf in request.body?["commit"]?["addedLeaves"]?.array ?? [] {
+            conversation.leaves[leaf["instanceId"]?.string ?? ""] = leaf["accountId"]?.string ?? ""
+          }
+          let welcome = request.body?["commit"]?["welcome"]?["payload"]?.string ?? ""
+          for to in (request.body?["commit"]?["welcome"]?["recipients"]?.array ?? []).compactMap({ $0.string }) {
+            self.deliver(to, conversation, "mls_welcome", me, welcome)
           }
         } else {
           for to in others {
@@ -727,6 +735,60 @@ func stockUnreadable() async -> [String] {
 
 test("a key-package stock that cannot be read uploads nothing and is logged") {
   #expect(await stockUnreadable() == ["1 1 true"])
+}
+
+@MainActor
+func askerWritesAgain() async -> [String] {
+  let server = FakeAllo()
+  server.requestsFor = ["bob"]
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.askeragain.alice")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.askeragain.bob")
+  let _ = await bob.start()
+  let _ = await mention.start()
+  let _ = await mention.send("hola", to: "bob")
+  await bob.sync()
+  let _ = await bob.deleteRequest(bob.requests.first?.id ?? "")
+  // Alice's device hears Bob left (its elector takes his leaves out), then writes again in the same conversation:
+  // Bob is brought back (a request again) and his device is added before it is sealed, so he reads it.
+  await mention.sync()
+  let outcome = await mention.send("¿sigues ahí?", to: "bob")
+  await bob.sync()
+  let held = bob.requests.first
+  return [
+    outcomeName(outcome),
+    "\(server.conversations.count) \(held?.id == mention.conversations.first?.id)",
+    bob.thread(held?.id ?? "").map { $0.text }.joined("|"),
+  ]
+}
+
+test("a deleted request comes back: the one who asked writes again, and the other person reads it, as a request") {
+  #expect(await askerWritesAgain() == ["sent", "1 true", "¿sigues ahí?"])
+}
+
+@MainActor
+func askerWritesAgainElectorAway() async -> [String] {
+  let server = FakeAllo()
+  server.requestsFor = ["bob"]
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.electoraway.mention")
+  let allo = chat(server, "alice", "a-allo", store: "test.chat.electoraway.allo")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.electoraway.bob")
+  let _ = await bob.start()
+  let _ = await allo.start()
+  let _ = await mention.start()
+  let _ = await mention.send("hola", to: "bob")
+  await allo.sync()
+  await bob.sync()
+  let _ = await bob.deleteRequest(bob.requests.first?.id ?? "")
+  // Only Alice's other device hears Bob left; the group's elector (her Mention) is away, so his leaves are still there:
+  // this device takes them out itself before it brings him back.
+  await allo.sync()
+  let outcome = await allo.send("¿sigues ahí?", to: "bob")
+  await bob.sync()
+  return [outcomeName(outcome), bob.thread(bob.requests.first?.id ?? "").map { $0.text }.joined("|")]
+}
+
+test("a deleted request comes back while the group's elector is away: the writing device takes the leaver's leaves out first") {
+  #expect(await askerWritesAgainElectorAway() == ["sent", "¿sigues ahí?"])
 }
 
 /// Every line a `Logger` wrote while a test ran.
