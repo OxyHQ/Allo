@@ -48,7 +48,7 @@ import { BLOOM_DOCUMENT_HEADER } from './services/web/edgeDocuments';
 import { apiRobotsTxt } from './services/web/robots';
 import { createPublicChannelRoutes, type ChannelRouteDeps } from './routes/channels';
 import type { DeviceServiceDeps } from './services/platform/deviceService';
-import { FIRST_PARTY_DEVICE_WEB_ORIGINS } from './config/firstPartyDevices';
+import { deviceWebOrigins } from './config/firstPartyDevices';
 import { AlloHttpError, STATUS_BY_CODE } from './utils/httpErrors';
 import { logger } from './utils/logger';
 
@@ -60,13 +60,14 @@ import { logger } from './utils/logger';
  * product's own domain and has to be listed. Dropping it fails in the browser,
  * not at boot.
  *
- * The list is the first-party apps' web origins (`FIRST_PARTY_DEVICE_WEB_ORIGINS`):
+ * The list is the first-party apps' web origins (`deviceWebOrigins`, which adds
+ * this machine's dev servers only outside production):
  * Mention's web is a device of the reader's chats in its own page (ADR 0003,
  * 5.3), so it registers (`POST /v1/devices`), reads Key Transparency, syncs and
  * listens from its own origin. Without it every `/v1` call from Mention's page
  * failed its preflight and Chat said "Chats aren't available yet".
  */
-export const APP_ORIGINS: string[] = Object.values(FIRST_PARTY_DEVICE_WEB_ORIGINS).flat();
+export const APP_ORIGINS: string[] = deviceWebOrigins();
 
 /**
  * The request headers a browser page may send cross-origin: Oxy's common set (`createOxyCors`' default, restated

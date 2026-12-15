@@ -1,7 +1,8 @@
-import { OXY_API_URL, OXY_CLOUD_URL } from '@oxy.so/core';
+import { OXY_CLOUD_URL } from '@oxy.so/core';
 import { createAwsWorkloadCredentialProvider } from '@oxy.so/core/server/aws';
 import { OxyServer } from '@oxy.so/core/server';
 import { ALLO_APPLICATION_ID, ALLO_SERVICE_AUDIENCE } from './config/oxyApplication';
+import { readOxyApiUrl } from './config/oxyApiUrl';
 
 /**
  * The one Oxy client in this process (`@oxy.so/core`'s `docs/backend.mdx`).
@@ -18,7 +19,7 @@ import { ALLO_APPLICATION_ID, ALLO_SERVICE_AUDIENCE } from './config/oxyApplicat
 export const workloadCredentials = createAwsWorkloadCredentialProvider();
 export const oxy = new OxyServer({
   workloadCredentials,
-  baseURL: process.env.OXY_API_URL || OXY_API_URL,
+  baseURL: readOxyApiUrl(),
   cloudURL: OXY_CLOUD_URL,
   applicationId: ALLO_APPLICATION_ID,
   serviceIdentity: 'when-anonymous',
