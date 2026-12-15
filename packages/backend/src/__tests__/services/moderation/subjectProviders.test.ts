@@ -90,6 +90,8 @@ describe('what the subject providers are allowed to reach', () => {
    * about absence has to be checked against something.
    */
   const ALLOWED_FIRST_PARTY = [
+    /** Where Oxy's API is (`OXY_API_URL`, read loudly), which the one Oxy client is configured with. */
+    'config/oxyApiUrl.ts',
     /** Allo's Oxy application id and audience, which the one Oxy client is configured with. */
     'config/oxyApplication.ts',
     /**
