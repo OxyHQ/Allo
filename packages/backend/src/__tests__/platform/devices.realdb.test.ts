@@ -1,6 +1,6 @@
 /**
  * `POST /v1/devices` (ADR 0003, 3.1–3.3) against a real database: a device registers with the Oxy session and an
- * app assertion of a listed first-party app and is active at once; the directory records it; every other socket of
+ * app assertion Oxy signed as first-party (`authority`, from Oxy's code registry: no list here) and is active at once; the directory records it; every other socket of
  * the account hears `device.added`; removal re-keys and records it too. The assertion is verified by the real
  * `verifyAppAssertion` over a key the test signs with.
  */
@@ -18,6 +18,7 @@ import {
   revokeDeviceResponseSchema,
 } from '@allo/shared-types';
 import * as schema from '../../db/schema';
+import type { ClientApplication } from '../../services/platform/deviceService';
 import {
   insertConversation,
   upsertJoinedMember,
@@ -43,17 +44,37 @@ const MENTION_APP = 'app-mention';
 const MENTION_CLIENT = 'oxy_dk_ba07b16e89bd180d2b58c09b02db550e727fa598ed73e2f2';
 const STRANGER_CLIENT = 'oxy_dk_0000000000000000000000000000000000000000000000aa';
 const UNKNOWN_CLIENT = 'oxy_dk_ffffffffffffffffffffffffffffffffffffffffffffffff';
-const REGISTRY: Record<string, string> = {
-  [MENTION_CLIENT]: MENTION_APP,
-  [STRANGER_CLIENT]: 'app-stranger',
+/** What Oxy's registry answers for each client id: the application and its trust fields. */
+const REGISTRY: Record<string, ClientApplication> = {
+  [MENTION_CLIENT]: { id: MENTION_APP, type: 'first_party', isOfficial: true, isInternal: false },
+  [STRANGER_CLIENT]: {
+    id: 'app-stranger',
+    type: 'third_party',
+    isOfficial: false,
+    isInternal: false,
+  },
 };
+/** A client id whose lookup finds Oxy down. */
+const OUTAGE_CLIENT = 'oxy_dk_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+/** Applications Oxy's registry calls its own; any other one is a third party's. */
+const FIRST_PARTY = new Set([ALLO_APP, MENTION_APP]);
 const signing = generateKeyPairSync('ed25519');
 
 function assertion(
   userId: string,
   app: string,
-  options: { session?: string; platform?: 'android' | 'web' | 'ios' } = {},
+  options: {
+    session?: string;
+    platform?: 'android' | 'web' | 'ios';
+    authority?: 'first_party' | 'third_party' | null;
+  } = {},
 ): string {
+  const authority =
+    options.authority === undefined
+      ? FIRST_PARTY.has(app)
+        ? 'first_party'
+        : 'third_party'
+      : options.authority;
   const now = Math.floor(Date.now() / 1000);
   return signOxyAppAssertion(
     {
@@ -64,6 +85,7 @@ function assertion(
       sid: options.session ?? `fixture-${userId}`,
       app,
       platform: options.platform ?? 'android',
+      ...(authority ? { authority } : {}),
       iat: now,
       exp: now + 300,
       jti: crypto.randomUUID(),
@@ -77,14 +99,16 @@ let h: PlatformHarness;
 beforeAll(async () => {
   h = await createPlatformHarness({
     devices: {
-      firstPartyApps: new Set([ALLO_APP, MENTION_APP]),
       verifyAssertion: (token, options) =>
         verifyAppAssertion(token, {
           ...options,
           issuer: ISSUER,
           resolvePublicKey: async (kid) => (kid === KEY_ID ? signing.publicKey : undefined),
         }),
-      resolveClient: async (clientId) => REGISTRY[clientId] ?? null,
+      resolveClient: async (clientId) => {
+        if (clientId === OUTAGE_CLIENT) throw new Error('Oxy is down');
+        return REGISTRY[clientId] ?? null;
+      },
     },
   });
 }, 180_000);
@@ -161,12 +185,29 @@ describe('POST /v1/devices', () => {
     ]);
   });
 
-  it('refuses a missing assertion, an unlisted app, and an assertion of another session or person', async () => {
+  it('refuses a missing assertion, a third-party app, and an assertion of another session or person', async () => {
     const account = accountId();
     const missing = await request(h.app).post('/v1/devices').set(USER_HEADER, account).send(body());
     expect(missing.status).toBe(403);
-    const unlisted = await register(account, 'app-stranger');
-    expect(unlisted.status).toBe(403);
+    // Oxy signed it as a third party's app: it goes the third-party way, which is no device of Allo's chats.
+    const thirdParty = await register(account, 'app-stranger');
+    expect(thirdParty.status).toBe(403);
+    expect(thirdParty.body.error.code).toBe('forbidden');
+    // The same app id Oxy signs as first-party elsewhere is refused when this assertion says third party: only the
+    // signed authority counts, never the id.
+    const signedThirdParty = await request(h.app)
+      .post('/v1/devices')
+      .set(USER_HEADER, account)
+      .set(APP_ASSERTION_HEADER, assertion(account, ALLO_APP, { authority: 'third_party' }))
+      .send(body());
+    expect(signedThirdParty.status).toBe(403);
+    // An assertion signed before Oxy wrote the authority is not first-party.
+    const noAuthority = await request(h.app)
+      .post('/v1/devices')
+      .set(USER_HEADER, account)
+      .set(APP_ASSERTION_HEADER, assertion(account, ALLO_APP, { authority: null }))
+      .send(body());
+    expect(noAuthority.status).toBe(403);
     const otherSession = await request(h.app)
       .post('/v1/devices')
       .set(USER_HEADER, account)
@@ -208,7 +249,7 @@ describe('POST /v1/devices', () => {
     expect(updates.map((u) => [u.action, u.applicationId])).toEqual([['added', MENTION_APP]]);
   });
 
-  it('a client id alone is refused off Android, for an app Oxy does not know, and for an app outside the list', async () => {
+  it("a client id alone is refused off Android, for an app Oxy does not know, and for a third party's app", async () => {
     const account = accountId();
     const web = await request(h.app)
       .post('/v1/devices')
@@ -230,6 +271,13 @@ describe('POST /v1/devices', () => {
       .set(USER_HEADER, account)
       .send({ ...body(), clientId: STRANGER_CLIENT });
     expect(stranger.status).toBe(403);
+    // Oxy down is not a refusal: 503, which the device retries.
+    const outage = await request(h.app)
+      .post('/v1/devices')
+      .set(USER_HEADER, account)
+      .send({ ...body(), clientId: OUTAGE_CLIENT });
+    expect(outage.status).toBe(503);
+    expect(outage.body.error.code).toBe('unavailable');
     const rows = await h.db
       .select()
       .from(schema.clientInstances)
