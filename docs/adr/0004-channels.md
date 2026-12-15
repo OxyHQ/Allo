@@ -132,8 +132,10 @@ every verified device of its admins (role `admin`) and of each approved follower
   admin. A device opens an application message from a non-admin only if it is a `reaction`; anything else is dropped
   and counted. A device that is not an admin can seal only reactions. Admin changes in Oxy are written into the
   extension by the next admin device that publishes (it compares Oxy's answer with the group's list).
-- **Joining**: a request is a `requested` follow; approval makes the account a `member` participant, and its devices
-  join by external commit, admitted by every member against its verified device list. Unfollowing or removal makes
+- **Joining**: a request is a `requested` follow; approval makes the account a `member` participant, and an admin's
+  device writes it into the extension's `members` (`channelMembers`, a commit); only then do its devices join by
+  external commit, admitted by every member against the extension (admins and `members`, never another account, whatever
+  the server says) and its verified device list. Dropping an account from `members` removes its leaves in that commit. Unfollowing or removal makes
   an admin's device commit the removal of its leaves (the elector), which re-keys the group.
 - **The limit: 2,000 followers.** Every follower brings each of their devices (two or three) as a leaf, so 2,000
   followers is about 6,000 leaves: a ratchet tree of roughly 2–3 MB that every joiner downloads in the GroupInfo and

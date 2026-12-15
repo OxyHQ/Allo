@@ -19,7 +19,7 @@
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Value};
 
-use crate::engine::{is_reaction, Admission, ChannelInfo, Engine, EngineError, Leaf, Processed};
+use crate::engine::{is_reaction, Admission, ChannelInfo, Engine, EngineError, Leaf, Processed, Roster};
 
 /// The first line of every signed request (`REQUEST_SIGNING_CONTEXT`).
 pub const REQUEST_SIGNING_CONTEXT: &str = "allo-v1";
@@ -174,7 +174,7 @@ pub fn prepare_direct(
         add.push(data);
     }
     let group_id = engine.random(16)?;
-    engine.create_group(&group_id)?;
+    engine.create_direct(&group_id, &Roster::direct(&me.account_id, peer)?)?;
     let mut request = json!({
         "kind": "dm",
         "mlsGroupId": B64.encode(&group_id),
@@ -228,7 +228,7 @@ pub fn prepare_channel(
     commit_key: Option<&str>,
 ) -> Result<Value, EngineError> {
     let me = engine.identity().ok_or(EngineError::NoIdentity)?;
-    let channel = ChannelInfo::new(channel_id, admins)?;
+    let channel = ChannelInfo::new(channel_id, admins)?.with_members(&[])?;
     if !channel.is_admin(&me.account_id) {
         return Err(EngineError::Forbidden("only an admin creates a channel".into()));
     }
@@ -325,6 +325,38 @@ pub fn channel_admins_commit(
     }))
 }
 
+/// An admin's commit writing a private channel's approved members (`channelMembers`), ready to post: approving lets the
+/// account's devices join by external commit; dropping an account (unfollowed, declined, removed) removes every leaf of
+/// it in the same commit. Pending until the server answers (`mergePending`, or `clearPending` on `epoch_conflict`).
+pub fn channel_members_commit(
+    engine: &mut Engine,
+    group_id: &[u8],
+    members: &[String],
+    key: Option<&str>,
+) -> Result<Value, EngineError> {
+    let (out, dropped) = engine.set_channel_members(group_id, members)?;
+    let mut removed_accounts: Vec<&str> = dropped.iter().map(|l| l.account_id.as_str()).collect();
+    removed_accounts.sort();
+    removed_accounts.dedup();
+    let mut commit = json!({
+        "newEpoch": out.epoch + 1,
+        "kind": "member",
+        "addedLeaves": [],
+        "removedLeaves": dropped.iter().map(|l| l.instance_id.as_str()).collect::<Vec<_>>(),
+        "groupInfo": B64.encode(&out.group_info),
+    });
+    if !removed_accounts.is_empty() {
+        commit["removedAccountIds"] = json!(removed_accounts);
+    }
+    Ok(json!({
+        "idempotencyKey": idempotency_key(engine, key)?,
+        "kind": "mls_commit",
+        "epoch": out.epoch,
+        "payload": B64.encode(&out.commit),
+        "commit": commit,
+    }))
+}
+
 /// What the engine knows of a channel group: `{channelId, admins, admin, dropped}` (`admin`: this device's account is
 /// one), or `null` for a conversation that is no channel.
 pub fn channel_info(engine: &Engine, group_id: &[u8]) -> Result<Value, EngineError> {
@@ -334,6 +366,7 @@ pub fn channel_info(engine: &Engine, group_id: &[u8]) -> Result<Value, EngineErr
         Some(c) => json!({
             "channelId": c.channel_id,
             "admins": c.admins,
+            "members": c.members,
             "admin": c.is_admin(&me.account_id),
             "dropped": engine.channel_dropped(group_id),
         }),
@@ -347,6 +380,11 @@ pub fn channel_info(engine: &Engine, group_id: &[u8]) -> Result<Value, EngineErr
 pub fn join_group(engine: &mut Engine, group_info: &[u8], key: Option<&str>) -> Result<Value, EngineError> {
     let me = engine.identity().ok_or(EngineError::NoIdentity)?;
     let (_, _, leaves) = engine.group_info_leaves(group_info)?;
+    if !engine.may_join(group_info)? {
+        return Err(EngineError::JoinRefused(
+            "this account is not one the conversation admits".into(),
+        ));
+    }
     let unverified = engine.directory.unverified(&leaves);
     if !unverified.is_empty() {
         return Err(EngineError::Unverified(unverified));
@@ -519,6 +557,27 @@ pub fn remove_revoked(
     }))
 }
 
+/// A processed commit, every membership change it makes named (rule 7): the host shows `accountsAdded` and
+/// `accountsRemoved` in the conversation, and the leaves are for the devices list.
+pub fn commit_json(
+    epoch: u64,
+    removed_self: bool,
+    added: &[Leaf],
+    removed: &[Leaf],
+    accounts_added: &[String],
+    accounts_removed: &[String],
+) -> Value {
+    json!({
+        "kind": "commit",
+        "epoch": epoch,
+        "removedSelf": removed_self,
+        "added": added.iter().map(sender_json).collect::<Vec<_>>(),
+        "removed": removed.iter().map(sender_json).collect::<Vec<_>>(),
+        "accountsAdded": accounts_added,
+        "accountsRemoved": accounts_removed,
+    })
+}
+
 fn sender_json(leaf: &Leaf) -> Value {
     json!({ "leafIndex": leaf.leaf_index, "accountId": leaf.account_id, "instanceId": leaf.instance_id })
 }
@@ -530,7 +589,8 @@ fn sender_json(leaf: &Leaf) -> Value {
 ///   verified lists do not hold yet (look them up: sealing waits for them);
 /// - `{kind: "application", epoch, text?, plaintext, sender, message?}`: a message (`message` is the decoded app message
 ///   when the text is JSON);
-/// - `{kind: "commit", epoch, removedSelf}`, `{kind: "proposal", epoch}`;
+/// - `{kind: "commit", epoch, removedSelf, added, removed, accountsAdded, accountsRemoved}` (`commit_json`: every
+///   membership change named), `{kind: "proposal", epoch}`;
 /// - `{kind: "dropped", epoch, sender}`: a channel's message from a non-admin that is not a reaction, thrown away;
 /// - `{kind: "control", control}`: the server's own event;
 /// - `{kind: "own"}`: this device's own event coming back (already applied when it was accepted).
@@ -596,9 +656,21 @@ pub fn open(
                 "message": message,
             })
         }
-        Processed::Commit { epoch, removed_self } => {
-            json!({ "kind": "commit", "epoch": epoch, "removedSelf": removed_self })
-        }
+        Processed::Commit {
+            epoch,
+            removed_self,
+            added,
+            removed,
+            accounts_added,
+            accounts_removed,
+        } => commit_json(
+            epoch,
+            removed_self,
+            &added,
+            &removed,
+            &accounts_added,
+            &accounts_removed,
+        ),
         Processed::Proposal { epoch } => json!({ "kind": "proposal", "epoch": epoch }),
         Processed::Dropped { epoch, sender } => {
             json!({ "kind": "dropped", "epoch": epoch, "sender": sender.as_ref().map(sender_json) })

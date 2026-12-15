@@ -27,6 +27,11 @@
 //!    but its own external join or resync); the extension stays, with its channel id, and changes only by an admin's
 //!    commit; an application message from a non-admin is opened only when it is a `reaction`, anything else is
 //!    dropped and counted; and a non-admin seals only reactions.
+//! 7. who may be in a group (the ghost-joiner rule): a group's context names the accounts it admits (a direct
+//!    conversation's two accounts, for good; a channel's admins and approved members); a commit adding, or an external
+//!    commit joining, a device of any other account is refused, whoever signs it, and so is a Welcome into such a tree.
+//!    A group from before the roster admits an external joiner only for an account that already holds a leaf, or as
+//!    the second account of a tree that holds one. Every commit names the leaves and accounts it adds and removes.
 //!
 //! The engine is sans-I/O: it opens no socket, file or URL. Its whole state (the identity and OpenMLS's
 //! storage) is [`Engine::export_state`] / [`Engine::import_state`], which the host keeps encrypted.
@@ -55,18 +60,118 @@ pub const MAX_PAST_EPOCHS: usize = 4;
 
 /// The `allo-channel` GroupContext extension's type (RFC 9420's private-use range), ADR 0004 section 5. Every leaf
 /// advertises it in its capabilities and a channel group requires it, so a device that could not keep the channel's
-/// rules cannot be in one.
+/// rules cannot be in one. A conversation that is no channel carries its roster under the same type (`Roster`): every
+/// leaf already supports it, and an engine that predates the roster reads no channel there and keeps it as it is.
 pub const CHANNEL_EXTENSION_TYPE: u16 = 0xF0A1;
 
 /// The most admins one channel's extension names.
 pub const MAX_CHANNEL_ADMINS: usize = 100;
 
-/// What a channel group's `allo-channel` extension says: which channel it is and whose devices may post.
+/// The most approved members one private channel's extension names (ADR 0004, 5: 2,000 followers).
+pub const MAX_CHANNEL_MEMBERS: usize = 2000;
+
+/// What a channel group's `allo-channel` extension says: which channel it is, whose devices may post, and whose may read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelInfo {
     pub channel_id: String,
     /// Sorted, without repeats.
     pub admins: Vec<String>,
+    /// The approved followers (sorted, without repeats, no admin among them): with the admins, the only accounts whose
+    /// devices the group admits. `None` in a channel made before the list existed, which admits as a legacy group does.
+    pub members: Option<Vec<String>>,
+}
+
+/// What a conversation that is no channel says of itself in its context (the ghost-joiner rule): its kind and the only
+/// accounts whose devices may hold its leaves. A direct conversation names exactly its two accounts, for good, so no
+/// server can bring a third account's device into it; a commit that changes or drops the roster is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Roster {
+    /// `dm`.
+    pub kind: String,
+    /// Sorted, without repeats.
+    pub accounts: Vec<String>,
+}
+
+impl Roster {
+    pub fn direct(a: &str, b: &str) -> Result<Self, EngineError> {
+        let mut accounts = vec![a.to_string(), b.to_string()];
+        accounts.sort();
+        if a.is_empty() || b.is_empty() || a == b {
+            return Err(EngineError::InvalidState(
+                "a direct conversation names two accounts".into(),
+            ));
+        }
+        Ok(Self {
+            kind: "dm".into(),
+            accounts,
+        })
+    }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        serde_json::json!({ "accounts": self.accounts, "kind": self.kind })
+            .to_string()
+            .into_bytes()
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+        if value.get("kind")?.as_str()? != "dm" {
+            return None;
+        }
+        let accounts: Vec<&str> = value
+            .get("accounts")?
+            .as_array()?
+            .iter()
+            .map(|a| a.as_str())
+            .collect::<Option<_>>()?;
+        let [a, b] = accounts.as_slice() else {
+            return None;
+        };
+        let roster = Self::direct(a, b).ok()?;
+        (roster.accounts == [a.to_string(), b.to_string()]).then_some(roster)
+    }
+
+    /// The GroupContext extensions of a direct conversation: the roster, and the requirement that every leaf supports it
+    /// (as a channel's).
+    fn extensions(&self) -> Result<Extensions<GroupContext>, EngineError> {
+        Extensions::from_vec(vec![
+            Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
+                &[ExtensionType::Unknown(CHANNEL_EXTENSION_TYPE)],
+                &[],
+                &[],
+            )),
+            Extension::Unknown(CHANNEL_EXTENSION_TYPE, UnknownExtension(self.to_bytes())),
+        ])
+        .map_err(invalid("roster extension"))
+    }
+}
+
+/// The roster a group's context names, or `None` for a channel or a conversation made before rosters.
+fn roster_of(extensions: &Extensions<GroupContext>) -> Option<Roster> {
+    extensions
+        .unknown(CHANNEL_EXTENSION_TYPE)
+        .and_then(|e| Roster::from_bytes(&e.0))
+}
+
+/// The accounts whose devices a group admits, from its context: a channel's admins and approved members, a roster's
+/// accounts; `None` for a legacy group (see [`legacy_admits`]).
+fn admitted_accounts(extensions: &Extensions<GroupContext>) -> Option<Vec<String>> {
+    if let Some(channel) = channel_of(extensions) {
+        let mut all = channel.admins.clone();
+        all.extend(channel.members?);
+        all.sort();
+        all.dedup();
+        return Some(all);
+    }
+    roster_of(extensions).map(|r| r.accounts)
+}
+
+/// A legacy group (no roster, or a channel with no member list) admits an external joiner only when its account already
+/// holds a leaf, or when the tree holds a single account's leaves (a direct conversation waiting for its peer's first
+/// device): never a third account.
+fn legacy_admits(members: &[Leaf], account: &str) -> bool {
+    let accounts: HashSet<&str> = members.iter().map(|m| m.account_id.as_str()).collect();
+    accounts.contains(account) || accounts.len() <= 1
 }
 
 impl ChannelInfo {
@@ -86,18 +191,40 @@ impl ChannelInfo {
         Ok(Self {
             channel_id: channel_id.to_string(),
             admins,
+            members: None,
         })
+    }
+
+    /// The same channel admitting exactly `members` besides its admins (an admin among them is left out).
+    pub fn with_members(mut self, members: &[String]) -> Result<Self, EngineError> {
+        let mut members: Vec<String> = members
+            .iter()
+            .filter(|m| !m.is_empty() && !self.is_admin(m))
+            .cloned()
+            .collect();
+        members.sort();
+        members.dedup();
+        if members.len() > MAX_CHANNEL_MEMBERS {
+            return Err(EngineError::InvalidState(format!(
+                "a channel admits at most {MAX_CHANNEL_MEMBERS} members"
+            )));
+        }
+        self.members = Some(members);
+        Ok(self)
     }
 
     pub fn is_admin(&self, account_id: &str) -> bool {
         self.admins.iter().any(|a| a == account_id)
     }
 
-    /// The extension's bytes: canonical JSON (`{"admins":[...],"channelId":"..."}`).
+    /// The extension's bytes: canonical JSON (`{"admins":[...],"channelId":"...","members":[...]}`, `members` only when
+    /// the channel has the list).
     fn to_bytes(&self) -> Vec<u8> {
-        serde_json::json!({ "admins": self.admins, "channelId": self.channel_id })
-            .to_string()
-            .into_bytes()
+        let mut value = serde_json::json!({ "admins": self.admins, "channelId": self.channel_id });
+        if let Some(members) = &self.members {
+            value["members"] = serde_json::json!(members);
+        }
+        value.to_string().into_bytes()
     }
 
     fn from_bytes(bytes: &[u8]) -> Option<Self> {
@@ -109,7 +236,18 @@ impl ChannelInfo {
             .iter()
             .map(|a| a.as_str().map(str::to_string))
             .collect::<Option<_>>()?;
-        Self::new(channel_id, &admins).ok()
+        let channel = Self::new(channel_id, &admins).ok()?;
+        match value.get("members") {
+            None => Some(channel),
+            Some(members) => {
+                let members: Vec<String> = members
+                    .as_array()?
+                    .iter()
+                    .map(|m| m.as_str().map(str::to_string))
+                    .collect::<Option<_>>()?;
+                channel.with_members(&members).ok()
+            }
+        }
     }
 
     /// The GroupContext extensions of a channel group: the extension and the requirement that every leaf supports it.
@@ -168,8 +306,9 @@ pub enum EngineError {
     /// Devices of these accounts are not in the lists this engine verified against Key Transparency: look the accounts
     /// up (`ktAcceptLookup`) and try again. Nothing was encrypted to, or admitted from, them.
     Unverified(Vec<String>),
-    /// A channel's rule refuses it (rule 6): a non-admin's commit or proposal, a change of the extension by a non-admin
-    /// or one that drops it, a non-admin sealing anything but a reaction. The group is untouched.
+    /// A group's rule refuses it (rules 6 and 7): a non-admin's commit or proposal in a channel, a change of the extension
+    /// by a non-admin or one that drops it, a non-admin sealing anything but a reaction; a commit bringing in an account the
+    /// group does not admit, or changing a direct conversation's accounts. The group is untouched.
     Forbidden(String),
 }
 
@@ -292,9 +431,16 @@ pub enum Processed {
         epoch: u64,
         sender: Option<Leaf>,
     },
+    /// Every membership change it makes is named, so the host shows it (rule 7).
     Commit {
         epoch: u64,
         removed_self: bool,
+        /// Leaves it adds (an external joiner included), and removes.
+        added: Vec<Leaf>,
+        removed: Vec<Leaf>,
+        /// Accounts that hold a leaf after it and held none before, and the reverse.
+        accounts_added: Vec<String>,
+        accounts_removed: Vec<String>,
     },
     Proposal {
         epoch: u64,
@@ -573,6 +719,48 @@ impl Engine {
         Ok(())
     }
 
+    /// A new direct conversation's group with this instance as its only member, its context naming both accounts (rule 7).
+    pub fn create_direct(&mut self, group_id: &[u8], roster: &Roster) -> Result<(), EngineError> {
+        if self.groups.contains_key(group_id) {
+            return Err(EngineError::InvalidState("the group already exists".into()));
+        }
+        let me = self.me()?;
+        if !roster.accounts.contains(&me.account_id) {
+            return Err(EngineError::InvalidState(
+                "a direct conversation names this account".into(),
+            ));
+        }
+        let config = create_config_builder()
+            .with_group_context_extensions(roster.extensions()?)
+            .build();
+        let group = MlsGroup::new_with_group_id(
+            &self.provider,
+            &me.signer,
+            &config,
+            GroupId::from_slice(group_id),
+            me.credential_with_key(),
+        )
+        .map_err(invalid("create direct conversation"))?;
+        self.groups.insert(group_id.to_vec(), group);
+        Ok(())
+    }
+
+    /// The accounts a group admits (rule 7), or `None` for a group from before the roster.
+    pub fn admitted(&self, group_id: &[u8]) -> Result<Option<Vec<String>>, EngineError> {
+        Ok(admitted_accounts(self.group(group_id)?.extensions()))
+    }
+
+    /// Whether this device's account may join the group a GroupInfo describes (rule 7), before it builds a commit every
+    /// member would refuse.
+    pub fn may_join(&self, group_info: &[u8]) -> Result<bool, EngineError> {
+        let me = self.me()?;
+        let (_, _, leaves, admitted) = self.group_info_view(group_info)?;
+        Ok(match admitted {
+            Some(accounts) => accounts.contains(&me.account_id),
+            None => legacy_admits(&leaves, &me.account_id),
+        })
+    }
+
     /// A new channel group (ADR 0004, 5) with this instance as its only member, its context carrying the
     /// `allo-channel` extension. This instance's account must be one of the admins.
     pub fn create_channel(&mut self, group_id: &[u8], channel: &ChannelInfo) -> Result<(), EngineError> {
@@ -618,7 +806,13 @@ impl Engine {
         if !current.is_admin(&me.account_id) {
             return Err(EngineError::Forbidden("only an admin changes the admins".into()));
         }
-        let next = ChannelInfo::new(&current.channel_id, admins)?;
+        let mut next = ChannelInfo::new(&current.channel_id, admins)?;
+        if let Some(members) = &current.members {
+            // A demoted admin stays a reader: its devices keep their leaves, which rule 7 requires to be admitted.
+            let mut kept = members.clone();
+            kept.extend(current.admins.iter().filter(|a| !next.is_admin(a)).cloned());
+            next = next.with_members(&kept)?;
+        }
         let extensions = next.extensions()?;
         let signer = &self.identity.as_ref().ok_or(EngineError::NoIdentity)?.signer;
         let provider = &self.provider;
@@ -649,6 +843,70 @@ impl Engine {
         })
     }
 
+    /// An admin's commit writing the private channel's approved members (ADR 0004, 5; rule 7): an approved follower's
+    /// devices may then join by external commit, and an account dropped from the list loses every leaf in the same
+    /// commit (unfollowed, declined or removed). Answers the commit and the leaves it removes. Pending until
+    /// [`Engine::merge_pending`].
+    pub fn set_channel_members(
+        &mut self,
+        group_id: &[u8],
+        members: &[String],
+    ) -> Result<(CommitOut, Vec<Leaf>), EngineError> {
+        let current = self
+            .channel(group_id)?
+            .ok_or_else(|| EngineError::InvalidState("the group is not a channel".into()))?;
+        let me = self.me()?;
+        if !current.is_admin(&me.account_id) {
+            return Err(EngineError::Forbidden(
+                "only an admin approves a channel's members".into(),
+            ));
+        }
+        let next = current.clone().with_members(members)?;
+        let admitted: Vec<String> = next
+            .admins
+            .iter()
+            .chain(next.members.iter().flatten())
+            .cloned()
+            .collect();
+        let dropped: Vec<Leaf> = self
+            .members(group_id)?
+            .into_iter()
+            .filter(|l| !admitted.contains(&l.account_id))
+            .collect();
+        let extensions = next.extensions()?;
+        let signer = &self.identity.as_ref().ok_or(EngineError::NoIdentity)?.signer;
+        let provider = &self.provider;
+        let group = self.groups.get_mut(group_id).ok_or(EngineError::UnknownGroup)?;
+        if !group.is_active() {
+            return Err(EngineError::InvalidState("this leaf is no longer in the group".into()));
+        }
+        let epoch = group.epoch().as_u64();
+        let bundle = group
+            .commit_builder()
+            .propose_group_context_extensions(extensions)
+            .map_err(invalid("channel members"))?
+            .propose_removals(dropped.iter().map(|l| LeafNodeIndex::new(l.leaf_index)))
+            .load_psks(provider.storage())
+            .map_err(invalid("psks"))?
+            .build(provider.rand(), provider.crypto(), signer, |_| true)
+            .map_err(invalid("commit"))?
+            .stage_commit(provider)
+            .map_err(invalid("stage commit"))?;
+        let (commit, welcome, _) = bundle.into_messages();
+        let commit = wire(&commit)?;
+        let welcome = welcome.map(|w| wire(&w)).transpose()?;
+        let group_info = self.pending_group_info(group_id)?;
+        Ok((
+            CommitOut {
+                commit,
+                welcome,
+                group_info,
+                epoch,
+            },
+            dropped,
+        ))
+    }
+
     /// One commit adding `add_key_packages` (wire) and removing `remove_leaves`. The commit stays
     /// pending until [`Engine::merge_pending`] (rule 2); its Welcome goes out with it (rule 2).
     pub fn commit(
@@ -671,6 +929,16 @@ impl Engine {
                 ));
             }
             key_packages.push(kp);
+        }
+        if let Some(accounts) = self.admitted(group_id)? {
+            for kp in &key_packages {
+                let (account, _) = allo_identity(kp.leaf_node().credential()).expect("checked above");
+                if !accounts.contains(&account) {
+                    return Err(EngineError::Forbidden(format!(
+                        "account {account} is not admitted to this group"
+                    )));
+                }
+            }
         }
         if let Some(channel) = self.channel(group_id)? {
             if !channel.is_admin(&self.me()?.account_id) {
@@ -784,12 +1052,39 @@ impl Engine {
             .into_group(&self.provider)
             .map_err(decrypt("welcome could not be joined"))?;
         let id = group.group_id().as_slice().to_vec();
+        // Rule 7: a Welcome into a tree holding an account the group does not admit, this one included, is refused.
+        if let Some(accounts) = admitted_accounts(group.extensions()) {
+            let me = self.me()?;
+            let stranger = group
+                .members()
+                .filter_map(|m| leaf_of(m.index.u32(), &m.credential, &m.signature_key))
+                .map(|l| l.account_id)
+                .chain(std::iter::once(me.account_id.clone()))
+                .find(|a| !accounts.contains(a));
+            if let Some(account) = stranger {
+                let mut group = group;
+                group.delete(self.provider.storage()).map_err(invalid("delete"))?;
+                return Err(EngineError::JoinRefused(format!(
+                    "the Welcome's group holds account {account}, which it does not admit"
+                )));
+            }
+        }
         self.groups.insert(id.clone(), group);
         Ok(id)
     }
 
     /// The group id, epoch and leaves a GroupInfo describes (its ratchet tree, verified against it), before joining.
     pub fn group_info_leaves(&self, group_info: &[u8]) -> Result<(Vec<u8>, u64, Vec<Leaf>), EngineError> {
+        let (group_id, epoch, leaves, _) = self.group_info_view(group_info)?;
+        Ok((group_id, epoch, leaves))
+    }
+
+    /// [`Engine::group_info_leaves`] and the accounts the group admits (rule 7).
+    #[allow(clippy::type_complexity)]
+    fn group_info_view(
+        &self,
+        group_info: &[u8],
+    ) -> Result<(Vec<u8>, u64, Vec<Leaf>, Option<Vec<String>>), EngineError> {
         let MlsMessageBodyIn::GroupInfo(info) = unwire(group_info)? else {
             return Err(EngineError::InvalidState("expected an mls_group_info".into()));
         };
@@ -809,7 +1104,8 @@ impl Engine {
             .members()
             .filter_map(|m| leaf_of(m.index.u32(), &m.credential, &m.signature_key))
             .collect();
-        Ok((group_id, epoch, leaves))
+        let admitted = admitted_accounts(public.group_context().extensions());
+        Ok((group_id, epoch, leaves, admitted))
     }
 
     /// The account and instance a key package names, its Ed25519 key, after validating it.
@@ -820,6 +1116,16 @@ impl Engine {
         let kp = kp
             .validate(self.provider.crypto(), ProtocolVersion::Mls10)
             .map_err(decrypt("key package refused"))?;
+        if !kp
+            .leaf_node()
+            .capabilities()
+            .extensions()
+            .contains(&ExtensionType::Unknown(CHANNEL_EXTENSION_TYPE))
+        {
+            return Err(EngineError::InvalidState(
+                "key package does not support Allo's group extension".into(),
+            ));
+        }
         leaf_of(
             u32::MAX,
             kp.leaf_node().credential(),
@@ -1019,12 +1325,51 @@ impl Engine {
                         _ => return Err(EngineError::Forbidden("a commit drops or replaces the channel".into())),
                     }
                 }
+                let external = matches!(sender, Sender::NewMemberCommit);
+                let before: Vec<Leaf> = group
+                    .members()
+                    .filter_map(|m| leaf_of(m.index.u32(), &m.credential, &m.signature_key))
+                    .collect();
+                // Rule 7: the context's roster and member list change only by a member's commit, a direct conversation's
+                // never; a list once there is never dropped.
+                let next_extensions = staged.group_context().extensions();
+                if external && next_extensions != group.extensions() {
+                    return Err(EngineError::JoinRefused(
+                        "an external commit changes the group's context".into(),
+                    ));
+                }
+                if let Some(roster) = roster_of(group.extensions()) {
+                    if roster_of(next_extensions).as_ref() != Some(&roster) {
+                        return Err(EngineError::Forbidden(
+                            "a commit changes a direct conversation's accounts".into(),
+                        ));
+                    }
+                }
+                let admitted = admitted_accounts(next_extensions);
+                if admitted_accounts(group.extensions()).is_some() && admitted.is_none() {
+                    return Err(EngineError::Forbidden(
+                        "a commit drops the accounts the group admits".into(),
+                    ));
+                }
+                let removed_indexes: Vec<u32> = staged
+                    .remove_proposals()
+                    .map(|p| p.remove_proposal().removed().u32())
+                    .collect();
+                let removed: Vec<Leaf> = before
+                    .iter()
+                    .filter(|l| removed_indexes.contains(&l.leaf_index))
+                    .cloned()
+                    .collect();
+                let mut added = vec![];
+                for proposal in staged.add_proposals() {
+                    let node = proposal.add_proposal().key_package().leaf_node();
+                    added.push(
+                        leaf_of(u32::MAX, node.credential(), node.signature_key().as_slice())
+                            .ok_or_else(|| EngineError::Forbidden("an added leaf is not an Allo identity".into()))?,
+                    );
+                }
                 let mut replaces_us = false;
-                if matches!(sender, Sender::NewMemberCommit) {
-                    let removed: Vec<u32> = staged
-                        .remove_proposals()
-                        .map(|p| p.remove_proposal().removed().u32())
-                        .collect();
+                if external {
                     let joiner = staged
                         .update_path_leaf_node()
                         .ok_or_else(|| EngineError::JoinRefused("an external commit carries no path".into()))?;
@@ -1032,12 +1377,60 @@ impl Engine {
                         leaf_of(u32::MAX, joiner.credential(), joiner.signature_key().as_slice()).ok_or_else(|| {
                             EngineError::JoinRefused("the joiner's credential is not an Allo identity".into())
                         })?;
-                    admit(group, &leaf, &removed, admission)?;
-                    replaces_us = removed.contains(&own_leaf.u32());
+                    admit(group, &leaf, &removed_indexes, admission)?;
+                    if admitted.is_none() && !legacy_admits(&before, &leaf.account_id) {
+                        return Err(EngineError::JoinRefused(format!(
+                            "account {} is not in this conversation",
+                            leaf.account_id
+                        )));
+                    }
+                    replaces_us = removed_indexes.contains(&own_leaf.u32());
+                    added.push(leaf);
+                }
+                if let Some(accounts) = &admitted {
+                    let staying = before
+                        .iter()
+                        .filter(|l| !removed_indexes.contains(&l.leaf_index))
+                        .chain(added.iter());
+                    for leaf in staying {
+                        if !accounts.contains(&leaf.account_id) {
+                            let why = format!("account {} is not admitted to this group", leaf.account_id);
+                            return Err(if external {
+                                EngineError::JoinRefused(why)
+                            } else {
+                                EngineError::Forbidden(why)
+                            });
+                        }
+                    }
                 }
                 let removed_self = staged.self_removed() || replaces_us;
                 group.merge_staged_commit(provider, *staged).map_err(invalid("merge"))?;
-                Ok(Processed::Commit { epoch, removed_self })
+                let after: Vec<Leaf> = group
+                    .members()
+                    .filter_map(|m| leaf_of(m.index.u32(), &m.credential, &m.signature_key))
+                    .collect();
+                for leaf in &mut added {
+                    if let Some(now) = after.iter().find(|l| {
+                        l.instance_id == leaf.instance_id && l.signature_public_key == leaf.signature_public_key
+                    }) {
+                        leaf.leaf_index = now.leaf_index;
+                    }
+                }
+                let accounts =
+                    |leaves: &[Leaf]| -> HashSet<String> { leaves.iter().map(|l| l.account_id.clone()).collect() };
+                let (had, has) = (accounts(&before), accounts(&after));
+                let mut accounts_added: Vec<String> = has.difference(&had).cloned().collect();
+                let mut accounts_removed: Vec<String> = had.difference(&has).cloned().collect();
+                accounts_added.sort();
+                accounts_removed.sort();
+                Ok(Processed::Commit {
+                    epoch,
+                    removed_self,
+                    added,
+                    removed,
+                    accounts_added,
+                    accounts_removed,
+                })
             }
             ProcessedMessageContent::ProposalMessage(proposal) => {
                 if let Some(channel) = &channel {
@@ -1493,6 +1886,102 @@ mod channel_rules {
         ));
         assert!(is_reaction(br#"{"t":"reaction"}"#));
         assert!(!is_reaction(b"not json"));
+    }
+
+    /// Alice and Bob's direct conversation (with its roster), and Carol, a third account with a device of her own.
+    fn direct() -> (Engine, Engine, Engine, Vec<u8>) {
+        let mut alice = engine("alice", "a1");
+        let mut bob = engine("bob", "b1");
+        let carol = engine("carol", "c1");
+        let group = b"direct-group".to_vec();
+        alice
+            .create_direct(&group, &Roster::direct("alice", "bob").unwrap())
+            .unwrap();
+        let kp = bob.key_packages(1).unwrap()[0].wire.clone();
+        let out = alice.commit(&group, &[kp], &[]).unwrap();
+        alice.merge_pending(&group).unwrap();
+        bob.join_welcome(&out.welcome.unwrap()).unwrap();
+        (alice, bob, carol, group)
+    }
+
+    #[test]
+    fn a_member_cannot_bring_a_third_account_into_a_direct_conversation() {
+        let (mut alice, mut bob, mut carol, group) = direct();
+        let kp = carol.key_packages(1).unwrap()[0].wire.clone();
+        // Alice's engine refuses to build it.
+        assert_eq!(
+            alice.commit(&group, std::slice::from_ref(&kp), &[]).unwrap_err().code(),
+            "forbidden"
+        );
+        // A modified client builds it anyway: Bob refuses it, his group untouched.
+        let MlsMessageBodyIn::KeyPackage(kp) = unwire(&kp).unwrap() else {
+            panic!("a key package")
+        };
+        let kp = kp.validate(alice.provider.crypto(), ProtocolVersion::Mls10).unwrap();
+        let forged = forge!(&mut alice, &group, .propose_adds([kp]));
+        let epoch = bob.epoch(&group).unwrap();
+        assert_eq!(bob.process(&group, &forged, None).unwrap_err().code(), "forbidden");
+        assert_eq!(bob.epoch(&group).unwrap(), epoch);
+        // Nor may a commit rewrite or drop the two accounts.
+        let swapped = Roster::direct("alice", "carol").unwrap().extensions().unwrap();
+        let forged = forge!(&mut alice, &group, .propose_group_context_extensions(swapped).unwrap());
+        assert_eq!(bob.process(&group, &forged, None).unwrap_err().code(), "forbidden");
+        let bare = Extensions::from_vec(vec![Extension::RequiredCapabilities(
+            RequiredCapabilitiesExtension::new(&[ExtensionType::Unknown(CHANNEL_EXTENSION_TYPE)], &[], &[]),
+        )])
+        .unwrap();
+        let forged = forge!(&mut alice, &group, .propose_group_context_extensions(bare).unwrap());
+        assert_eq!(bob.process(&group, &forged, None).unwrap_err().code(), "forbidden");
+        assert_eq!(bob.admitted(&group).unwrap(), Some(vec!["alice".into(), "bob".into()]));
+    }
+
+    #[test]
+    fn a_welcome_into_a_direct_conversation_of_other_accounts_is_refused() {
+        // A tree built straight on OpenMLS naming Alice and Bob, that welcomes Carol's device.
+        let (mut alice, _bob, mut carol, group) = direct();
+        let kp = carol.key_packages(1).unwrap()[0].wire.clone();
+        let MlsMessageBodyIn::KeyPackage(kp) = unwire(&kp).unwrap() else {
+            panic!("a key package")
+        };
+        let kp = kp.validate(alice.provider.crypto(), ProtocolVersion::Mls10).unwrap();
+        let signer = &alice.identity.as_ref().unwrap().signer;
+        let provider = &alice.provider;
+        let g = alice.groups.get_mut(&group).unwrap();
+        let bundle = g
+            .commit_builder()
+            .propose_adds([kp])
+            .load_psks(provider.storage())
+            .unwrap()
+            .build(provider.rand(), provider.crypto(), signer, |_| true)
+            .unwrap()
+            .stage_commit(provider)
+            .unwrap();
+        let (_, welcome, _) = bundle.into_messages();
+        let welcome = wire(&welcome.unwrap()).unwrap();
+        assert_eq!(carol.join_welcome(&welcome).unwrap_err().code(), "join_refused");
+        assert!(carol.group_ids().is_empty());
+    }
+
+    #[test]
+    fn a_channel_keeps_its_members_through_an_admin_change() {
+        let (mut alice, mut carol, mut bob, group) = channel();
+        let out = alice.set_channel_members(&group, &["bob".into()]);
+        // A channel from before the list: Bob's leaf is there already, so writing him in is accepted.
+        let (out, dropped) = out.unwrap();
+        assert!(dropped.is_empty());
+        alice.merge_pending(&group).unwrap();
+        carol.process(&group, &out.commit, None).unwrap();
+        bob.process(&group, &out.commit, None).unwrap();
+        // Carol stops being an admin: she stays, as a member, and Bob stays.
+        let out = alice.set_channel_admins(&group, &["alice".into()]).unwrap();
+        alice.merge_pending(&group).unwrap();
+        assert!(matches!(
+            bob.process(&group, &out.commit, None).unwrap(),
+            Processed::Commit { .. }
+        ));
+        let info = bob.channel(&group).unwrap().unwrap();
+        assert_eq!(info.admins, vec!["alice"]);
+        assert_eq!(info.members, Some(vec!["bob".into(), "carol".into()]));
     }
 
     #[test]

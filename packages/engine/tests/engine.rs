@@ -82,7 +82,8 @@ fn a_future_epoch_is_held_and_the_state_untouched() {
         bob.process(G, &out.commit, None).unwrap(),
         Processed::Commit {
             epoch: 1,
-            removed_self: false
+            removed_self: false,
+            ..
         }
     ));
     assert_eq!(open(&mut bob, &ct), b"epoch 2");
