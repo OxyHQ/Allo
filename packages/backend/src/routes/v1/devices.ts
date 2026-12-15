@@ -8,7 +8,7 @@
  * - `DELETE /v1/devices/:id`: revokes one, atomically, which re-keys every conversation it was in and records the change
  *   in the directory.
  */
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { getRequiredOxyUserId } from '@oxy.so/core/server';
 import {
   APP_ASSERTION_HEADER,
@@ -24,10 +24,12 @@ import {
 import { asyncRoute } from './asyncRoute';
 import { parseBody, parseParam } from './validate';
 
-export function createDeviceRoutes(deps: DeviceServiceDeps): Router {
+/** `limit` bounds registrations per account (`WriteLimits.devices`): an installation registers once, and again only in place of itself. */
+export function createDeviceRoutes(deps: DeviceServiceDeps, limit: RequestHandler): Router {
   const router = Router();
   router.post(
     '/devices',
+    limit,
     asyncRoute(async (req, res) => {
       const body = parseBody(registerDeviceRequestSchema, req);
       const userId = getRequiredOxyUserId(req);

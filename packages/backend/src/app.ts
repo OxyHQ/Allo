@@ -41,7 +41,7 @@ import { requestObservability } from './middleware/requestObservability';
 import { getRuntimeHealthState } from './runtime/health';
 import { createBlobBodyParser, createBlobUploadHandler } from './routes/v1/blobs';
 import { createTeamAccessRoutes } from './routes/v1/managedTeams';
-import { createV1Router } from './routes/v1';
+import { createV1Router, type WriteLimits } from './routes/v1';
 import { sessionOnly } from './middleware/firstPartyDelegation';
 import { createWebDocumentRoutes } from './routes/webDocuments';
 import { BLOOM_DOCUMENT_HEADER } from './services/web/edgeDocuments';
@@ -131,6 +131,8 @@ export interface CreateAppDependencies {
   /** `select 1` against the pool; false when it cannot be reached. */
   checkPostgres: () => Promise<boolean>;
   blobMaxBytes: number;
+  /** Per-account bounds on registering a device and opening a pending chat (`routes/v1/index.ts`). */
+  writeLimits: WriteLimits;
   /** `POST /v1/devices`'s assertion check and first-party list; Oxy's JWKS and `ALLO_DEVICE_APPLICATION_IDS` when absent. */
   devices?: DeviceServiceDeps;
   /** Channels' account authority (ADR 0004); Oxy's `accountAccessFor` when absent. */
@@ -288,6 +290,7 @@ export function createApp(deps: CreateAppDependencies): Express {
       instanceAuth: deps.instanceAuth,
       devices: deps.devices,
       channels: deps.channels,
+      writeLimits: deps.writeLimits,
     }),
   );
 

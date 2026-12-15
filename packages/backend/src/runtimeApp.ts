@@ -8,6 +8,7 @@
 import type { RequestHandler } from 'express';
 import { createOxyAuthMiddleware, createOxyCors, createOxyRateLimit } from '@oxy.so/core/server';
 import { APP_CORS_HEADERS, APP_ORIGINS, createApp } from './app';
+import type { WriteLimits } from './routes/v1';
 import { setIceConfig } from './config/iceRuntime';
 import { readLiveKitConfig } from './config/livekit';
 import { setLiveKitConfig } from './config/sfuRuntime';
@@ -24,6 +25,30 @@ import profileSettingsRoutes from './routes/profileSettings';
 import reportsRoutes from './routes/reports';
 import { createOxyDirectoryService } from './services/oxy/OxyDirectoryService';
 import { blobMaxBytes } from './services/platform/blobService';
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/**
+ * The per-account write bounds (`WriteLimits`), each its own window and store: 20 device registrations an hour (an
+ * installation registers once, and again only in place of itself) and 120 new pending chats an hour (beside the 50 open at
+ * once). Keyed per account by Oxy's limiter; the `/v1` routes have no anonymous caller.
+ */
+export function createWriteLimits(oxy: Parameters<typeof createOxyRateLimit>[0]): WriteLimits {
+  return {
+    devices: createOxyRateLimit(oxy, {
+      authenticatedMax: 20,
+      anonymousMax: 20,
+      windowMs: HOUR_MS,
+      message: 'Too many device registrations for this account; try again later',
+    }),
+    pendingChats: createOxyRateLimit(oxy, {
+      authenticatedMax: 120,
+      anonymousMax: 120,
+      windowMs: HOUR_MS,
+      message: 'Too many pending chats for this account; try again later',
+    }),
+  };
+}
 
 export function createRuntimeApp(deps: { ecosystemActivity?: RequestHandler } = {}) {
   /**
@@ -43,6 +68,7 @@ export function createRuntimeApp(deps: { ecosystemActivity?: RequestHandler } = 
     serviceAuth: oxy.middleware.service(),
     instanceAuth: requireInstance(),
     rateLimit: createOxyRateLimit(oxy),
+    writeLimits: createWriteLimits(oxy),
     cors: createOxyCors({ appOrigins: APP_ORIGINS, allowedHeaders: APP_CORS_HEADERS }),
     ecosystemActivity: deps.ecosystemActivity,
     webhooks: createCrowdSourceWebhookRoutes(),

@@ -11,16 +11,22 @@ import {
   readyRecipients,
 } from '../../services/platform/pendingChatService';
 import { requireChatAcceptance } from '../../services/platform/chatAcceptance';
+import { requireMessageAccess } from '../../services/platform/messagingPolicy';
 import { AlloHttpError } from '../../utils/httpErrors';
 import { asyncRoute } from './asyncRoute';
 import { callerOf } from './conversations';
 import { parseBody, parseParam } from './validate';
 
-export function createPendingChatRoutes(deps: { instanceAuth: RequestHandler }): Router {
+/** `limit` bounds new waits per account (`WriteLimits.pendingChats`), beside the cap on open ones (`PENDING_CHATS_OPEN_MAX`). */
+export function createPendingChatRoutes(deps: {
+  instanceAuth: RequestHandler;
+  limit: RequestHandler;
+}): Router {
   const router = Router();
 
   router.post(
     '/pending-chats',
+    deps.limit,
     deps.instanceAuth,
     asyncRoute(async (req, res) => {
       const me = callerOf(req);
@@ -28,7 +34,9 @@ export function createPendingChatRoutes(deps: { instanceAuth: RequestHandler }):
       if (recipient === me.accountId) {
         throw new AlloHttpError('validation_failed', 'A person does not wait for their own device');
       }
-      // The recipient's chat settings rule a pending chat as they rule a new conversation: refused, or where it lands.
+      // Oxy's messaging safety rules a pending chat as it rules a conversation of the two (a block, a supervised account),
+      // and the recipient's chat settings rule it as they rule a new conversation: refused, or where it lands.
+      await requireMessageAccess(me, `allo:pending:${recipient}`, [me.accountId, recipient]);
       const inbox = await requireChatAcceptance(me, recipient);
       res.status(201).json({ ...(await openPendingChat(me.accountId, recipient)), inbox });
     }),

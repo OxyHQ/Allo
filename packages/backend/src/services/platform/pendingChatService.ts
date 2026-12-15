@@ -5,19 +5,60 @@
  * epoch that publishes it) and deliver, and so that a sender's device that was offline asks again when it comes back
  * (`readyRecipients`).
  */
-import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, count, eq, inArray, isNull } from 'drizzle-orm';
 import { uuidv7 } from '@oxy.so/db';
 import { getDb, type AlloDatabase } from '../../db';
-import { clientInstances, deviceDirectoryUpdates, pendingChatRequests } from '../../db/schema';
+import { accountsWithPublishedDevice } from '../../db/platform/deviceDirectoryRepository';
+import { pendingChatRequests } from '../../db/schema';
+import { AlloHttpError } from '../../utils/httpErrors';
 import { getRealtime } from '../../runtime/realtime';
 import { logger } from '../../utils/logger';
 
-/** Records that `sender` waits for `recipient`'s first device: one open request per pair, kept as it was if one is open. */
+/**
+ * The most people one account may wait for at once. A wait is a promise to tell the sender when someone joins, and the
+ * recipient sees it among their message requests the day they do: a sender filling that list for thousands of accounts
+ * is spam, not a person writing to friends who are not on Allo yet.
+ */
+export const PENDING_CHATS_OPEN_MAX = 50;
+
+/**
+ * Records that `sender` waits for `recipient`'s first device: one open request per pair, kept as it was if one is open. A
+ * new wait past `PENDING_CHATS_OPEN_MAX` open ones is `rate_limited`; the sender's devices close a wait once delivered.
+ */
 export async function openPendingChat(
   sender: string,
   recipient: string,
   db: AlloDatabase = getDb(),
 ): Promise<{ recipient: string; createdAt: string }> {
+  const [already] = await db
+    .select({ id: pendingChatRequests.id })
+    .from(pendingChatRequests)
+    .where(
+      and(
+        eq(pendingChatRequests.senderAccountId, sender),
+        eq(pendingChatRequests.recipientAccountId, recipient),
+        isNull(pendingChatRequests.deliveredAt),
+      ),
+    )
+    .limit(1);
+  if (!already) {
+    const [open] = await db
+      .select({ n: count() })
+      .from(pendingChatRequests)
+      .where(
+        and(
+          eq(pendingChatRequests.senderAccountId, sender),
+          isNull(pendingChatRequests.deliveredAt),
+        ),
+      );
+    if ((open?.n ?? 0) >= PENDING_CHATS_OPEN_MAX) {
+      throw new AlloHttpError(
+        'rate_limited',
+        `An account waits for at most ${PENDING_CHATS_OPEN_MAX} people at once`,
+        { max: PENDING_CHATS_OPEN_MAX },
+      );
+    }
+  }
   await db
     .insert(pendingChatRequests)
     .values({ id: uuidv7(), senderAccountId: sender, recipientAccountId: recipient })
@@ -36,7 +77,11 @@ export async function openPendingChat(
   return { recipient, createdAt: (open?.createdAt ?? new Date()).toISOString() };
 }
 
-/** The recipients `sender` waits for whose first device is now published in the log: what its devices deliver to. */
+/**
+ * The recipients `sender` waits for who have a device in the Key Transparency log now (its latest published change an
+ * addition): what its devices deliver to. The log decides, as the sender's engine will when it verifies the device; a
+ * device the instance table calls active but no epoch has published, or one the log has since revoked, is not ready.
+ */
 export async function readyRecipients(
   sender: string,
   db: AlloDatabase = getDb(),
@@ -49,25 +94,8 @@ export async function readyRecipients(
     );
   if (open.length === 0) return [];
   const recipients = open.map((r) => r.recipient);
-  const active = await db
-    .selectDistinct({ account: clientInstances.accountId })
-    .from(clientInstances)
-    .where(
-      and(inArray(clientInstances.accountId, recipients), eq(clientInstances.status, 'active')),
-    );
-  const activeSet = new Set(active.map((a) => a.account));
-  // A device is deliverable once its directory change is in a signed epoch: the sender's engine verifies it there.
-  const published = await db
-    .selectDistinct({ account: deviceDirectoryUpdates.accountId })
-    .from(deviceDirectoryUpdates)
-    .where(
-      and(
-        inArray(deviceDirectoryUpdates.accountId, recipients),
-        isNotNull(deviceDirectoryUpdates.publishedEpoch),
-      ),
-    );
-  const publishedSet = new Set(published.map((p) => p.account));
-  return recipients.filter((r) => activeSet.has(r) && publishedSet.has(r));
+  const listed = await accountsWithPublishedDevice(recipients, db);
+  return recipients.filter((r) => listed.has(r));
 }
 
 /** A sender's device delivered what was queued for `recipient`: the request closes (a later wait opens a new one). */

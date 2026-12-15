@@ -6,7 +6,8 @@
  * package to somebody, and it hands it to exactly one somebody.
  */
 
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, eq, gte, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { uuidv7 } from '@oxy.so/db';
 import type { KeyPackageUpload } from '@allo/shared-types';
 import { getDb, type AlloDatabaseOrTransaction } from '../index';
@@ -119,4 +120,33 @@ export async function claimKeyPackage(
       data: keyPackages.data,
     });
   return claimed ?? null;
+}
+
+/**
+ * How many packages of each of `instanceIds` devices of `claimerAccountId` took since `since`, by instance; the claimer's own
+ * devices are not counted (an account only drains itself).
+ */
+export async function countRecentClaimsByAccount(
+  instanceIds: readonly string[],
+  claimerAccountId: string,
+  since: Date,
+  db: AlloDatabaseOrTransaction = getDb(),
+): Promise<Map<string, number>> {
+  if (instanceIds.length === 0) return new Map();
+  const claimer = alias(clientInstances, 'claimer');
+  const rows = await db
+    .select({ instanceId: keyPackages.instanceId, n: count() })
+    .from(keyPackages)
+    .innerJoin(clientInstances, eq(clientInstances.id, keyPackages.instanceId))
+    .innerJoin(claimer, eq(claimer.id, keyPackages.consumedByInstanceId))
+    .where(
+      and(
+        inArray(keyPackages.instanceId, [...instanceIds]),
+        gte(keyPackages.consumedAt, since),
+        eq(claimer.accountId, claimerAccountId),
+        ne(clientInstances.accountId, claimerAccountId),
+      ),
+    )
+    .groupBy(keyPackages.instanceId);
+  return new Map(rows.map((row) => [row.instanceId, Number(row.n)]));
 }
