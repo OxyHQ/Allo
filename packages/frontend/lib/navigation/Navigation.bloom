@@ -1,5 +1,5 @@
 // The person's settings, which any module opens. `Route` is the enum Bloom writes from app/ (module `Routes`), so any module
-// navigates with types: `push(Route.conversation(id:))`, never a helper that turns an address into a route.
+// navigates with types: `push(Route.conversation(id:text:))`, never a helper that turns an address into a route.
 
 import Routes
 import SettingsDialog

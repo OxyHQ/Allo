@@ -103,6 +103,8 @@ public final class AlloSendModel {
   public private(set) var searched: String = ""
   /// The words that go with the link.
   public var message: String = ""
+  /// How many people a link named could not be read and are not chosen (`choose`).
+  public private(set) var unread: Int = 0
 
   @ObservationIgnored private let recents: AlloRecents
   @ObservationIgnored private var loads: Int = 0
@@ -176,6 +178,27 @@ public final class AlloSendModel {
       results = []
       searchPhase = AlloSendPhase.failed
     }
+  }
+
+  /// Chooses the people a link named (Allo's `/share?to=`, `alloSharePeople`), in its order, each read from Oxy (`GET /users/:id`).
+  /// An id Oxy does not answer for, or one a share cannot go to (`alloRecipient`), is left out; a read that fails leaves that id out
+  /// and says so (`unread`), so the reader sees who is missing and chooses them by hand.
+  public func choose(_ host: AlloPeople, ids: [String]) async {
+    var missing = 0
+    for id in ids {
+      if isChosen(id) || chosen.count >= ALLO_SHARE_MAX_PEOPLE { continue }
+      do {
+        let body = try await host.fetch(AlloPeopleRequest(path: "/users/\(percentEncoded(id))", query: [:]))
+        if let person = body.flatMap({ alloRecipient($0["data"] ?? $0) }), person.id != host.readerId {
+          chosen = chosen + [person]
+        } else {
+          missing += 1
+        }
+      } catch {
+        missing += 1
+      }
+    }
+    unread = missing
   }
 
   /// The links that hand `link` (and the words) to Allo for the people chosen, none with nobody chosen.

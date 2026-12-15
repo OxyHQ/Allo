@@ -1,0 +1,66 @@
+import AlloChannels
+import AlloInbox
+import AlloLinks
+import Routes
+
+/// One of Allo's routes and the query names its screen reads.
+struct AlloLinkRoute {
+  let route: Route
+  let reads: [String]
+}
+
+/// The route of Allo's app an address opens (its origin and query taken off). Each case is a file of `app/` (file routes:
+/// `app/share.bloom` is `/share`, its screen's optional values its query), so a route renamed or a value dropped stops this file compiling.
+func alloLinkRoute(_ path: String) -> AlloLinkRoute? {
+  let segments = path.components(separatedBy: "/").filter { !$0.isEmpty }
+  if segments.isEmpty { return AlloLinkRoute(route: Route.chats, reads: []) }
+  if segments.count == 2 && segments[0] == "c" { return AlloLinkRoute(route: Route.conversation(id: segments[1], text: none), reads: ["text"]) }
+  if segments == ["share"] { return AlloLinkRoute(route: Route.share(text: none, to: none), reads: ["text", "to"]) }
+  if segments.count == 2 && segments[0] == "ch" { return AlloLinkRoute(route: Route.channel(handle: segments[1]), reads: []) }
+  if segments.count == 3 && segments[0] == "ch" { return AlloLinkRoute(route: Route.channelPost(handle: segments[1], postId: segments[2]), reads: []) }
+  return none
+}
+
+/// Whether `link` opens a route of Allo's app and every query value it carries is one that route reads.
+func alloLinkOpens(_ link: String?) -> Bool {
+  guard let web = link, web.hasPrefix(ALLO_WEB_ORIGIN) else { return false }
+  let address = String(web.dropFirst(ALLO_WEB_ORIGIN.count))
+  let parts = address.components(separatedBy: "?")
+  guard let opened = alloLinkRoute(parts.first ?? "") else { return false }
+  if parts.count < 2 { return true }
+  let names = (parts.last ?? "").components(separatedBy: "&").map { $0.components(separatedBy: "=").first ?? "" }
+  return names.allSatisfy { opened.reads.contains($0) }
+}
+
+// Every link AlloSDK writes (another app's share, a channel's page) opens one of Allo's routes and carries only what that route
+// reads, so none of them opens "This page doesn't exist" (Mention's share to several people did, before `/share`).
+test("every link AlloSDK writes opens a route of Allo's app") {
+  let channel = AlloChannel(id: "c1", handle: "news")
+  let links: [String?] = [
+    alloInboxLinks().web,
+    alloConversationLinks("v1").web,
+    alloDirectMessageLinks("u1")?.web,
+    alloDirectMessageLinks("u1", text: "look https://mention.org/p/p1")?.web,
+    alloShareLinks("look")?.web,
+    alloShareLinks("look", to: ["u1", "u2"])?.web,
+    alloSendLinks("look", to: ["u1"])?.web,
+    alloSendLinks("look", to: ["u1", "u2"])?.web,
+    alloChannelAddress(channel),
+    alloChannelAddress(channel, postId: "p1"),
+  ]
+  for link in links {
+    #expect(alloLinkOpens(link))
+  }
+  #expect(!alloLinkOpens("https://allo.you/nowhere"))
+  #expect(!alloLinkOpens("https://allo.you/c/u1?draft=x"))
+}
+
+test("a link's words are a draft and its people are read as AlloSDK writes them") {
+  #expect(alloLinkDraft(none) == "")
+  #expect(alloLinkDraft("  look \n") == "look")
+  var long = ""
+  for _ in 0..<(ALLO_LINK_TEXT_MAX + 10) { long += "a" }
+  #expect(alloLinkDraft(long).count == ALLO_LINK_TEXT_MAX)
+  #expect(alloSharePeople(none) == [])
+  #expect(alloSharePeople("u1, u2,u1,bad/id,,u3") == ["u1", "u2", "u3"])
+}

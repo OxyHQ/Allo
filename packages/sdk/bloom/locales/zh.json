@@ -10,6 +10,7 @@
       "send": "发送",
       "sendSeparately": "分别发送",
       "notSent": "无法发送，请重试。",
+      "someoneMissing": "找不到链接中的部分用户，请在这里选择。",
       "notAccepted": "对方不接受你的聊天。"
     },
     "inbox": {

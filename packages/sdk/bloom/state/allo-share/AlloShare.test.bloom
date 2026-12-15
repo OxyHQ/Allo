@@ -197,3 +197,19 @@ test("Send goes at once through the host's device; whoever has no device is hand
     "u1",
   ])
 }
+
+@MainActor
+func chosenFromLink() async -> [String] {
+  let wire = OxyWire()
+  wire.answers["/users/u1"] = "{\"data\":{\"id\":\"u1\",\"username\":\"ana\"}}"
+  wire.answers["/users/u2"] = "{\"id\":\"u2\",\"username\":\"carl\"}"
+  wire.answers["/users/fed"] = "{\"data\":{\"id\":\"fed\",\"username\":\"bob@mastodon.social\",\"isFederated\":true}}"
+  wire.answers["/users/me"] = "{\"data\":{\"id\":\"me\",\"username\":\"me\"}}"
+  let sheet = model("allo.test.choose")
+  await sheet.choose(host(wire), ids: ["u1", "u2", "u1", "fed", "me", "gone"])
+  return sheet.chosen.map { $0.id } + ["unread:\(sheet.unread)"]
+}
+
+test("the people a share link names are chosen as Oxy says them; whoever it cannot read is counted, never guessed") {
+  #expect(await chosenFromLink() == ["u1", "u2", "unread:3"])
+}

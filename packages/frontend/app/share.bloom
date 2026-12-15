@@ -1,0 +1,42 @@
+import AlloApp
+import AlloChat
+import AlloLinks
+import AlloSendSheet
+import AlloShare
+import Shell
+
+/// Allo's share picker (`/share?text=&to=`, AlloSDK's `alloShareLinks`): another app hands Allo something to send, and the reader
+/// chooses who gets it. `to=` names the people already chosen; nothing goes until the reader presses Send. It is AlloSDK's send sheet
+/// (the one Mention's share sheet shows), its direct send this installation's device. Signed out it is the invitation to sign in.
+struct ShareScreen: View {
+  let text: String?
+  let to: String?
+
+  var body: some View {
+    SessionGate(
+      title: String(localized: "share.title", defaultValue: "Send to"),
+      description: String(localized: "auth.description", defaultValue: "Sign in with your Oxy account. Your chats are end-to-end encrypted on every device you use."),
+      content: SharePicker(text: alloLinkDraft(text), people: alloSharePeople(to)),
+    )
+  }
+}
+
+private struct SharePicker: View {
+  let text: String
+  let people: [String]
+
+  var body: some View {
+    if text.isEmpty {
+      EmptyState(String(localized: "share.nothing", defaultValue: "There's nothing to send"))
+    } else if let chat = AlloApp.shared.chat() {
+      AlloSendSheet(
+        link: text,
+        people: AlloApp.shared.people(),
+        onSent: { dismiss() },
+        direct: AlloDirect(send: { words, person in await chat.send(words, to: person) }),
+        chosenIds: people,
+        handsOff: false,
+      )
+    }
+  }
+}

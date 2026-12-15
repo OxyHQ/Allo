@@ -10,6 +10,7 @@
       "send": "Gönder",
       "sendSeparately": "Ayrı ayrı gönder",
       "notSent": "Gönderilemedi. Tekrar dene.",
+      "someoneMissing": "Bağlantıdaki bazı kişiler bulunamadı. Onları buradan seç.",
       "notAccepted": "Bu kişi senden sohbet kabul etmiyor."
     },
     "inbox": {

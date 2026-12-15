@@ -72,6 +72,11 @@ public struct AlloSendSheet: View {
   var onSent: () -> Void = {}
   /// The host's direct send (its AlloChat), when it is a device of the reader's chats.
   var direct: AlloDirect? = none
+  /// The people chosen when the sheet opens (Allo's `/share?to=`: Oxy account ids, `alloSharePeople`).
+  var chosenIds: [String] = []
+  /// Whether whoever a direct send cannot reach is handed to Allo by a link. False in Allo itself, whose own device is the
+  /// direct send: a link would only open this sheet again, so they stay chosen with the line that it did not go.
+  var handsOff: Bool = true
 
   @State private var model = AlloSendModel(recents: AlloRecents.shared)
   @State private var query: String = ""
@@ -117,6 +122,10 @@ public struct AlloSendSheet: View {
       }
       if result.handOff.isEmpty {
         onSent()
+        return
+      }
+      if !handsOff {
+        failedSend = true
         return
       }
       handToAllo(model.links(link, for: result.handOff))
@@ -183,6 +192,11 @@ public struct AlloSendSheet: View {
 
   func foot() -> View {
     VStack(alignment: .leading, spacing: .md) {
+      if model.unread > 0 {
+        Text(String(localized: "allo.send.someoneMissing", defaultValue: "Some of the people in the link couldn't be found. Choose them here."))
+        .font(.caption1)
+        .foreground(.muted)
+      }
       if model.chosen.isEmpty {
         if !actions.isEmpty {
           TileRow(label: String.common(.share), scrolls: actions.count > 4) {
@@ -244,7 +258,10 @@ public struct AlloSendSheet: View {
       .background(.surface),
       { placement: "inline", foot: "bleed", keyboard: "follow" },
     )
-    .task(id: people.readerId ?? "") { await model.load(people) }
+    .task(id: people.readerId ?? "") {
+      await model.load(people)
+      if !chosenIds.isEmpty { await model.choose(people, ids: chosenIds) }
+    }
     // The search waits 300 ms after the last key.
     .task(id: query) {
       do { try await sleep(for: .milliseconds(300.0)) } catch { return }

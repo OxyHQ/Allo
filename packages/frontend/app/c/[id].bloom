@@ -1,18 +1,21 @@
 import AlloApp
 import AlloInbox
+import AlloLinks
 import PrivacyKit
 import Shell
 
 /// One conversation (`/c/<id>`): AlloSDK's messages and messaging bar over this installation's device, pushed over the chats (the
-/// stack draws Back). Signed out it is the invitation to sign in.
+/// stack draws Back). Signed out it is the invitation to sign in. `?text=` (AlloSDK's `alloDirectMessageLinks`, another app's share
+/// to one person) waits in the messaging bar as a draft: a link never sends by itself.
 struct ConversationScreen: View {
   let id: String
+  let text: String?
 
   var body: some View {
     SessionGate(
       title: String(localized: "tabs.chats", defaultValue: "Chats"),
       description: String(localized: "auth.description", defaultValue: "Sign in with your Oxy account. Your chats are end-to-end encrypted on every device you use."),
-      content: ConversationThread(id: id),
+      content: ConversationThread(id: id, draft: alloLinkDraft(text)),
     )
   }
 }
@@ -28,6 +31,7 @@ func alloBlock(_ person: String) async -> Bool {
 
 private struct ConversationThread: View {
   let id: String
+  let draft: String
 
   var body: some View {
     if let chat = AlloApp.shared.chat() {
@@ -37,6 +41,7 @@ private struct ConversationThread: View {
         conversationId: id,
         block: { person in await alloBlock(person) },
         onClosed: { dismiss() },
+        draft: draft,
       )
     }
   }

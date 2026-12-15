@@ -67,5 +67,9 @@
       "original": "Foto e video in qualità originale",
       "originalDescription": "Inviali nelle chat come li hai scattati, senza ricomprimerli."
     }
+  },
+  "share": {
+    "title": "Invia a",
+    "nothing": "Non c'è niente da inviare"
   }
 }
