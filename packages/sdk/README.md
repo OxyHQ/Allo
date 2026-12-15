@@ -1,14 +1,11 @@
 # Allo SDK
 
-Two entries, each importable on its own:
+- `@oxy.so/allo-sdk/server`: the managed-team snapshot read, for backends.
+  Requires `@oxy.so/core >=7 <8` (an optional peer: the root entry never loads it).
 
-- `@oxy.so/allo-sdk/links` — links into Allo (start a direct conversation,
-  hand Allo something to send) for any Oxy app. No dependencies.
-- `@oxy.so/allo-sdk/server` — the managed-team snapshot read, for backends.
-  Requires `@oxy.so/core >=7 <8` (an optional peer: the root and `/links`
-  entries never load it).
-
-The root entry re-exports `/links` and the `TeamSnapshot` type.
+The root entry re-exports the `TeamSnapshot` type. Links into Allo (start a direct conversation, hand Allo something to
+send) are AlloSDK's Bloom module `AlloLinks` (`bloom/lib/allo-links`), whose every link opens a route of Allo's app; the
+TypeScript copy (`@oxy.so/allo-sdk/links`, 1.x) was removed in 2.0.0, unused and diverging.
 
 ## AlloSDK for Bloom (`bloom/`)
 

@@ -39,7 +39,8 @@ group, another app cannot "send to Allo" with an API call. What is built now use
 
 - **`AlloSDK`**, a Bloom library in `packages/sdk/bloom` (beside the TypeScript `@oxy.so/allo-sdk`, never replacing
   it), depending only on Bloom and BloomUI:
-  - `AlloLinks` (`lib/allo-links`): the Bloom form of `@oxy.so/allo-sdk/links`, the same URLs byte for byte, plus
+  - `AlloLinks` (`lib/allo-links`): the links into Allo (the TypeScript `@oxy.so/allo-sdk/links` it replaced was
+    removed in 2.0.0), plus
     `alloSendLinks(text, to:)` and `openInAllo` (the app's `allo://` link first on Android/iOS, the web app
     otherwise). One additive link parameter: `/share?text=…&to=<id>,<id>` names the people already chosen.
   - `AlloShare` (`state/allo-share`): who a share can go to, read **from Oxy, never from Allo**: the people the
@@ -67,7 +68,6 @@ Still to do for phase 1:
   Additive; until then the picker opens with nobody chosen.
 - Allo renders a mention.org permalink in a message as a post card (client-side unfurl from Mention's public post
   read): no new message kind, so every client stays able to read every message.
-- The TypeScript `@oxy.so/allo-sdk/links` gains the same `to` option (a minor version, published from CI).
 
 ## Allo on Bloom, from Gemies (phase 3)
 

@@ -8,7 +8,7 @@
   // as functions (`AlloPeople`), so the SDK never holds a token and builds for every host and for the tests.
   "name": "AlloSDK",
   "dependencies": {
-    "Bloom": "24.3.0",
+    "Bloom": "3.0.0",
     // BloomUI (AvatarSelectionMark) from the Bloom checkout beside this one (OxyHQ/Allo and OxyHQ/Bloom side by side).
     "BloomUI": { "path": "../../../../Bloom/ui" },
     // The end-to-end engine (`MlsEngine`) beside this package: `state/allo-chat` makes the app a device of the person's chats.

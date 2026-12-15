@@ -1,6 +1,6 @@
 import AlloLinks
 
-test("a direct conversation: the account's path, the text a draft in the query, the same URLs as the TypeScript SDK") {
+test("a direct conversation: the account's path, the text a draft in the query") {
   #expect(alloDirectMessageLinks("u1") == AlloLinks(app: "allo://c/u1", web: "https://allo.you/c/u1"))
   let draft = alloDirectMessageLinks(" 0190f3a1-7c2b-7d4e-9f00-aa11bb22cc33 ", text: "look https://mention.org/p/p1")
   #expect(draft?.web == "https://allo.you/c/0190f3a1-7c2b-7d4e-9f00-aa11bb22cc33?text=look%20https%3A%2F%2Fmention.org%2Fp%2Fp1")
