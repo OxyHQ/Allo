@@ -450,7 +450,7 @@ async function dmWithLeaves(account: string, peer: string, leaves: string[]): Pr
       {
         kind: 'dm',
         appId: 'allo',
-        dmKey: dmKeyFor('allo', account, peer),
+        dmKey: dmKeyFor(account, peer),
         mlsGroupId: mlsGroupId(),
         createdByAccountId: account,
         createdByInstanceId: leaves[0],

@@ -1336,6 +1336,19 @@ public final class AlloChat {
 
   /// Sends `text` in a conversation this device is in (the inbox's composer).
   public func reply(_ text: String, in conversationId: String) async -> AlloSendOutcome {
+    if !(await self.start()) {
+      return AlloSendOutcome.unavailable
+    }
+    do {
+      return try await self.exclusive { await self.replyNow(text, in: conversationId) }
+    } catch {
+      return AlloSendOutcome.failed("failed")
+    }
+  }
+
+  /// Into the conversation itself, never another one with the same person: a waiting conversation is the person's (sent as
+  /// `send(_:to:)` does), a chat is sealed into as it is, after what still waits in it.
+  func replyNow(_ text: String, in conversationId: String) async -> AlloSendOutcome {
     guard let conversation = self.record.conversations.first(where: { $0.id == conversationId }) else {
       return AlloSendOutcome.failed("not_found")
     }
@@ -1343,7 +1356,27 @@ public final class AlloChat {
     if !conversation.channelId.isEmpty {
       return AlloSendOutcome.failed("forbidden")
     }
-    return await self.send(text, to: conversation.peer)
+    if alloIsPending(conversation.id) {
+      return await self.sendNow(text, to: conversation.peer)
+    }
+    do {
+      try await self.trustEpoch()
+      if !conversation.peer.isEmpty && !self.waiting(for: conversation.peer).isEmpty {
+        // Earlier messages still wait in it: this one goes after them, in order.
+        await self.deliver(to: conversation.peer)
+        if !self.waiting(for: conversation.peer).isEmpty {
+          return await self.queue(text, to: conversation.peer)
+        }
+      }
+      try await self.post(text, in: conversation)
+      return AlloSendOutcome.sent
+    } catch let failure as AlloStepError {
+      return AlloSendOutcome.failed(failure.code)
+    } catch let failure as MlsEngineError {
+      return AlloSendOutcome.failed(failure.code)
+    } catch {
+      return AlloSendOutcome.failed("failed")
+    }
   }
 
   // MARK: Private channels (ADR 0004, 5)

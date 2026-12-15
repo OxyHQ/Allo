@@ -214,3 +214,79 @@ describe('message requests', () => {
     expect(calls.map((call) => call.devices[0]?.token)).toEqual([`tok-${b.id}`]);
   });
 });
+
+function memberOf(
+  summary: { members: { accountId: string; state: string; inbox?: string }[] },
+  account: string,
+) {
+  const member = summary.members.find((one) => one.accountId === account);
+  return member ? `${member.state}/${member.inbox}` : 'none';
+}
+
+describe('a deleted request comes back (one conversation per pair, for good)', () => {
+  it('the person who deleted it writes again: the same conversation, back in their chats, and their device joins it', async () => {
+    safetyFixture.followAll = false;
+    const { a, b, conversationId } = await dmBetween(h.app);
+    await b.signed('post', `/v1/conversations/${conversationId}/leave`).expect(204);
+
+    const again = await createDm(b, a.accountId);
+    expect(again.status).toBe(200);
+    const summary = expectParses(createConversationResponseSchema, again.body);
+    expect(summary.created).toBe(false);
+    expect(summary.conversation.id).toBe(conversationId);
+    expect(memberOf(summary.conversation, b.accountId)).toBe('joined/accepted');
+
+    // Its `joined` row admits its device's external commit (it left the group with the request).
+    const joined = await b.signed('post', `/v1/conversations/${conversationId}/events`, {
+      idempotencyKey: key(),
+      kind: 'mls_commit',
+      epoch: 1,
+      payload: base64('external-1'),
+      commit: {
+        kind: 'external',
+        newEpoch: 2,
+        addedLeaves: [{ instanceId: b.id, accountId: b.accountId }],
+        removedLeaves: [],
+        groupInfo: base64('gi-external-2'),
+      },
+    });
+    expect(joined.status).toBe(200);
+  });
+
+  it('the person who asked writes again: the same conversation, and it is a request to the other person again', async () => {
+    safetyFixture.followAll = false;
+    const { a, b, conversationId } = await dmBetween(h.app);
+    await b.signed('post', `/v1/conversations/${conversationId}/leave`).expect(204);
+
+    const again = await createDm(a, b.accountId);
+    expect(again.status).toBe(200);
+    const summary = expectParses(createConversationResponseSchema, again.body);
+    expect(summary.conversation.id).toBe(conversationId);
+    expect(memberOf(summary.conversation, b.accountId)).toBe('joined/request');
+    const listed = expectParses(
+      listConversationsResponseSchema,
+      (await b.signed('get', '/v1/conversations')).body,
+    ).conversations.map((one) => one.id);
+    expect(listed).toEqual([conversationId]);
+  });
+
+  it('a person whose settings now refuse the chat is not brought back (not_accepted), and stays out', async () => {
+    const { a, b, conversationId } = await dmBetween(h.app);
+    await b.signed('post', `/v1/conversations/${conversationId}/leave`).expect(204);
+    await setWhoCanMessage(b.accountId, 'nobody');
+
+    const again = await createDm(a, b.accountId);
+    expect(again.status).toBe(403);
+    expect(again.body.error.code).toBe('not_accepted');
+    const [member] = await h.db
+      .select()
+      .from(schema.conversationMembers)
+      .where(
+        and(
+          eq(schema.conversationMembers.conversationId, conversationId),
+          eq(schema.conversationMembers.accountId, b.accountId),
+        ),
+      );
+    expect(member.state).toBe('left');
+  });
+});

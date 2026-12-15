@@ -194,11 +194,12 @@ export const conversationResponseSchema = z.object({
 export type ConversationResponse = z.infer<typeof conversationResponseSchema>;
 
 /**
- * The `dm_key` a DM is unique on: `${appId}:${a}:${b}` with the two account
- * ids in lexical order, so both ends compute the same key. A self-DM is
- * refused rather than keyed.
+ * The `dm_key` a DM is unique on: `dm:${a}:${b}` with the two account ids in
+ * lexical order, so both ends compute the same key. It names no app: one 1:1
+ * conversation per pair of people, whether Allo or Mention started it. A
+ * self-DM is refused rather than keyed.
  */
-export function dmKeyFor(appId: string, accountA: string, accountB: string): string {
+export function dmKeyFor(accountA: string, accountB: string): string {
   if (accountA === accountB) throw new RangeError('a dm needs two different accounts');
-  return `${appId}:${[accountA, accountB].sort().join(':')}`;
+  return `dm:${[accountA, accountB].sort().join(':')}`;
 }

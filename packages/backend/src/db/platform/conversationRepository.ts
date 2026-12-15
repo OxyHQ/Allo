@@ -191,6 +191,32 @@ export async function setMemberState(
     );
 }
 
+/**
+ * A 1:1 conversation's member who left it (a request or a chat deleted) is a member again, landing in `inbox`: a DM is
+ * the pair's for good, so either person writing again brings it back. True when the row was `left`.
+ */
+export async function rejoinLeftMember(
+  conversationId: string,
+  accountId: string,
+  inbox: MemberInbox,
+  db: AlloDatabaseOrTransaction,
+): Promise<boolean> {
+  const tx = requireTransaction(db, 'rejoinLeftMember');
+  const now = new Date();
+  const rows = await tx
+    .update(conversationMembers)
+    .set({ state: 'joined', inbox, joinedAt: now, leftAt: null, updatedAt: now })
+    .where(
+      and(
+        eq(conversationMembers.conversationId, conversationId),
+        eq(conversationMembers.accountId, accountId),
+        eq(conversationMembers.state, 'left'),
+      ),
+    )
+    .returning({ id: conversationMembers.id });
+  return rows.length > 0;
+}
+
 /** Moves `accountId`'s joined membership to `inbox` (a request accepted). True when it is a joined member. */
 export async function setMemberInbox(
   conversationId: string,
