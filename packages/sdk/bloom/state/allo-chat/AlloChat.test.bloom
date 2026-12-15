@@ -91,6 +91,10 @@ final class FakeAllo {
   var revokedStage = false
   var removed: [String] = []
   var registrations = 0
+  /// True: reading the key-package stock fails (an outage), as an upload never should.
+  var stockFails = false
+  /// Key packages each device uploaded, by `PUT /v1/key-packages`.
+  var uploads = 0
   /// The status a registration answers: 201, or 200 for a retry whose earlier answer was lost (the same device).
   var registerStatus = 201
   /// False: the server keeps a second 1:1 conversation for a pair (as one keyed by app did) and lists none.
@@ -247,7 +251,11 @@ final class FakeAllo {
       return fail(401, "unauthorized")
     }
     if path == "/v1/key-packages" {
+      if request.method == "GET" && self.stockFails {
+        return fail(503, "unavailable")
+      }
       if request.method == "PUT" {
+        self.uploads += 1
         var held = self.keyPackages[me] ?? []
         for kp in request.body?["keyPackages"]?.array ?? [] {
           held.append(kp)
@@ -672,6 +680,28 @@ func deletedRequestComesBack() async -> [String] {
 
 test("a deleted request comes back: the one who deleted it writes again in the same conversation") {
   #expect(await deletedRequestComesBack() == ["sent", "1 true", "hola|perdona, sí"])
+}
+
+@MainActor
+func stockUnreadable() async -> [String] {
+  let logged = LogLines()
+  Logger.setSink { level, subsystem, category, message in
+    if level == LogLevel.warning && subsystem == "allo" {
+      logged.lines.append(message)
+    }
+  }
+  let server = FakeAllo()
+  let _ = await chat(server, "alice", "a-mention", store: "test.chat.stock.alice").start()
+  let before = server.uploads
+  // The stock cannot be read at the next start: nothing is uploaded blindly, and the miss is logged rather than dropped.
+  server.stockFails = true
+  let _ = await chat(server, "alice", "a-mention", store: "test.chat.stock.alice").start()
+  Logger.setSink { _, _, _, _ in }
+  return ["\(before) \(server.uploads) \(logged.lines.contains(where: { $0.contains("key packages were not topped up") }))"]
+}
+
+test("a key-package stock that cannot be read uploads nothing and is logged") {
+  #expect(await stockUnreadable() == ["1 1 true"])
 }
 
 /// Every line a `Logger` wrote while a test ran.

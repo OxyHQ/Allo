@@ -482,11 +482,23 @@ public final class AlloChat {
     if let running = self.starting {
       return (try? await running.value()) ?? false
     }
-    let run = Task.run { _ in (try? await self.exclusive { await self.boot() }) ?? false }
+    let run = Task.run { _ in await self.bootAlone() }
     self.starting = run
     let ok = (try? await run.value()) ?? false
     self.starting = none
     return ok
+  }
+
+  /// `boot` holding the device's lock; a lock that cannot be taken is logged and leaves the device unavailable, never
+  /// starting for good.
+  func bootAlone() async -> Bool {
+    do {
+      return try await self.exclusive { await self.boot() }
+    } catch {
+      self.log.error("the chat device's lock could not be taken: \(error.localizedDescription)")
+      self.phase = AlloChatPhase.unavailable("lock")
+      return false
+    }
   }
 
   func boot() async -> Bool {
@@ -815,7 +827,17 @@ public final class AlloChat {
 
   /// Keeps `ALLO_KEY_PACKAGE_TARGET` key packages on the server (the socket's `keypackages.low`).
   func topUpKeyPackages() async {
-    let _ = try? await self.exclusive { await self.topUpNow() }
+    await self.alone("top up key packages") { await self.topUpNow() }
+  }
+
+  /// `work` holding the device's lock, for a step that reports nothing to its caller: a lock that cannot be taken is
+  /// logged (the step runs again at its next trigger), never dropped in silence.
+  func alone(_ step: String, _ work: () async -> Void) async {
+    do {
+      try await self.exclusive { await work() }
+    } catch {
+      self.log.error("\(step): the chat device's lock could not be taken: \(error.localizedDescription)")
+    }
   }
 
   /// Keeps `ALLO_KEY_PACKAGE_TARGET` key packages on the server, reading the stock first.
@@ -823,16 +845,22 @@ public final class AlloChat {
     guard let engine = self.engine else {
       return
     }
-    let stock = (try? await self.signed("GET", "/v1/key-packages"))?["available"]?.int ?? 0
-    if stock >= ALLO_KEY_PACKAGE_LOW {
-      return
-    }
     do {
+      // The stock first: one that cannot be read is not taken as empty (that would upload a full set every time).
+      let stock = (try await self.signed("GET", "/v1/key-packages"))["available"]?.int ?? 0
+      if stock >= ALLO_KEY_PACKAGE_LOW {
+        return
+      }
       let upload = try await engine.keyPackageUpload(ALLO_KEY_PACKAGE_TARGET - stock)
       try await self.save()
       let _ = try await self.signed("PUT", "/v1/key-packages", body: upload)
+    } catch let failure as AlloStepError {
+      // Tried again at the next start or `keypackages.low`; logged, so a device that others cannot add is visible.
+      self.log.warning("the chat device's key packages were not topped up: \(failure.code)")
+    } catch let failure as MlsEngineError {
+      self.log.warning("the chat device's key packages were not topped up: \(failure.code)")
     } catch {
-      // Tried again at the next start or `keypackages.low`.
+      self.log.warning("the chat device's key packages were not topped up: \(error.localizedDescription)")
     }
   }
 
@@ -1023,7 +1051,7 @@ public final class AlloChat {
   /// when the socket says one is (`pending.ready`) and on every reconnect, so a device that was offline delivers when it
   /// is back. A person not ready yet keeps waiting, unless a chat with them exists: then it goes into that chat.
   public func deliverPending() async {
-    let _ = try? await self.exclusive { await self.deliverPendingNow() }
+    await self.alone("deliver waiting messages") { await self.deliverPendingNow() }
   }
 
   func deliverPendingNow() async {
@@ -1292,7 +1320,12 @@ public final class AlloChat {
       let _ = try await engine.mergePending(direct.groupId)
     }
     if let info = direct.groupInfo {
-      let _ = try? await self.signed("PUT", "/v1/conversations/\(percentEncoded(id))/group-info", body: jsonObject(["epoch": Int.encode(0), "data": String.encode(info)]))
+      do {
+        let _ = try await self.signed("PUT", "/v1/conversations/\(percentEncoded(id))/group-info", body: jsonObject(["epoch": Int.encode(0), "data": String.encode(info)]))
+      } catch let failure as AlloStepError {
+        // The conversation is made; without its GroupInfo another device cannot join it until the next commit stores one.
+        self.log.error("a new chat's GroupInfo was not stored: \(failure.code)")
+      }
     }
     let conversation = AlloConversation(id: id, groupId: direct.groupId, peer: person)
     self.keep(conversation)
