@@ -24,8 +24,7 @@
  * report filed under one would be filed against whoever holds that name at
  * delivery time. Intake therefore does not resolve handles. A report about one
  * is stored, with the reason recorded, and the client is expected to resolve a
- * handle to an id through `GET /api/directory/profiles/username/:username`
- * before reporting — which is what the app's profile screen already has.
+ * handle to an id through Oxy (`users.byUsername`) before reporting.
  */
 
 /**

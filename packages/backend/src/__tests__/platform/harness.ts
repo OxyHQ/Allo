@@ -222,7 +222,7 @@ export async function createPlatformHarness(
     writeLimits: { devices: passThrough, pendingChats: passThrough },
     cors: passThrough,
     webhooks: express.Router(),
-    api: { profile: express.Router(), reports: express.Router(), directory: express.Router() },
+    api: { profile: express.Router(), reports: express.Router() },
     checkPostgres: checkPostgresHealth,
     blobMaxBytes: TEST_BLOB_MAX_BYTES,
     ...overrides,

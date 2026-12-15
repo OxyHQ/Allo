@@ -134,7 +134,7 @@ export class Harness {
       writeLimits: { devices: pass, pendingChats: pass },
       cors: pass,
       webhooks: express.Router(),
-      api: { profile: express.Router(), reports: express.Router(), directory: express.Router() },
+      api: { profile: express.Router(), reports: express.Router() },
       checkPostgres: checkPostgresHealth,
       blobMaxBytes: 1024 * 1024,
     });

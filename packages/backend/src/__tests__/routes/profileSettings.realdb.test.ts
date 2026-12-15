@@ -340,7 +340,7 @@ describe('PUT /api/profile/settings', () => {
   });
 });
 
-describe('blocks and restricts', () => {
+describe('blocks', () => {
   it('tells creating a block from re-asserting one', async () => {
     const user = id('blocker');
     const target = id('blocked');
@@ -385,7 +385,7 @@ describe('blocks and restricts', () => {
     expect(removed.status).toBe(200);
   });
 
-  it('refuses to block or restrict yourself', async () => {
+  it('refuses to block yourself', async () => {
     const app = appWithAuth();
     const user = id('self');
 
@@ -394,31 +394,6 @@ describe('blocks and restricts', () => {
       .set('x-test-user', user)
       .send({ blockedId: user });
     expect(block.status).toBe(400);
-
-    const restrict = await request(app)
-      .post('/api/profile/restricts')
-      .set('x-test-user', user)
-      .send({ restrictedId: user });
-    expect(restrict.status).toBe(400);
-  });
-
-  it('keeps restricts separate from privacy.restrictedUsers', async () => {
-    const user = id('restricter');
-    const target = id('restricted');
-    const app = appWithAuth();
-
-    await request(app)
-      .post('/api/profile/restricts')
-      .set('x-test-user', user)
-      .send({ restrictedId: target });
-
-    const listed = await request(app).get('/api/profile/restricts').set('x-test-user', user);
-    expect(listed.body.data.restrictedUsers).toEqual([target]);
-
-    // Two different facts kept side by side. Reconciling them
-    // would be a behaviour change, so the settings column stays untouched.
-    const settings = await request(app).get('/api/profile/settings/me').set('x-test-user', user);
-    expect(settings.body.data.privacy.restrictedUsers).toEqual([]);
   });
 });
 

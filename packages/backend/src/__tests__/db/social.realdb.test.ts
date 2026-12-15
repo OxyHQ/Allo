@@ -19,11 +19,6 @@ import { type AlloDatabase, type OpenDatabase, openDatabase } from '../../db';
 import { setUpTestDatabase, type TestDatabaseHandle } from '../../db/testDatabase';
 import * as schema from '../../db/schema';
 import { blockUser, listBlockedUserIds, unblockUser } from '../../db/social/blockRepository';
-import {
-  listRestrictedUserIds,
-  restrictUser,
-  unrestrictUser,
-} from '../../db/social/restrictRepository';
 import { deleteUserBehavior } from '../../db/social/userBehaviorRepository';
 import {
   ensureUserSettings,
@@ -261,43 +256,6 @@ describe('blocks converge on the unique index instead of reading first', () => {
 
     await unblockUser(db, { userId: owner, blockedId: removed });
     expect(await listBlockedUserIds(db, owner)).toEqual([kept]);
-  });
-});
-
-describe('restricts are the same shape and a separate table', () => {
-  it('converges, lists and removes exactly as blocks do', async () => {
-    const pair = { userId: id('restricter'), restrictedId: id('restricted') };
-
-    expect(await restrictUser(db, pair)).toBe(true);
-    expect(await restrictUser(db, pair)).toBe(false);
-    expect(await listRestrictedUserIds(db, pair.userId)).toEqual([pair.restrictedId]);
-    expect(await unrestrictUser(db, pair)).toBe(true);
-    expect(await unrestrictUser(db, pair)).toBe(false);
-  });
-
-  it('survives eight concurrent restrictions of the same person', async () => {
-    const pair = { userId: id('restricter'), restrictedId: id('restricted') };
-    await warmPool(pair.userId);
-    const outcomes = await Promise.all(Array.from({ length: 8 }, () => restrictUser(db, pair)));
-    expect(outcomes.filter(Boolean)).toHaveLength(1);
-  });
-
-  it('does not touch blocks — the two tables are not one table with a kind', async () => {
-    const userId = id('blocker');
-    const target = id('target');
-
-    await blockUser(db, { userId, blockedId: target });
-
-    // If the port had "DRY'd" these into one table, this would read as restricted.
-    expect(await listRestrictedUserIds(db, userId)).toEqual([]);
-    expect(await listBlockedUserIds(db, userId)).toEqual([target]);
-
-    await restrictUser(db, { userId, restrictedId: target });
-    await unblockUser(db, { userId, blockedId: target });
-
-    // And removing one must not remove the other.
-    expect(await listRestrictedUserIds(db, userId)).toEqual([target]);
-    expect(await listBlockedUserIds(db, userId)).toEqual([]);
   });
 });
 

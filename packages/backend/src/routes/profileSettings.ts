@@ -1,5 +1,5 @@
 /**
- * Profile settings, blocks and restricts — on Postgres.
+ * Profile settings and blocks — on Postgres.
  *
  * Every handler here reads and writes through `db/social/*`. The shape a client
  * receives is unchanged; `utils/userSettings.ts` is where the flat row becomes
@@ -28,11 +28,6 @@ import {
 } from '@oxy.so/core/server';
 import { getDb } from '../db';
 import { blockUser, listBlockedUserIds, unblockUser } from '../db/social/blockRepository';
-import {
-  listRestrictedUserIds,
-  restrictUser,
-  unrestrictUser,
-} from '../db/social/restrictRepository';
 import { deleteUserBehavior } from '../db/social/userBehaviorRepository';
 import {
   ensureUserSettings,
@@ -203,71 +198,6 @@ router.delete('/blocks/:blockedId', async (req: AuthRequest, res: Response) => {
   } catch (err) {
     console.error('[ProfileSettings] Error unblocking user:', err);
     return sendErrorResponse(res, 500, 'Internal Server Error', 'Failed to unblock user');
-  }
-});
-
-/**
- * Restricted users management endpoints
- */
-
-router.get('/restricts', async (req: AuthRequest, res: Response) => {
-  try {
-    const oxyUserId = getAuthenticatedUserId(req);
-    const restrictedUsers = await listRestrictedUserIds(getDb(), oxyUserId);
-
-    return sendSuccessResponse(res, 200, { restrictedUsers });
-  } catch (err) {
-    console.error('[ProfileSettings] Error fetching restricted users:', err);
-    return sendErrorResponse(res, 500, 'Internal Server Error', 'Failed to fetch restricted users');
-  }
-});
-
-router.post('/restricts', async (req: AuthRequest, res: Response) => {
-  try {
-    const oxyUserId = getAuthenticatedUserId(req);
-    const { restrictedId } = req.body;
-
-    const validationError = validateRequired(restrictedId, 'restrictedId');
-    if (validationError || typeof restrictedId !== 'string') {
-      return sendErrorResponse(res, 400, 'Bad Request', 'Missing or invalid restrictedId');
-    }
-
-    if (oxyUserId === restrictedId) {
-      return sendErrorResponse(res, 400, 'Bad Request', 'Cannot restrict yourself');
-    }
-
-    const created = await restrictUser(getDb(), { userId: oxyUserId, restrictedId });
-    if (!created) {
-      return sendSuccessResponse(res, 200, { success: true }, 'User already restricted');
-    }
-
-    return sendSuccessResponse(res, 201, { success: true }, 'User restricted successfully');
-  } catch (err: unknown) {
-    console.error('[ProfileSettings] Error restricting user:', err);
-    return sendErrorResponse(res, 500, 'Internal Server Error', 'Failed to restrict user');
-  }
-});
-
-router.delete('/restricts/:restrictedId', async (req: AuthRequest, res: Response) => {
-  try {
-    const oxyUserId = getAuthenticatedUserId(req);
-    const { restrictedId } = req.params;
-
-    const validationError = validateRequired(restrictedId, 'restrictedId');
-    if (validationError) {
-      return sendErrorResponse(res, 400, 'Bad Request', validationError);
-    }
-
-    const removed = await unrestrictUser(getDb(), { userId: oxyUserId, restrictedId });
-
-    if (!removed) {
-      return sendErrorResponse(res, 404, 'Not Found', 'Restrict not found');
-    }
-
-    return sendSuccessResponse(res, 200, { success: true }, 'User unrestricted successfully');
-  } catch (err) {
-    console.error('[ProfileSettings] Error unrestricting user:', err);
-    return sendErrorResponse(res, 500, 'Internal Server Error', 'Failed to unrestrict user');
   }
 });
 

@@ -18,12 +18,10 @@ import { requireInstance } from './middleware/instanceAuth';
 import { createMessagingAuth } from './middleware/messagingAuth';
 import { oxy } from './oxy';
 import { createCrowdSourceWebhookRoutes } from './routes/crowdSourceWebhook';
-import { createDirectoryRoutes } from './routes/directory';
 import { createChatPrivacyRoutes } from './routes/chatPrivacy';
 import { createPlusRoutes } from './routes/plus';
 import profileSettingsRoutes from './routes/profileSettings';
 import reportsRoutes from './routes/reports';
-import { createOxyDirectoryService } from './services/oxy/OxyDirectoryService';
 import { blobMaxBytes } from './services/platform/blobService';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -75,7 +73,6 @@ export function createRuntimeApp(deps: { ecosystemActivity?: RequestHandler } = 
     api: {
       profile: profileSettingsRoutes,
       reports: reportsRoutes,
-      directory: createDirectoryRoutes({ service: createOxyDirectoryService(oxy) }),
       plus: createPlusRoutes({ reader: oxy }),
       chatPrivacy: createChatPrivacyRoutes(),
     },
