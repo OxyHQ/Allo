@@ -38,6 +38,7 @@
 //! | `verifiedDevices` | `account` | `{epoch, version, devices}` or `null` |
 //! | `prepareDirect` | `peer`, `claimed` (the claim's `keyPackages`), optional `conversationKey`, `commitKey` | `{groupId, request, groupInfo, refused}` |
 //! | `joinGroup` | `groupInfo` (base64), optional `key` | `{groupId, event}` |
+//! | `addDevices` | `groupId`, `claimed` (the claim's `keyPackages`), optional `key` | `{event, refused}`: the member commit adding the verified devices the group admits and lacks (`messaging::add_devices`) |
 //! | `removeRevoked` | `groupId`, optional `force`, `key` | `{status: clean \| selfRevoked \| waiting \| commit, removing?, elector?, event?, unverified}` (`messaging::remove_revoked`) |
 //! | `seal` | `groupId`, `text` or `plaintext`, optional `key` | the event to post (`SubmitEventRequest`) |
 //! | `open` | optional `groupId`, `event` (`ConversationEvent`), optional `trusted` | `{kind, ...}` (`messaging::open`) |
@@ -484,6 +485,18 @@ impl Session {
                 req.get("key").and_then(Value::as_str),
             ),
             "joinGroup" => messaging::join_group(e, &bytes(req, "groupInfo")?, req.get("key").and_then(Value::as_str)),
+            "addDevices" => {
+                let claimed = match req.get("claimed") {
+                    Some(Value::Array(items)) => items.clone(),
+                    _ => return Err(bad("`claimed` is a list")),
+                };
+                messaging::add_devices(
+                    e,
+                    &bytes(req, "groupId")?,
+                    &claimed,
+                    req.get("key").and_then(Value::as_str),
+                )
+            }
             "removeRevoked" => messaging::remove_revoked(
                 e,
                 &bytes(req, "groupId")?,
