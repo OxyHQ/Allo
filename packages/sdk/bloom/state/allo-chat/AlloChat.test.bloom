@@ -169,6 +169,20 @@ final class FakeAllo {
     }
   }
 
+  /// The backend's `/leave` (a request deleted): `account`'s leaves stop receiving, and every other leaf hears
+  /// `member_left`.
+  func leave(_ account: String, _ conversation: FakeConversation) {
+    for (instance, owner) in conversation.leaves {
+      if owner == account {
+        conversation.leaves.removeValue(forKey: instance)
+      }
+    }
+    let control = "{\"t\":\"member_left\",\"accountId\":\"\(account)\"}"
+    for to in conversation.leaves.keys.sorted() {
+      self.deliver(to, conversation, "control", "", asciiBase64(control))
+    }
+  }
+
   func handle(_ request: AlloRequest) -> AlloReply {
     let path = request.path
     let me = request.headers["X-Allo-Instance"] ?? ""
@@ -958,6 +972,40 @@ test("a removed device is taken out of its conversations by the elector, and wha
     "sent",
     "before|after",
     "",
+  ])
+}
+
+@MainActor
+func peerLeft() async -> [String] {
+  let server = FakeAllo()
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.left.mention")
+  let allo = chat(server, "alice", "a-allo", store: "test.chat.left.allo")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.left.bob")
+  var out: [String] = ["\(await mention.start()) \(await allo.start()) \(await bob.start())"]
+  out.append(outcomeName(await mention.send("hola", to: "bob")))
+  await allo.sync()
+  await bob.sync()
+  let conversation = server.conversations[0]
+  // Bob deletes the request: the elector (Alice's Mention, the first leaf) takes his leaves out of the group.
+  out.append("before \(conversation.epoch)")
+  server.leave("bob", conversation)
+  await mention.sync()
+  out.append("mention \(conversation.epoch)")
+  await allo.sync()
+  out.append("\(conversation.epoch)")
+  out.append(allo.membershipChanges.map { "\($0.added.joined(","))/\($0.removed.joined(","))" }.joined(" "))
+  return out
+}
+
+test("the other person leaves: the elector takes every device of theirs out of the group, and the others see who left") {
+  // One commit (the elector's) moves the epoch; the other device of Alice's commits nothing.
+  #expect(await peerLeft() == [
+    "true true true",
+    "sent",
+    "before 1",
+    "mention 2",
+    "2",
+    "/bob",
   ])
 }
 

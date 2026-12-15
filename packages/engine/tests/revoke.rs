@@ -261,3 +261,59 @@ async fn a_followers_removed_device_is_removed_by_an_admin_and_never_by_a_follow
     assert_eq!(committed["status"], "commit");
     assert_eq!(committed["event"]["commit"]["removedLeaves"], json!(["b-old"]));
 }
+
+#[tokio::test]
+async fn an_account_that_left_loses_every_leaf_by_the_electors_commit_and_comes_back_by_add_devices() {
+    let kt = Kt::new(&[29; 32], &[30; 32]).await.unwrap();
+    let (mut mention, mut allo, mut bob, group) = direct(&kt).await;
+
+    // Bob deleted the request: the server says `member_left`. His device is still in the log, but he is out of the
+    // conversation, so every leaf of his goes, by the elector (Alice's Mention, leaf 0).
+    let left = json!(["bob"]);
+    let own = ok(
+        &mut bob.session,
+        json!({ "op": "removeRevoked", "groupId": group, "left": left }),
+    );
+    assert_eq!(own["status"], "selfLeft");
+    let waiting = ok(
+        &mut allo.session,
+        json!({ "op": "removeRevoked", "groupId": group, "left": left }),
+    );
+    assert_eq!(waiting["status"], "waiting");
+    assert_eq!(waiting["elector"]["instanceId"], "a-mention");
+    let committed = ok(
+        &mut mention.session,
+        json!({ "op": "removeRevoked", "groupId": group, "left": left }),
+    );
+    assert_eq!(committed["status"], "commit");
+    assert_eq!(committed["event"]["commit"]["removedLeaves"], json!(["b-allo"]));
+    ok(&mut mention.session, json!({ "op": "mergePending", "groupId": group }));
+    let seen = ok(
+        &mut allo.session,
+        json!({ "op": "open", "groupId": group, "event": event("mls_commit", &mention, &committed["event"]["payload"]) }),
+    );
+    assert_eq!(seen["accountsRemoved"], json!(["bob"]));
+
+    // He writes again: Alice adds his device back, and he reads what she sends.
+    let back = ok(
+        &mut mention.session,
+        json!({ "op": "addDevices", "groupId": group, "claimed": [claim(&mut bob)] }),
+    );
+    assert_eq!(back["refused"], json!([]));
+    ok(&mut mention.session, json!({ "op": "mergePending", "groupId": group }));
+    ok(&mut bob.session, json!({ "op": "deleteGroup", "groupId": group }));
+    let welcome = event("mls_welcome", &mention, &back["event"]["commit"]["welcome"]["payload"]);
+    ok(
+        &mut bob.session,
+        json!({ "op": "open", "groupId": group, "event": welcome }),
+    );
+    let sealed = ok(
+        &mut mention.session,
+        json!({ "op": "seal", "groupId": group, "text": "again" }),
+    );
+    let opened = ok(
+        &mut bob.session,
+        json!({ "op": "open", "groupId": group, "event": event("app_message", &mention, &sealed["payload"]) }),
+    );
+    assert_eq!(opened["text"], "again");
+}

@@ -1807,19 +1807,20 @@ public final class AlloChat {
 
   /// Commits the Remove of every device the verified lists no longer hold in `conversation`, when this device is its elector
   /// or `force` (it must send now): true when nothing is left to remove or someone else will.
-  func removeRevoked(_ conversation: AlloConversation, force: Bool) async throws -> Bool {
+  /// `left`: accounts that left it (the server's `member_left`), whose every leaf goes in the same commit.
+  func removeRevoked(_ conversation: AlloConversation, force: Bool, left: [String] = []) async throws -> Bool {
     guard let engine = self.engine else {
       throw AlloStepError(code: "not_started")
     }
-    var found = try await engine.removeRevoked(conversation.groupId, force: force)
+    var found = try await engine.removeRevoked(conversation.groupId, force: force, left: left)
     if !found.unverified.isEmpty {
       for account in found.unverified {
         let _ = try await self.lookUp(account)
       }
-      found = try await engine.removeRevoked(conversation.groupId, force: force)
+      found = try await engine.removeRevoked(conversation.groupId, force: force, left: left)
     }
     if found.status != "commit" {
-      return found.status != "selfRevoked"
+      return found.status != "selfRevoked" && found.status != "selfLeft"
     }
     try await self.save()
     do {
@@ -1973,6 +1974,18 @@ public final class AlloChat {
       }
       if opened.kind == "control", let held = conversation, opened.control?["t"]?.string == "instance_revoked" {
         await self.revoked(held, account: opened.control?["accountId"]?.string ?? "", ktEpoch: opened.control?["ktEpoch"]?.int)
+      }
+      if opened.kind == "control", let held = conversation, opened.control?["t"]?.string == "member_left" {
+        // The other person left (deleted the request, left the group): the elector takes every leaf of theirs out, so
+        // nothing sealed after reaches them; they come back with `addDevices` when they write again.
+        let account = opened.control?["accountId"]?.string ?? ""
+        if !account.isEmpty && account != self.host.accountId {
+          do {
+            let _ = try await self.removeRevoked(held, force: false, left: [account])
+          } catch {
+            self.membershipLog.error("\(account) left \(conversationId), and its leaves could not be taken out yet: \(error.localizedDescription)")
+          }
+        }
       }
       if opened.kind == "commit" && opened.removedSelf == true {
         try? await engine.deleteGroup(conversation?.groupId ?? "")

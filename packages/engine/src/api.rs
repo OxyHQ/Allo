@@ -39,7 +39,7 @@
 //! | `prepareDirect` | `peer`, `claimed` (the claim's `keyPackages`), optional `conversationKey`, `commitKey` | `{groupId, request, groupInfo, refused}` |
 //! | `joinGroup` | `groupInfo` (base64), optional `key` | `{groupId, event}` |
 //! | `addDevices` | `groupId`, `claimed` (the claim's `keyPackages`), optional `key` | `{event, refused}`: the member commit adding the verified devices the group admits and lacks (`messaging::add_devices`) |
-//! | `removeRevoked` | `groupId`, optional `force`, `key` | `{status: clean \| selfRevoked \| waiting \| commit, removing?, elector?, event?, unverified}` (`messaging::remove_revoked`) |
+//! | `removeRevoked` | `groupId`, optional `force`, `left` (accounts that left), `key` | `{status: clean \| selfRevoked \| selfLeft \| waiting \| commit, removing?, elector?, event?, unverified}` (`messaging::remove_revoked`) |
 //! | `seal` | `groupId`, `text` or `plaintext`, optional `key` | the event to post (`SubmitEventRequest`) |
 //! | `open` | optional `groupId`, `event` (`ConversationEvent`), optional `trusted` | `{kind, ...}` (`messaging::open`) |
 //! | `exportSealed` | `storageKey` (32 bytes, base64) | the state sealed with AES-256-GCM (base64): what the host may write to disk |
@@ -501,6 +501,10 @@ impl Session {
                 e,
                 &bytes(req, "groupId")?,
                 req.get("force").and_then(Value::as_bool).unwrap_or(false),
+                &match req.get("left") {
+                    None | Some(Value::Null) => vec![],
+                    _ => strings(req, "left")?,
+                },
                 req.get("key").and_then(Value::as_str),
             ),
             "seal" => {
