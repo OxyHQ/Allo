@@ -27,6 +27,13 @@
  * once it HOLDS a GroupInfo, and whether one exists is what `GET …/group-info`
  * answers (`null`), on which the client decides to wait for an elector.
  *
+ * Delivery follows membership, not leaves alone: an event goes to the active
+ * leaves of accounts whose member row is `joined` ({@link deliveredLeaves}). An
+ * account that left or was removed (a private channel's follower who
+ * unfollowed, a deleted request) gets nothing more from the moment its row
+ * changes, even while its leaves wait for an elector's Remove commit; that
+ * commit alone still reaches the leaves it removes, so they learn they are out.
+ *
  * `payload` is a protected column; the two readers that return it
  * ({@link listEvents}, and the sync stream in `deliveryRepository.ts`) name it
  * explicitly.
@@ -119,6 +126,23 @@ function activeLeaves(leaves: readonly LeafRow[]): LeafRow[] {
 }
 
 /**
+ * Who an event is delivered to: the active leaves of `joined` accounts, and the
+ * leaves named in `alsoLeaves` (a commit's removed leaves, which must learn the
+ * epoch moved without them).
+ */
+export function deliveredLeaves(
+  leaves: readonly LeafRow[],
+  members: readonly { accountId: string; state: string }[],
+  alsoLeaves: readonly string[] = [],
+): LeafRow[] {
+  const joined = new Set(members.filter((m) => m.state === 'joined').map((m) => m.accountId));
+  const also = new Set(alsoLeaves);
+  return activeLeaves(leaves).filter(
+    (leaf) => joined.has(leaf.accountId) || also.has(leaf.instanceId),
+  );
+}
+
+/**
  * Append one client event and its deliveries. See the module comment for the
  * rules; each is stated once more at the line that enforces it.
  */
@@ -168,6 +192,11 @@ export async function appendClientEvent(
     };
   }
 
+  // An account that left or was removed sends nothing more, as nothing more is
+  // delivered to it, even while its leaves wait for an elector's Remove commit.
+  if (member.state !== 'joined')
+    throw forbidden('This account is no longer a member of the conversation');
+
   // Only a private channel's tree may need a GroupInfo past 256 KiB (ADR 0004, 5).
   if (
     request.commit?.groupInfo !== undefined &&
@@ -190,8 +219,8 @@ export async function appendClientEvent(
 
   // MLS maintenance remains available so existing devices can recover history.
   // Every application kind (including media, edits and receipts) is opaque here.
+  const members = await listMembers(conversationId, tx);
   if (conversation.kind === 'dm' && request.kind !== 'mls_commit') {
-    const members = await listMembers(conversationId, tx);
     await assertContactAllowed(
       tx,
       sender.accountId,
@@ -262,9 +291,11 @@ export async function appendClientEvent(
 
   const payload = Buffer.from(request.payload, 'base64');
   const blobIds = request.blobIds ?? [];
-  // Every leaf active at THIS epoch, minus the sender. For a commit that is
-  // exactly who must learn the epoch moved — the leaves it removes included.
-  const recipients = activeLeaves(leaves)
+  // Every leaf active at THIS epoch of a joined account, minus the sender. For
+  // a commit that is exactly who must learn the epoch moved — the leaves it
+  // removes included, whatever their account's row says.
+  const removing = request.kind === 'mls_commit' ? (request.commit?.removedLeaves ?? []) : [];
+  const recipients = deliveredLeaves(leaves, members, removing)
     .filter((leaf) => leaf.instanceId !== sender.instanceId)
     .map((leaf) => leaf.instanceId);
 
@@ -300,7 +331,6 @@ export async function appendClientEvent(
   const commit = request.commit;
   if (!commit) throw validationFailed('an mls_commit carries commit info'); // the schema already refuses this
   const newEpoch = commit.newEpoch;
-  const members = await listMembers(conversationId, tx);
   const joined = new Set(members.filter((m) => m.state === 'joined').map((m) => m.accountId));
 
   // A self-join (external or resync) adds exactly the sender and, for a
@@ -572,8 +602,8 @@ export async function appendClientEvent(
 }
 
 /**
- * Append a server-written `control` event, delivered to every active leaf
- * except `excludeInstanceIds`. The caller holds no lock; this takes it.
+ * Append a server-written `control` event, delivered to every active leaf of a
+ * joined account except `excludeInstanceIds`. The caller holds no lock; this takes it.
  */
 export async function appendControlEvent(
   input: { conversationId: string; control: ControlEvent; excludeInstanceIds?: readonly string[] },
@@ -583,7 +613,10 @@ export async function appendControlEvent(
   const conversation = await lockConversation(input.conversationId, tx);
   if (!conversation) throw notFound('Conversation not found');
   const excluded = new Set(input.excludeInstanceIds ?? []);
-  const recipients = activeLeaves(await listLeaves(input.conversationId, tx))
+  const recipients = deliveredLeaves(
+    await listLeaves(input.conversationId, tx),
+    await listMembers(input.conversationId, tx),
+  )
     .map((leaf) => leaf.instanceId)
     .filter((id) => !excluded.has(id));
   const seq = conversation.lastSeq + 1;

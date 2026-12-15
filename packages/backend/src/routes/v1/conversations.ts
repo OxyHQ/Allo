@@ -10,6 +10,8 @@ import {
 } from '@allo/shared-types';
 import { getRequiredInstance } from '../../middleware/instanceAuth';
 import { getRealtime } from '../../runtime/realtime';
+import { createPrivateChannel } from '../../services/channels/channelService';
+import type { ChannelRouteDeps } from '../channels';
 import {
   acceptConversation,
   createConversation,
@@ -34,7 +36,11 @@ export function callerOf(req: Parameters<typeof getRequiredInstance>[0]): Caller
   };
 }
 
-export function createConversationRoutes(deps: { instanceAuth: RequestHandler }): Router {
+export function createConversationRoutes(deps: {
+  instanceAuth: RequestHandler;
+  /** Channels' account authority (ADR 0004): a `channel` conversation creates its private channel. */
+  channels?: ChannelRouteDeps;
+}): Router {
   const router = Router();
   router.use('/conversations', deps.instanceAuth);
 
@@ -51,12 +57,18 @@ export function createConversationRoutes(deps: { instanceAuth: RequestHandler })
             req.get(TEAM_CAPABILITY_HEADER) ?? '',
           )
         : undefined;
-      const result = await createConversation(caller, body, { managed });
+      // A `channel` conversation and its private channel are one write (ADR 0004, 5).
+      const made = body.channel
+        ? await createPrivateChannel(req, caller, { ...body, channel: body.channel }, deps.channels)
+        : { result: await createConversation(caller, body, { managed }), channel: undefined };
+      const { result } = made;
       if (result.nudges.length > 0)
         getRealtime().nudge(result.nudges, { conversationId: result.conversation.id });
-      res
-        .status(result.created ? 201 : 200)
-        .json({ conversation: result.conversation, created: result.created });
+      res.status(result.created ? 201 : 200).json({
+        conversation: result.conversation,
+        created: result.created,
+        ...(made.channel ? { channel: made.channel } : {}),
+      });
     }),
   );
 

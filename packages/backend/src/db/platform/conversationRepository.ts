@@ -217,6 +217,26 @@ export async function rejoinLeftMember(
   return rows.length > 0;
 }
 
+/** Changes a joined member's role (a channel's admin seat taken or given up). */
+export async function setMemberRole(
+  conversationId: string,
+  accountId: string,
+  role: MemberRole,
+  db: AlloDatabaseOrTransaction,
+): Promise<void> {
+  const tx = requireTransaction(db, 'setMemberRole');
+  await tx
+    .update(conversationMembers)
+    .set({ role, updatedAt: new Date() })
+    .where(
+      and(
+        eq(conversationMembers.conversationId, conversationId),
+        eq(conversationMembers.accountId, accountId),
+        eq(conversationMembers.state, 'joined'),
+      ),
+    );
+}
+
 /** Moves `accountId`'s joined membership to `inbox` (a request accepted). True when it is a joined member. */
 export async function setMemberInbox(
   conversationId: string,

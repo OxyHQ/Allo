@@ -73,7 +73,7 @@ final class FakeConversation {
       "kind": String.encode(self.kind),
       "mlsGroupId": String.encode(self.groupId),
       "epoch": Int.encode(self.epoch),
-      "members": values(self.members.map { jsonObject(["accountId": String.encode($0), "inbox": String.encode(self.requests.contains($0) ? "request" : "accepted")]) }),
+      "members": values(self.members.map { jsonObject(["accountId": String.encode($0), "inbox": String.encode(self.requests.contains($0) ? "request" : "accepted"), "state": String.encode("joined"), "role": String.encode(self.admins.contains($0) ? "admin" : "member")]) }),
     ])
   }
 }
@@ -84,6 +84,8 @@ final class FakeAllo {
   var accountOf: [String: String] = [:]
   var keyPackages: [String: [JSONValue]] = [:]
   var conversations: [FakeConversation] = []
+  /// The private channels' handles, made with their conversations (ADR 0004, 5).
+  var channelHandles: [String] = []
   var deliveries: [String: [JSONValue]] = [:]
   var seq = 0
   var later = false
@@ -310,6 +312,14 @@ final class FakeAllo {
       return reply(200, jsonObject(["conversations": values(self.conversations.filter { $0.members.contains(account) }.map { $0.summary() })]))
     }
     if path == "/v1/conversations" && request.method == "POST" && request.body?["kind"]?.string == "channel" {
+      // The channel travels with its conversation: one write, refused whole when the handle is taken.
+      guard let fields = request.body?["channel"], let handle = fields["handle"]?.string else {
+        return fail(400, "validation_failed")
+      }
+      if self.channelHandles.contains(handle) {
+        return fail(409, "handle_taken")
+      }
+      self.channelHandles.append(handle)
       let others = (request.body?["memberAccountIds"]?.array ?? []).compactMap { $0.string }
       let conversation = FakeConversation(id: "conv\(self.conversations.count + 1)", groupId: request.body?["mlsGroupId"]?.string ?? "", members: [account] + others)
       conversation.kind = "channel"
@@ -320,7 +330,8 @@ final class FakeAllo {
         conversation.groupInfo = first["commit"]?["groupInfo"]?.string ?? ""
       }
       self.conversations.append(conversation)
-      return reply(201, jsonObject(["conversation": conversation.summary(), "created": Bool.encode(true)]))
+      let channel = jsonObject(["id": String.encode("chan-\(handle)"), "handle": String.encode(handle), "kind": String.encode("private"), "conversationId": String.encode(conversation.id)])
+      return reply(201, jsonObject(["conversation": conversation.summary(), "created": Bool.encode(true), "channel": channel]))
     }
     if path == "/v1/conversations" && request.method == "POST" {
       let peer = request.body?["memberAccountIds"]?[0]?.string ?? ""
@@ -835,25 +846,29 @@ func privateChannel() async -> [String] {
   var out: [String] = ["\(await alice.start()) \(await bob.start())"]
   // A follower cannot make Alice's channel; Alice, its admin, can.
   var refused = ""
+  let fields = jsonObject(["ownerAccountId": String.encode("alice"), "handle": String.encode("one"), "name": String.encode("One")])
   do {
-    let _ = try await bob.createChannel("ch-1", admins: ["alice"])
+    let _ = try await bob.createChannel("ch-1", admins: ["alice"], channel: fields)
   } catch let failure as MlsEngineError {
     refused = failure.code
   } catch {
     refused = "other"
   }
   out.append(refused)
-  var made: AlloConversation? = none
+  var made: AlloPrivateChannelCreated? = none
   do {
-    made = try await alice.createChannel("ch-1", admins: ["alice"])
+    made = try await alice.createChannel("ch-1", admins: ["alice"], channel: fields)
   } catch {
     out.append("create failed")
   }
-  let conversationId = made?.id ?? ""
-  out.append("\(alice.channels.count) \(alice.conversations.count) \(made?.channelId ?? "-") \(server.conversations[0].kind)")
-  // The backend approved Bob's request, and Alice's device writes him into the group: only then does his device join.
+  let conversationId = made?.conversation.id ?? ""
+  out.append("\(alice.channels.count) \(alice.conversations.count) \(made?.conversation.channelId ?? "-") \(server.conversations[0].kind) \(made?.channel["handle"]?.string ?? "-")")
+  // A taken handle refuses the channel and its group together: nothing is left on the server or on the device.
+  let taken = await alice.makeChannel("ch-2", admins: ["alice"], channel: fields)
+  out.append("\(taken.error ?? "-") \(server.conversations.count) \(alice.channels.count)")
+  // The backend approved Bob's request: Alice's device writes him into the group (engine rule 7), and his device joins by itself.
   server.conversations[0].members.append("bob")
-  out.append("\(await alice.syncChannelMembers(conversationId, members: ["bob"]))")
+  out.append("\(await alice.reconcileChannel(conversationId)) " + ((await alice.channelAdmins(conversationId))?.members ?? []).joined(","))
   do {
     let joined = try await bob.joinChannel(conversationId: conversationId)
     out.append("joined \(joined.channelId) \(bob.channels.count)")
@@ -871,7 +886,7 @@ func privateChannel() async -> [String] {
   out.append(outcomeName(await bob.reply("hola", in: conversationId)))
   out.append(outcomeName(await bob.react("👍", to: post?.id ?? "", inChannel: conversationId)))
   // His own reaction, and the channel's conversation by its channel's id, as the channel's feed reads them.
-  out.append("\(bob.myReaction(to: post?.id ?? "", inChannel: conversationId) ?? "-") \(bob.channelConversation("ch-1")?.id == conversationId) \(bob.channelConversation("ch-9") == none)")
+  out.append("\(bob.myReaction(to: post?.id ?? "", inChannel: conversationId) ?? "-") \(bob.channelConversation("ch-1")?.id == conversationId) \(bob.channelConversation("ch-9") == none) \(bob.channelConversation(id: conversationId)?.channelId ?? "-") \(bob.channelConversation(id: "conv-none") == none)")
   await alice.sync()
   let mine = alice.thread(conversationId).first?.id ?? ""
   out.append(alice.reactions(to: mine, inChannel: conversationId).map { "\($0.key) \($0.count)" }.joined("|"))
@@ -886,19 +901,20 @@ func privateChannel() async -> [String] {
   return out
 }
 
-test("a private channel: its admin posts, an approved follower joins by itself and only reacts (never a post, by publish or reply), admins come from the group") {
+test("a private channel: made with its conversation (a taken handle leaves nothing), its admin posts, an approved follower joins by itself and only reacts (never a post, by publish or reply), admins come from the group") {
   #expect(await privateChannel() == [
     "true true",
     "forbidden",
-    "1 0 ch-1 channel",
-    "true",
+    "1 0 ch-1 channel one",
+    "handle_taken 1 1",
+    "true bob",
     "joined ch-1 1",
     "sent",
     "alice:primer post",
     "failed forbidden",
     "failed forbidden",
     "sent",
-    "👍 true true",
+    "👍 true true ch-1 true",
     "👍 1",
     "true",
     "true",
@@ -1298,4 +1314,10 @@ func pushTakenBackWhenNotNotified() async -> [String] {
 
 test("a device that stops taking notifications takes back the token it gave before") {
   #expect(await pushTakenBackWhenNotNotified() == ["true false", "fcm:tok-1", "-"])
+}
+
+test("a private channel's seats: joined owners and admins are its admins, joined members its approved followers, each once and sorted") {
+  let summary = JSON.parse("{\"members\":[{\"accountId\":\"zoe\",\"role\":\"member\",\"state\":\"joined\"},{\"accountId\":\"ana\",\"role\":\"owner\",\"state\":\"joined\"},{\"accountId\":\"bea\",\"role\":\"admin\",\"state\":\"removed\"},{\"accountId\":\"cid\",\"role\":\"member\",\"state\":\"left\"},{\"accountId\":\"dan\",\"role\":\"admin\",\"state\":\"joined\"},{\"accountId\":\"eva\",\"role\":\"member\",\"state\":\"joined\"}]}")
+  #expect(alloChannelSeats(summary) == AlloChannelSeats(admins: ["ana", "dan"], members: ["eva", "zoe"]))
+  #expect(alloChannelSeats(none) == AlloChannelSeats(admins: [], members: []))
 }

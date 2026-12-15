@@ -26,6 +26,8 @@ import {
   type ChannelPost,
   type CreateChannelPostRequest,
   type CreateChannelRequest,
+  type CreateConversationRequest,
+  type NewPrivateChannel,
   type UpdateChannelPostRequest,
   type UpdateChannelRequest,
 } from '@allo/shared-types';
@@ -34,6 +36,7 @@ import {
   decodeCursor,
   discoverChannels,
   encodeCursor,
+  findChannelByConversationId,
   findChannelByHandle,
   findChannelById,
   findChannelPost,
@@ -68,10 +71,17 @@ import {
 import {
   findConversationById,
   findMember,
+  listMembers,
   lockConversation,
+  setMemberRole,
   setMemberState,
   upsertJoinedMember,
 } from '../../db/platform/conversationRepository';
+import {
+  createConversation,
+  type Caller as DeviceCaller,
+  type CreateConversationResult,
+} from '../platform/conversationService';
 import { listActiveInstancesForAccounts } from '../../db/platform/instanceRepository';
 import { getRealtime } from '../../runtime/realtime';
 import { AlloHttpError, forbidden, notFound, validationFailed } from '../../utils/httpErrors';
@@ -374,45 +384,64 @@ export async function createChannel(
     !(await (deps.authority ?? oxyChannelAuthority).isOperator(caller.req, request.ownerAccountId))
   )
     throw forbidden('You do not operate this account');
-  const row = await db.transaction(async (tx) => {
-    if (request.kind === 'private') {
-      const conversationId = request.conversationId ?? '';
-      const conversation = await findConversationById(conversationId, tx);
-      const member = conversation ? await findMember(conversationId, caller.accountId, tx) : null;
-      if (
-        !conversation ||
-        conversation.kind !== 'channel' ||
-        !member ||
-        member.state !== 'joined' ||
-        member.role === 'member'
-      )
-        throw validationFailed('The conversation is not a channel conversation you created', {
-          path: ['conversationId'],
-        });
-    }
-    const inserted = await insertChannel(
-      {
-        ownerAccountId: request.ownerAccountId,
-        handle: request.handle,
-        name: request.name,
-        description: request.description,
-        avatarUrl: request.avatarUrl ?? null,
-        kind: request.kind,
-        conversationId: request.kind === 'private' ? (request.conversationId ?? null) : null,
-        createdByAccountId: caller.accountId,
-      },
-      tx,
-    );
-    if (!inserted) {
-      if (await findChannelByHandle(request.handle, tx))
-        throw new AlloHttpError('handle_taken', 'This handle is taken');
-      throw validationFailed('This conversation is already a channel', {
-        path: ['conversationId'],
-      });
-    }
-    return inserted;
+  // A private channel is made with its conversation (`createPrivateChannel`); the schema refuses one here.
+  const inserted = await insertChannel(
+    {
+      ownerAccountId: request.ownerAccountId,
+      handle: request.handle,
+      name: request.name,
+      description: request.description,
+      avatarUrl: request.avatarUrl ?? null,
+      kind: 'standard',
+      conversationId: null,
+      createdByAccountId: caller.accountId,
+    },
+    db,
+  );
+  if (!inserted) throw new AlloHttpError('handle_taken', 'This handle is taken');
+  return toChannel(inserted, { follow: null, admin: true });
+}
+
+/**
+ * A private channel and its MLS conversation, one write (ADR 0004, 5): the creating device's
+ * `POST /v1/conversations` (kind `channel`) carries the channel's fields. Oxy is asked first whether the
+ * caller operates the owner account; then the conversation and the channel are inserted in one
+ * transaction, so a taken handle refuses both and leaves no group behind. A repeated creation (the same
+ * `mlsGroupId` from the same device) answers the channel made the first time.
+ */
+export async function createPrivateChannel(
+  req: Request,
+  caller: DeviceCaller,
+  request: CreateConversationRequest & { channel: NewPrivateChannel },
+  deps: ChannelDeps = {},
+): Promise<{ result: CreateConversationResult; channel: Channel }> {
+  const db = deps.db ?? getDb();
+  const fields = request.channel;
+  requireOxyMedia([], fields.avatarUrl);
+  if (!(await (deps.authority ?? oxyChannelAuthority).isOperator(req, fields.ownerAccountId)))
+    throw forbidden('You do not operate this account');
+  const result = await createConversation(caller, request, {
+    db,
+    within: async (tx, conversationId) => {
+      const inserted = await insertChannel(
+        {
+          ownerAccountId: fields.ownerAccountId,
+          handle: fields.handle,
+          name: fields.name,
+          description: fields.description,
+          avatarUrl: fields.avatarUrl ?? null,
+          kind: 'private',
+          conversationId,
+          createdByAccountId: caller.accountId,
+        },
+        tx,
+      );
+      if (!inserted) throw new AlloHttpError('handle_taken', 'This handle is taken');
+    },
   });
-  return toChannel(row, { follow: null, admin: true });
+  const row = await findChannelByConversationId(result.conversation.id, db);
+  if (!row) throw new AlloHttpError('handle_taken', 'This handle is taken');
+  return { result, channel: toChannel(row, { follow: null, admin: true }) };
 }
 
 export async function updateChannel(
@@ -563,12 +592,80 @@ export async function decideRequest(
       );
     if (!(await lockConversation(conversationId, tx))) throw notFound('Channel not found');
     await putFollow(row.id, accountId, 'following', tx);
+    const seated = (await findMember(conversationId, accountId, tx))?.state === 'joined';
     await upsertJoinedMember(
       { conversationId, accountId, role: 'member', addedByAccountId: caller.accountId },
       tx,
     );
+    // A row that comes back keeps its old role: a returning follower is a `member` (a seated admin stays one).
+    if (!seated) await setMemberRole(conversationId, accountId, 'member', tx);
   });
-  if (approve) await nudgeAccounts([accountId], conversationId, db);
+  if (approve) {
+    await nudgeAccounts([accountId], conversationId, db);
+    await nudgeConversation(conversationId, db);
+  }
+}
+
+/**
+ * An operator's admin seat in a private channel's conversation (ADR 0004 §1, 5): Oxy says, now, that the
+ * caller operates the owner account, so they are a joined `admin` of the conversation and their devices
+ * join it by external commit. Nothing keeps a list: the seat is taken when Oxy says so, and given up the
+ * moment it no longer does (`confirmChannelSender`).
+ */
+export async function takeAdminSeat(
+  caller: ChannelCaller,
+  channelId: string,
+  deps: ChannelDeps = {},
+): Promise<void> {
+  const db = deps.db ?? getDb();
+  const row = await resolveChannel(channelId, db);
+  if (row.kind !== 'private' || !row.conversationId) throw notFound('Channel not found');
+  await requireAdmin(caller, row, deps);
+  const conversationId = row.conversationId;
+  await db.transaction(async (tx) => {
+    if (!(await lockConversation(conversationId, tx))) throw notFound('Channel not found');
+    const member = await findMember(conversationId, caller.accountId, tx);
+    if (member?.state === 'joined') {
+      if (member.role === 'member')
+        await setMemberRole(conversationId, caller.accountId, 'admin', tx);
+      return;
+    }
+    await upsertJoinedMember(
+      { conversationId, accountId: caller.accountId, role: 'admin', addedByAccountId: null },
+      tx,
+    );
+    // A row that comes back (an admin who left) keeps its old role; the seat is an admin's.
+    await setMemberRole(conversationId, caller.accountId, 'admin', tx);
+  });
+  await nudgeConversation(conversationId, db);
+}
+
+/**
+ * Before a private channel's admin sends anything to its conversation: is the sender still an operator
+ * of the owner account, as Oxy answers now? When not, the seat goes before the event is judged: a
+ * follower keeps following as a `member` (and may react), anyone else is `removed` (nothing more is
+ * delivered to them, and an admin device's elector removes their leaves). Other conversations, and
+ * followers, are untouched.
+ */
+export async function confirmChannelSender(
+  req: Request,
+  conversationId: string,
+  accountId: string,
+  deps: ChannelDeps = {},
+): Promise<void> {
+  const db = deps.db ?? getDb();
+  const member = await findMember(conversationId, accountId, db);
+  if (member?.state !== 'joined' || member.role === 'member') return;
+  const row = await findChannelByConversationId(conversationId, db);
+  if (!row) return;
+  if (await (deps.authority ?? oxyChannelAuthority).isOperator(req, row.ownerAccountId)) return;
+  const follows = (await findFollow(row.id, accountId, db))?.state === 'following';
+  await db.transaction(async (tx) => {
+    await lockConversation(conversationId, tx);
+    if (follows) await setMemberRole(conversationId, accountId, 'member', tx);
+    else await setMemberState(conversationId, accountId, 'removed', tx);
+  });
+  await nudgeConversation(conversationId, db);
 }
 
 async function nudgeAccounts(accountIds: string[], conversationId: string, db: AlloDatabase) {
@@ -580,10 +677,15 @@ async function nudgeAccounts(accountIds: string[], conversationId: string, db: A
     );
 }
 
-/** Wakes the admins' devices, whose elector commits a departed follower's removal. */
+/**
+ * Wakes the devices of the conversation's seated admins: the seats changed (a follower approved or gone, an admin seated or
+ * not), and an admin's device writes them into the group (engine rule 7), removing a departed account's leaves.
+ */
 async function nudgeConversation(conversationId: string, db: AlloDatabase) {
-  const conversation = await findConversationById(conversationId, db);
-  if (conversation) await nudgeAccounts([conversation.createdByAccountId], conversationId, db);
+  const admins = (await listMembers(conversationId, db))
+    .filter((m) => m.state === 'joined' && (m.role === 'owner' || m.role === 'admin'))
+    .map((m) => m.accountId);
+  if (admins.length > 0) await nudgeAccounts(admins, conversationId, db);
 }
 
 // ── posts (standard) ────────────────────────────────────────────────────────

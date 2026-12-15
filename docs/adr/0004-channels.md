@@ -81,7 +81,9 @@ stays for the messaging platform; a private channel's posts travel through the s
 
 | Route | Who | What |
 | --- | --- | --- |
-| `POST /v1/channels` | An operator of `ownerAccountId` | Create `{ ownerAccountId, handle, name, description?, avatarUrl?, kind }`; a private one also `conversationId` of a `channel` conversation its device created |
+| `POST /v1/channels` | An operator of `ownerAccountId` | Create a standard channel `{ ownerAccountId, handle, name, description?, avatarUrl? }`; a private one is refused here (it is made with its conversation, below) |
+| `POST /v1/conversations` (kind `channel`, signed by the device) | An operator of `channel.ownerAccountId` | A private channel and its MLS conversation in one transaction: the group's creation carries `channel: { ownerAccountId, handle, name, description?, avatarUrl? }` and names no other account; a taken handle refuses both (`handle_taken`), so no group is left behind; the answer carries the `channel` |
+| `POST /v1/channels/:id/seat` | An operator, as Oxy says now (private) | Their admin seat: a `joined` member of the conversation with role `admin`, so their devices join it by external commit; 204 |
 | `GET /v1/channels/:idOrHandle` | Signed in | The channel, `viewer: { following, requested, muted, admin }`; a private one shows its name to anyone with the link, its posts only to members |
 | `PATCH /v1/channels/:id` | Admin | Name, description, avatar |
 | `DELETE /v1/channels/:id` | Admin with `account:delete` (owner) or the person themself | `state = deleted`; every page 410 |
@@ -90,7 +92,7 @@ stays for the messaging platform; a private channel's posts travel through the s
 | `GET /v1/channels/discover?q=&cursor=` | Signed in | Standard channels by followers, search by handle and name |
 | `GET /v1/channels/admin` | Signed in | Channels of accounts the reader operates (accounts listed by the client, checked with Oxy), with `lastPost` and `viewer.unread: 0` |
 | `POST /v1/channels/:id/follow` | Signed in | Standard: `following`; private: `requested` (refused at the limit) |
-| `DELETE /v1/channels/:id/follow` | Signed in | Unfollow (a private one also leaves its conversation) |
+| `DELETE /v1/channels/:id/follow` | Signed in | Unfollow (a private one also leaves its conversation: nothing more is delivered to the account's devices, nor sent or read by them, from that moment) |
 | `PUT /v1/channels/:id/mute` | Follower | `{ muted }` |
 | `GET /v1/channels/:id/requests` · `POST …/requests/:accountId/approve` · `…/decline` | Admin (private) | Approving adds the account to the conversation as `member`; its devices join by external commit (ADR 0003, 3.1) |
 | `GET /v1/channels/:id/posts?cursor=` | Signed in (standard) | Newest first, `reactions: [{ emoji, count }]`, `myReaction` |
@@ -122,6 +124,25 @@ indexable; a private or missing channel is the 404 page, a deleted post 410. `ro
 
 A private channel is a conversation of kind **`channel`** (a new value of `CONVERSATION_KINDS`) whose MLS group holds
 every verified device of its admins (role `admin`) and of each approved follower (role `member`).
+
+- **Made in one write** (2026-12-15): the creating device's `POST /v1/conversations` carries the channel's fields, and the
+  conversation and the channel are inserted in one transaction after Oxy says the caller operates the owner account. A
+  taken handle refuses both, so no orphan group is left on a taken handle; the device drops its prepared group.
+- **Admins are data, not a list** (§1, 2026-12-15): the creation names nobody but its creator. Every other operator takes a
+  seat (`POST /v1/channels/:id/seat`) when Oxy says, at that moment, that they operate the owner account; their device
+  then joins by external commit. Before any event an admin's device sends to the conversation, the server asks Oxy again:
+  an admin Oxy no longer names gives the seat up first (a follower stays a `member`, anyone else is `removed`), so they
+  stop publishing at once. The group follows the seats (engine rule 7, ADR 0003): whenever they change (a seat taken or
+  given up, a follower approved or gone) the server wakes the seated admins' devices, and an admin's device writes the
+  conversation's joined `owner`/`admin` accounts into the extension's `admins` and its joined `member`s into its
+  `members` (`AlloChat.reconcileChannel`, only what differs, the followers first), also right after an approval and
+  before each post. A dropped follower's leaves go in that same commit. Limit: Oxy answers only for the person asking,
+  so a former operator who never sends again keeps the seat, and keeps receiving the posts, until their next send to the
+  conversation, when Oxy is asked again.
+- **Delivery follows membership** (2026-12-15): an event reaches the active leaves of `joined` accounts only, and only a
+  `joined` member sends or reads the log. A follower who unfollows (`left`) or an admin who lost the seat (`removed`) gets
+  nothing more at once, even while their leaves wait for the elector's Remove commit; that commit alone still reaches the
+  leaves it removes.
 
 - **Who may send** (the server, which sees the submitting device and its role): admins submit commits and application
   messages; a follower submits only its own external join and resync (ADR 0003, 3.1) and application messages of at
@@ -208,11 +229,14 @@ every verified device of its admins (role `admin`) and of each approved follower
   (`AlloChannelCreateForm`, from the list's toolbar): the owner (the reader or an account they operate), name, handle
   checked as typed (`handle_taken` said on the field), about, picture, standard or private; private is offered only
   with a private-channel maker and says why otherwise.
+- **The device's conversation of a private channel** is found by the `conversationId` Allo gives members, never by the
+  group's own channel id (the handle's key it was made with, `channel:<handle>`), so the posts, the unread count and
+  the reactions show for its creator and for every follower.
 - **How a host wires the screens** (the Allo app): `AlloChannelsHost.http` with the
   Oxy session's `Authorization`; `operatedAccounts` from Oxy's `GET /accounts` with the reader first; `media` as
   Oxy services' file selector (`FileManagementScreen`, `use: .pick`, Oxy Files, public visibility: `OXY_AVATAR_PICK`
-  for a picture, images and videos for a post) handed back as `https://cloud.oxy.so/…` URLs; `privateMaker` from the
-  host's `AlloChat.createChannel` (on Android and iOS; the web gives none); `root` and `leading` for
+  for a picture, images and videos for a post) handed back as `https://cloud.oxy.so/…` URLs; `privateMaker` as
+  `alloPrivateChannelMaker(chat)` (the host's `AlloChat`, on Android and iOS; the web gives none); `root` and `leading` for
   a root destination (its shell's menu instead of Back). The SDK imports nothing of Oxy's or the host's.
 
 ## 7. Threat model additions

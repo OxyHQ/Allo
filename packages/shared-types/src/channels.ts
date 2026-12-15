@@ -141,25 +141,33 @@ export const createChannelRequestSchema = z
     description: z.string().trim().max(MAX_CHANNEL_DESCRIPTION_LENGTH).default(''),
     avatarUrl: httpsUrl.nullable().optional(),
     kind: channelKindSchema.default('standard'),
-    conversationId: conversationIdSchema.optional(),
   })
   .superRefine((v, ctx) => {
-    if (v.kind === 'private' && !v.conversationId) {
+    // A private channel and its MLS conversation are one write (`POST /v1/conversations`,
+    // kind `channel`, with `channel`), so a taken handle never leaves a group behind.
+    if (v.kind === 'private') {
       ctx.addIssue({
         code: 'custom',
-        path: ['conversationId'],
-        message: 'a private channel names its channel conversation',
-      });
-    }
-    if (v.kind === 'standard' && v.conversationId) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['conversationId'],
-        message: 'a standard channel has no conversation',
+        path: ['kind'],
+        message: 'a private channel is created with its conversation: POST /v1/conversations',
       });
     }
   });
 export type CreateChannelRequest = z.infer<typeof createChannelRequestSchema>;
+
+/**
+ * A private channel's fields, carried by the `POST /v1/conversations` that creates
+ * its `channel` conversation: the channel and the group are created together or
+ * not at all.
+ */
+export const newPrivateChannelSchema = z.object({
+  ownerAccountId: accountIdSchema,
+  handle: channelHandleSchema,
+  name: z.string().trim().min(1).max(MAX_CHANNEL_NAME_LENGTH),
+  description: z.string().trim().max(MAX_CHANNEL_DESCRIPTION_LENGTH).default(''),
+  avatarUrl: httpsUrl.nullable().optional(),
+});
+export type NewPrivateChannel = z.infer<typeof newPrivateChannelSchema>;
 
 export const updateChannelRequestSchema = z
   .object({

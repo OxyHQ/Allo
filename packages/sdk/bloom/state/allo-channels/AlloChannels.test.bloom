@@ -237,6 +237,50 @@ test("a private channel's posts come from the host's device, never from the API;
 }
 
 @MainActor
+func privateAdmin() async -> [String] {
+  let wire = ChannelsWire()
+  wire.answers["GET /v1/channels/club"] = privateJSON.replacingOccurrences(of: "\"url\":null", with: "\"url\":null,\"ownerAccountId\":\"org\",\"conversationId\":\"v9\",\"viewer\":{\"admin\":true}")
+  wire.answers["POST /v1/channels/c2/seat"] = ""
+  var said: [String] = []
+  var inGroup = false
+  wire.answers["POST /v1/channels/c2/requests/ana/approve"] = ""
+  var host = channelsHost(wire)
+  var feed = AlloPrivateChannelFeed(
+    posts: { _ in [] },
+    load: { _ in
+      said.append("synced")
+      inGroup = true
+    },
+    publish: { _, text in
+      said.append("post:" + text)
+      return true
+    },
+    react: { _, _, _ in true },
+    summary: { _ in none },
+    read: { _ in },
+  )
+  feed.held = { _ in inGroup }
+  feed.reconcile = { _ in
+    said.append("seats")
+    return true
+  }
+  host.privateFeed = feed
+  let channels = AlloChannels(host: host)
+  let club = (await channels.open("club"))!
+  // Not in the group yet: the seat Oxy grants first, then the device joins; once in, no second seat.
+  await channels.loadFeed(club)
+  await channels.loadFeed(club)
+  // Before a post, and after approving a follower, the group is written from Allo's seats.
+  let posted = await channels.publish(club, text: "hola", media: [])
+  let approved = await channels.decide(club, "ana", approve: true)
+  return [posted ? "posted" : "not posted", approved ? "approved" : "not approved"] + said + wire.asked
+}
+
+test("a private channel's admin: the seat Oxy grants before the device joins; the group written from Allo's seats before a post and on an approval") {
+  #expect(await privateAdmin() == ["posted", "approved", "synced", "synced", "seats", "post:hola", "seats", "GET /v1/channels/club", "POST /v1/channels/c2/seat", "POST /v1/channels/c2/requests/ana/approve"])
+}
+
+@MainActor
 func followerPublishes() async -> [String] {
   let wire = ChannelsWire()
   let following = channelJSON.replacingOccurrences(of: "\"following\":false", with: "\"following\":true")
@@ -267,24 +311,30 @@ func creating() async -> [String] {
   wire.taken = []
   var host = channelsHost(wire)
   var keys: [String] = []
-  host.privateMaker = AlloPrivateChannelMaker(make: { key, admins in
+  var sent: JSONValue? = none
+  host.privateMaker = AlloPrivateChannelMaker(make: { key, admins, fields in
     keys.append("\(key)|\(admins.joined(","))")
-    return "conv-1"
+    sent = fields
+    // The device's one write: a taken handle is refused with its group, else the channel comes back.
+    if fields["handle"]?.string == "taken" { return AlloPrivateChannelMade(channel: none, error: "handle_taken") }
+    return AlloPrivateChannelMade(channel: JSON.parse(privateJSON), error: none)
   })
   let secret = AlloChannels(host: host)
+  let asked = wire.asked.count
   let made2 = await secret.create(owner: "me", handle: "club", name: "Club", description: "", kind: "private")
-  let privateBody = wire.bodies["POST /v1/channels"]
+  let takenPrivate = await secret.create(owner: "me", handle: "taken", name: "Taken", description: "", kind: "private")
   return [
     plain.owners.map { $0.id }.joined(","),
     invalid.error ?? "", refused.error ?? "", made.channel?.handle ?? "", taken.error ?? "",
     standard?["handle"]?.string ?? "", standard?["name"]?.string ?? "", standard?["kind"]?.string ?? "", standard?["avatarUrl"]?.string ?? "",
     plain.yours.map { $0.handle }.joined(","),
-    made2.channel == none ? "none" : "made", keys.joined(","), privateBody?["conversationId"]?.string ?? "", privateBody?["kind"]?.string ?? "",
+    made2.channel == none ? "none" : "made", keys.joined(","), sent?["ownerAccountId"]?.string ?? "", sent?["kind"] == none ? "no kind" : "kind",
+    takenPrivate.error ?? "", "\(wire.asked.count - asked)", secret.yours.map { $0.handle }.joined(","),
   ]
 }
 
-test("creating: a handle checked first, a private channel only with the host's device, handle_taken said back") {
-  #expect(await creating() == ["me,org", "invalid_handle", "private_unavailable", "club", "handle_taken", "club", "Club", "standard", "https://cloud.oxy.so/a.png", "club", "made", "channel:club|me", "conv-1", "private"])
+test("creating: a handle checked first, a private channel only with the host's device and in one write with its group, handle_taken said back") {
+  #expect(await creating() == ["me,org", "invalid_handle", "private_unavailable", "club", "handle_taken", "club", "Club", "standard", "https://cloud.oxy.so/a.png", "club", "made", "channel:club|me,channel:taken|me", "me", "no kind", "handle_taken", "0", "club"])
 }
 
 test("AlloChannelsHost.http is built on the API URL it is given; only an absent one is Allo's") {
