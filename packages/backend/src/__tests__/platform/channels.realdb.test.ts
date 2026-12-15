@@ -4,7 +4,9 @@
  * following and its count, posts by admins only, reactions one per person,
  * imports that keep their date and repeat as the same post, edits and
  * tombstones, the public reads the web pages use, and a private channel's
- * conversation where followers only join their own devices and react.
+ * conversation where followers only join their own devices and react: made in
+ * one write with its conversation, delivered only to joined members, its admins
+ * seated and unseated by Oxy's answer.
  */
 
 import request from 'supertest';
@@ -17,7 +19,9 @@ import {
   channelSchema,
   createConversationResponseSchema,
 } from '@allo/shared-types';
+import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import * as schema from '../../db/schema';
 import type { ChannelAuthority } from '../../services/channels/channelAuthority';
 import { AlloHttpError } from '../../utils/httpErrors';
 import {
@@ -369,26 +373,61 @@ describe('the public reads', () => {
 });
 
 describe('a private channel', () => {
-  async function privateChannel() {
-    const owner = await TestInstance.register(h.app, accountId('powner'));
-    const conversation = await owner.signed('post', '/v1/conversations', {
+  async function privateChannel(owner?: TestInstance) {
+    const admin = owner ?? (await TestInstance.register(h.app, accountId('powner')));
+    const created = await admin.signed('post', '/v1/conversations', {
       kind: 'channel',
       mlsGroupId: mlsGroupId(),
       memberAccountIds: [],
       idempotencyKey: `create-${Date.now()}-${Math.random()}`,
-    });
-    expect(conversation.status).toBe(201);
-    const conversationId = expectParses(createConversationResponseSchema, conversation.body)
-      .conversation.id;
-    const created = await as(owner.accountId).post('/v1/channels', {
-      ownerAccountId: owner.accountId,
-      handle: handle(),
-      name: 'Inner circle',
-      kind: 'private',
-      conversationId,
+      channel: { ownerAccountId: admin.accountId, handle: handle(), name: 'Inner circle' },
     });
     expect(created.status).toBe(201);
-    return { owner, conversationId, channel: expectParses(channelResponse, created.body).channel };
+    const body = expectParses(createConversationResponseSchema, created.body);
+    if (!body.channel) throw new Error('the creation answered no channel');
+    return { owner: admin, conversationId: body.conversation.id, channel: body.channel };
+  }
+
+  const nextKey = () => `k-${Math.random()}`;
+  const message = (epoch: number, payload = base64('post')) => ({
+    idempotencyKey: nextKey(),
+    kind: 'app_message',
+    epoch,
+    payload,
+  });
+  /** The device joins the conversation by external commit at `epoch` (its account must be a joined member). */
+  const externalJoin = (device: TestInstance, conversationId: string, epoch: number) =>
+    device.signed('post', `/v1/conversations/${conversationId}/events`, {
+      idempotencyKey: nextKey(),
+      kind: 'mls_commit',
+      epoch,
+      payload: base64('external'),
+      commit: {
+        kind: 'external',
+        newEpoch: epoch + 1,
+        addedLeaves: [{ instanceId: device.id, accountId: device.accountId }],
+        removedLeaves: [],
+        groupInfo: base64('gi'),
+      },
+    });
+  async function recipientsOf(eventId: string): Promise<string[]> {
+    const rows = await h.db
+      .select()
+      .from(schema.instanceDeliveries)
+      .where(eq(schema.instanceDeliveries.eventId, eventId));
+    return rows.map((row) => row.instanceId).sort();
+  }
+  async function memberOf(conversationId: string, account: string) {
+    const [row] = await h.db
+      .select()
+      .from(schema.conversationMembers)
+      .where(
+        and(
+          eq(schema.conversationMembers.conversationId, conversationId),
+          eq(schema.conversationMembers.accountId, account),
+        ),
+      );
+    return row ? { role: row.role, state: row.state } : null;
   }
 
   it('is never on the web nor in Discover; following is a request an admin approves', async () => {
@@ -516,21 +555,215 @@ describe('a private channel', () => {
     expect((await commit(group.body.conversation.id)).status).toBe(413);
   });
 
-  it('a private channel names a channel conversation its creator administers', async () => {
-    const me = await TestInstance.register(h.app, accountId('pnot'));
-    const group = await me.signed('post', '/v1/conversations', {
-      kind: 'group',
-      mlsGroupId: mlsGroupId(),
+  it('is made in one write with its conversation: a taken handle leaves no group behind', async () => {
+    const { channel } = await privateChannel();
+    const me = await TestInstance.register(h.app, accountId('ptaken'));
+    const groupId = mlsGroupId();
+    const taken = await me.signed('post', '/v1/conversations', {
+      kind: 'channel',
+      mlsGroupId: groupId,
       memberAccountIds: [],
-      idempotencyKey: `g-${Math.random()}`,
+      idempotencyKey: nextKey(),
+      channel: { ownerAccountId: me.accountId, handle: channel.handle, name: 'Copy' },
     });
-    const refused = await as(me.accountId).post('/v1/channels', {
+    expect(taken.status).toBe(409);
+    expect(taken.body.error.code).toBe('handle_taken');
+    const orphans = await h.db
+      .select()
+      .from(schema.conversations)
+      .where(eq(schema.conversations.mlsGroupId, groupId));
+    expect(orphans).toEqual([]);
+
+    // The same group with a free handle is made, and asking again answers the same channel.
+    const free = handle();
+    const body = {
+      kind: 'channel',
+      mlsGroupId: groupId,
+      memberAccountIds: [],
+      idempotencyKey: nextKey(),
+      channel: { ownerAccountId: me.accountId, handle: free, name: 'Mine' },
+    };
+    const made = await me.signed('post', '/v1/conversations', body);
+    expect(made.status).toBe(201);
+    const again = await me.signed('post', '/v1/conversations', {
+      ...body,
+      idempotencyKey: nextKey(),
+    });
+    expect(again.status).toBe(200);
+    expect(again.body.channel.id).toBe(made.body.channel.id);
+    expect(made.body.channel).toMatchObject({ handle: free, kind: 'private' });
+  });
+
+  it('refuses a private channel without its conversation, and a channel conversation without its channel', async () => {
+    const me = await TestInstance.register(h.app, accountId('pnot'));
+    const alone = await as(me.accountId).post('/v1/channels', {
       ownerAccountId: me.accountId,
       handle: handle(),
       name: 'Nope',
       kind: 'private',
-      conversationId: group.body.conversation.id,
     });
-    expect(refused.status).toBe(400);
+    expect(alone.status).toBe(400);
+    const bare = await me.signed('post', '/v1/conversations', {
+      kind: 'channel',
+      mlsGroupId: mlsGroupId(),
+      memberAccountIds: [],
+      idempotencyKey: nextKey(),
+    });
+    expect(bare.status).toBe(400);
+    // Nor for an account the creator does not operate.
+    const other = await me.signed('post', '/v1/conversations', {
+      kind: 'channel',
+      mlsGroupId: mlsGroupId(),
+      memberAccountIds: [],
+      idempotencyKey: nextKey(),
+      channel: { ownerAccountId: accountId('someone'), handle: handle(), name: 'Theirs' },
+    });
+    expect(other.status).toBe(403);
+  });
+
+  it('a follower who unfollows gets nothing more, and cannot read the log', async () => {
+    const { owner, channel, conversationId } = await privateChannel();
+    const reader = await TestInstance.register(h.app, accountId('pleaver'));
+    await as(reader.accountId).post(`/v1/channels/${channel.id}/follow`);
+    await as(owner.accountId).post(
+      `/v1/channels/${channel.id}/requests/${reader.accountId}/approve`,
+    );
+    expect((await externalJoin(reader, conversationId, 0)).status).toBe(200);
+
+    const before = await owner.signed(
+      'post',
+      `/v1/conversations/${conversationId}/events`,
+      message(1),
+    );
+    expect(before.status).toBe(200);
+    expect(await recipientsOf(before.body.event.id)).toEqual([reader.id]);
+
+    h.realtime.reset();
+    expect((await as(reader.accountId).delete(`/v1/channels/${channel.id}/follow`)).status).toBe(
+      200,
+    );
+    // The admins' devices are woken to drop the follower from the group, removing their leaves (engine rule 7).
+    expect(h.realtime.nudges.some((n) => n.instanceIds.includes(owner.id))).toBe(true);
+    expect(await memberOf(conversationId, reader.accountId)).toEqual({
+      role: 'member',
+      state: 'left',
+    });
+    // Its leaf is still in the group until an admin device's elector removes it; the posts stop now.
+    const after = await owner.signed(
+      'post',
+      `/v1/conversations/${conversationId}/events`,
+      message(1),
+    );
+    expect(after.status).toBe(200);
+    expect(await recipientsOf(after.body.event.id)).toEqual([]);
+    expect(
+      (await reader.signed('get', `/v1/conversations/${conversationId}/events?after=0`)).status,
+    ).toBe(404);
+
+    // The elector's Remove still reaches the leaf it removes, so the device learns it is out.
+    const removal = await owner.signed('post', `/v1/conversations/${conversationId}/events`, {
+      idempotencyKey: nextKey(),
+      kind: 'mls_commit',
+      epoch: 1,
+      payload: base64('remove'),
+      commit: {
+        newEpoch: 2,
+        groupInfo: base64('gi-2'),
+        addedLeaves: [],
+        removedLeaves: [reader.id],
+      },
+    });
+    expect(removal.status).toBe(200);
+    expect(await recipientsOf(removal.body.event.id)).toEqual([reader.id]);
+  });
+
+  it("its admins are the owner account's operators as Oxy says now: a seat taken, then given up", async () => {
+    const org = accountId('porg');
+    const creator = await TestInstance.register(h.app, accountId('pcreator'));
+    operators.set(org, new Set([creator.accountId]));
+    const created = await creator.signed('post', '/v1/conversations', {
+      kind: 'channel',
+      mlsGroupId: mlsGroupId(),
+      memberAccountIds: [],
+      idempotencyKey: nextKey(),
+      channel: { ownerAccountId: org, handle: handle(), name: 'Org inner circle' },
+    });
+    expect(created.status).toBe(201);
+    const conversationId = created.body.conversation.id as string;
+    const channelId = created.body.channel.id as string;
+
+    // Someone Oxy does not name gets no seat; once Oxy names them, they take it and their device joins.
+    const colleague = await TestInstance.register(h.app, accountId('pcolleague'));
+    expect((await as(colleague.accountId).post(`/v1/channels/${channelId}/seat`)).status).toBe(403);
+    operators.get(org)?.add(colleague.accountId);
+    h.realtime.reset();
+    expect((await as(colleague.accountId).post(`/v1/channels/${channelId}/seat`)).status).toBe(204);
+    // The seated admins' devices are woken to write the new admin into the group (engine rule 7).
+    expect(
+      h.realtime.nudges.some(
+        (n) => n.instanceIds.includes(creator.id) && n.event.conversationId === conversationId,
+      ),
+    ).toBe(true);
+    expect(await memberOf(conversationId, colleague.accountId)).toEqual({
+      role: 'admin',
+      state: 'joined',
+    });
+    expect((await externalJoin(colleague, conversationId, 0)).status).toBe(200);
+    const post = Buffer.alloc(CHANNEL_FOLLOWER_MAX_PAYLOAD_BASE64).toString('base64');
+    expect(
+      (
+        await colleague.signed(
+          'post',
+          `/v1/conversations/${conversationId}/events`,
+          message(1, post),
+        )
+      ).status,
+    ).toBe(200);
+
+    // Oxy stops naming them: their next send gives the seat up first and is refused; nothing more reaches them.
+    operators.get(org)?.delete(colleague.accountId);
+    const refused = await colleague.signed(
+      'post',
+      `/v1/conversations/${conversationId}/events`,
+      message(1, post),
+    );
+    expect(refused.status).toBe(403);
+    expect(await memberOf(conversationId, colleague.accountId)).toEqual({
+      role: 'admin',
+      state: 'removed',
+    });
+    const next = await creator.signed(
+      'post',
+      `/v1/conversations/${conversationId}/events`,
+      message(1),
+    );
+    expect(await recipientsOf(next.body.event.id)).toEqual([]);
+
+    // A former admin who follows keeps following as a member: reactions only.
+    const follower = await TestInstance.register(h.app, accountId('pboth'));
+    operators.get(org)?.add(follower.accountId);
+    await as(follower.accountId).post(`/v1/channels/${channelId}/seat`);
+    expect((await externalJoin(follower, conversationId, 1)).status).toBe(200);
+    await as(follower.accountId).post(`/v1/channels/${channelId}/follow`);
+    await as(creator.accountId).post(
+      `/v1/channels/${channelId}/requests/${follower.accountId}/approve`,
+    );
+    operators.get(org)?.delete(follower.accountId);
+    const big = await follower.signed(
+      'post',
+      `/v1/conversations/${conversationId}/events`,
+      message(2, post),
+    );
+    expect(big.status).toBe(403);
+    expect(await memberOf(conversationId, follower.accountId)).toEqual({
+      role: 'member',
+      state: 'joined',
+    });
+  });
+
+  it('an Oxy that cannot answer refuses an admin seat with 503, never seats', async () => {
+    const { channel } = await privateChannel();
+    oxyDown = true;
+    expect((await as(accountId('pdown')).post(`/v1/channels/${channel.id}/seat`)).status).toBe(503);
   });
 });

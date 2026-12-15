@@ -262,22 +262,16 @@ describe('a new standard post is pushed to followers', () => {
 describe('a private channel a follower muted', () => {
   it("is quiet for that follower only, so the delivery worker sends them no 'New message' push", async () => {
     const owner = await TestInstance.register(h.app, accountId('powner'));
-    const conversation = await owner.signed('post', '/v1/conversations', {
+    // The channel and its conversation are one write (ADR 0004, 5).
+    const created = await owner.signed('post', '/v1/conversations', {
       kind: 'channel',
       mlsGroupId: mlsGroupId(),
       memberAccountIds: [],
       idempotencyKey: `create-${Date.now()}-${Math.random()}`,
-    });
-    expect(conversation.status).toBe(201);
-    const conversationId = conversation.body.conversation.id as string;
-    const created = await as(owner.accountId).post('/v1/channels', {
-      ownerAccountId: owner.accountId,
-      handle: handle(),
-      name: 'Inner circle',
-      kind: 'private',
-      conversationId,
+      channel: { ownerAccountId: owner.accountId, handle: handle(), name: 'Inner circle' },
     });
     expect(created.status).toBe(201);
+    const conversationId = created.body.conversation.id as string;
     const channelId = created.body.channel.id as string;
     const quiet = accountId('pquiet');
     const loud = accountId('ploud');

@@ -280,6 +280,11 @@ public struct AlloPrivateChannelFeed {
   public let summary: (AlloChannel) -> AlloPrivateChannelSummary?
   /// The reader opened it: nothing unread.
   public let read: (AlloChannel) -> Void
+  /// This device is in the channel's group.
+  public var held: (AlloChannel) -> Bool = { _ in true }
+  /// An admin's device writes Allo's seats (its admins, its approved followers) into the group when they differ; false when it
+  /// could not.
+  public var reconcile: (AlloChannel) async -> Bool = { _ in true }
 
   public init(
     posts: (AlloChannel) -> [AlloChannelPost],
@@ -338,13 +343,25 @@ public struct AlloChannelRequest: Equatable, Identifiable {
   public var requestedAt: Double = 0.0
 }
 
-/// The host's device of the reader's chats, as creating a private channel needs it: `make` creates the channel's MLS
-/// conversation (AlloChat's `createChannel`, with `key` in its GroupContext and `admins` its first admins) and answers its id,
-/// none when it could not.
-public struct AlloPrivateChannelMaker {
-  public let make: (String, [String]) async -> String?
+/// What the host's device answered for a new private channel: the channel as Allo made it, or why not (`handle_taken`,
+/// `private_unavailable`, or another code).
+public struct AlloPrivateChannelMade {
+  public let channel: JSONValue?
+  public let error: String?
 
-  public init(make: (String, [String]) async -> String?) { self.make = make }
+  public init(channel: JSONValue?, error: String?) {
+    self.channel = channel
+    self.error = error
+  }
+}
+
+/// The host's device of the reader's chats, as creating a private channel needs it: `make` creates the channel's MLS
+/// conversation and the channel itself in one write (AlloChat's `createChannel`: `key` in its GroupContext, `admins` its first
+/// admins, the channel's fields with the group's creation), so a taken handle leaves no group behind.
+public struct AlloPrivateChannelMaker {
+  public let make: (String, [String], JSONValue) async -> AlloPrivateChannelMade
+
+  public init(make: (String, [String], JSONValue) async -> AlloPrivateChannelMade) { self.make = make }
 }
 
 /// What creating a channel did: the channel, or why not (`invalid_handle`, `handle_taken`, `private_unavailable`, or the
@@ -625,7 +642,12 @@ public final class AlloChannels {
   /// The channel's newest posts (a private channel's from the host's device).
   public func loadFeed(_ channel: AlloChannel) async {
     if channel.isPrivate {
-      if canRead(channel), let source = host.privateFeed { await source.load(channel) }
+      guard canRead(channel), let source = host.privateFeed else { return }
+      // An operator Oxy names takes their admin seat in the conversation first, so their device can join it (ADR 0004 §1).
+      if channel.viewer.admin && !source.held(channel) {
+        let _ = await call("POST", "/v1/channels/\(percentEncoded(channel.id))/seat")
+      }
+      await source.load(channel)
       return
     }
     var held = feedOf(channel)
@@ -768,6 +790,8 @@ public final class AlloChannels {
     if !channel.viewer.admin { return false }
     if channel.isPrivate {
       guard let source = host.privateFeed else { return false }
+      // The group says Allo's seats first (an admin Oxy no longer names is out, a new one in).
+      let _ = await source.reconcile(channel)
       return await source.publish(channel, words)
     }
     let (status, body) = await call("POST", "/v1/channels/\(percentEncoded(channel.id))/posts", body: alloChannelDraftJSON(words, media))
@@ -888,13 +912,17 @@ public final class AlloChannels {
     }
   }
 
-  /// Approves a request (the person follows, and their devices join the channel's group by themselves) or declines it.
+  /// Approves a request (the person follows; this admin's device writes them into the channel's group, engine rule 7, and their
+  /// devices join it by themselves) or declines it.
   public func decide(_ channel: AlloChannel, _ accountId: String, approve: Bool) async -> Bool {
     let verb = approve ? "approve" : "decline"
     let (status, body) = await call("POST", "/v1/channels/\(percentEncoded(channel.id))/requests/\(percentEncoded(accountId))/\(verb)")
     if !ok(status) {
       failed(body)
       return false
+    }
+    if approve, channel.isPrivate, let source = host.privateFeed {
+      let _ = await source.reconcile(channel)
     }
     requests[channel.id] = (requests[channel.id] ?? []).filter { $0.id != accountId }
     if approve {
@@ -905,8 +933,8 @@ public final class AlloChannels {
     return true
   }
 
-  /// Creates a channel of `owner` (the reader or an account they operate). A private one first gets its end-to-end
-  /// conversation from the host's device (`privateMaker`), keyed by its handle, the reader its first admin.
+  /// Creates a channel of `owner` (the reader or an account they operate). A private one is made by the host's device
+  /// (`privateMaker`) with its end-to-end conversation in one write, keyed by its handle, the reader its first admin.
   public func create(owner: String, handle: String, name: String, description: String, avatarUrl: String? = none, kind: String = "standard") async -> AlloChannelCreated {
     let key = handle.trimmed().lowercased()
     guard alloChannelHandleValid(key) else { return AlloChannelCreated(error: "invalid_handle") }
@@ -915,14 +943,18 @@ public final class AlloChannels {
       "handle": JSONValue.encode(key),
       "name": JSONValue.encode(name.trimmed()),
       "description": JSONValue.encode(description.trimmed()),
-      "kind": JSONValue.encode(kind == "private" ? "private" : "standard"),
     ]
     if let avatar = avatarUrl { fields["avatarUrl"] = JSONValue.encode(avatar) }
     if kind == "private" {
+      // The channel and its end-to-end conversation, one write from the host's device: nothing is left when it fails.
       guard let maker = host.privateMaker, let reader = host.readerId else { return AlloChannelCreated(error: "private_unavailable") }
-      guard let conversation = await maker.make("channel:\(key)", [reader]) else { return AlloChannelCreated(error: "private_unavailable") }
-      fields["conversationId"] = JSONValue.encode(conversation)
+      let answer = await maker.make("channel:\(key)", [reader], jsonObject(fields))
+      guard let made = alloChannel(answer.channel) else { return AlloChannelCreated(error: answer.error ?? "failed") }
+      keep(made)
+      yours = [made] + yours.filter { $0.id != made.id }
+      return AlloChannelCreated(channel: made)
     }
+    fields["kind"] = JSONValue.encode("standard")
     let (status, reply) = await call("POST", "/v1/channels", body: jsonObject(fields))
     guard ok(status), let made = alloChannel(alloChannelUnwrap(reply, "channel")) else {
       failed(reply)

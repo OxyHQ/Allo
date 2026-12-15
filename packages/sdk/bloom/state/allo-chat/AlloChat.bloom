@@ -150,7 +150,6 @@ func alloHTTPSend(_ base: HTTPClient, _ request: AlloRequest) async -> AlloReply
   }
 }
 
-/// One conversation this device is in.
 /// Who came into or left a conversation, as its group says (a commit's accounts; ADR 0003 3.1, the ghost-joiner rule): the
 /// server's word is never what a conversation's members are.
 public struct AlloMembershipChange: Equatable {
@@ -161,6 +160,42 @@ public struct AlloMembershipChange: Equatable {
   public let at: Double
 }
 
+/// A private channel made by this device (`createChannel`): its conversation here, and the channel as Allo answered it.
+public struct AlloPrivateChannelCreated {
+  public let conversation: AlloConversation
+  public let channel: JSONValue
+}
+
+/// A private channel's seats as Allo holds them (`GET /v1/conversations/:id`'s members): its admins (joined `owner` and
+/// `admin`) and its approved followers (joined `member`s), each sorted and without repeats.
+public struct AlloChannelSeats: Equatable {
+  public let admins: [String]
+  public let members: [String]
+}
+
+/// The seats of a conversation summary.
+public func alloChannelSeats(_ summary: JSONValue?) -> AlloChannelSeats {
+  var admins: [String] = []
+  var members: [String] = []
+  for member in summary?["members"]?.array ?? [] {
+    guard let id = member["accountId"]?.string, member["state"]?.string == "joined" else { continue }
+    let role = member["role"]?.string ?? ""
+    if role == "owner" || role == "admin" {
+      if !admins.contains(id) { admins.append(id) }
+    } else if !members.contains(id) {
+      members.append(id)
+    }
+  }
+  return AlloChannelSeats(admins: admins.sorted(), members: members.filter { !admins.contains($0) }.sorted())
+}
+
+/// What `makeChannel` did: the channel as Allo answered it, or why not (Allo's code, `handle_taken`; the engine's; `unavailable`).
+public struct AlloPrivateChannelOutcome {
+  public let channel: JSONValue?
+  public let error: String?
+}
+
+/// One conversation this device is in.
 public struct AlloConversation: Codable, Equatable, Identifiable {
   public let id: String
   /// The MLS group (`mlsGroupId`).
@@ -1404,22 +1439,25 @@ public final class AlloChat {
 
   // MARK: Private channels (ADR 0004, 5)
 
-  /// The private channel `channelId`'s conversation, made by this device (its account one of `admins`): every verified
-  /// device of the admins is added, followers join later by themselves. The conversation's id goes into
-  /// `POST /v1/channels` (`conversationId`); thrown codes are Allo's or the engine's (`forbidden` for a non-admin).
-  public func createChannel(_ channelId: String, admins: [String]) async throws -> AlloConversation {
+  /// The private channel `channelId`'s conversation and the channel itself, one write (ADR 0004, 5): `channel` is the channel's
+  /// fields (`ownerAccountId`, `handle`, `name`, `description`, `avatarUrl`) and travels with the group's creation, so a taken
+  /// handle refuses both and no group is left behind. Made by this device (its account one of `admins`): every verified device of
+  /// the admins is added, the other admins and the followers join later by themselves. Thrown codes are Allo's (`handle_taken`)
+  /// or the engine's (`forbidden` for a non-admin).
+  public func createChannel(_ channelId: String, admins: [String], channel: JSONValue) async throws -> AlloPrivateChannelCreated {
     if !(await self.start()) {
       throw AlloStepError(code: "unavailable")
     }
-    return try await self.exclusive { try await self.createChannelNow(channelId, admins: admins) }
+    return try await self.exclusive { try await self.createChannelNow(channelId, admins: admins, channel: channel) }
   }
 
-  func createChannelNow(_ channelId: String, admins: [String]) async throws -> AlloConversation {
+  func createChannelNow(_ channelId: String, admins: [String], channel: JSONValue) async throws -> AlloPrivateChannelCreated {
     guard let engine = self.engine else {
       throw AlloStepError(code: "not_started")
     }
-    if let held = self.record.conversations.first(where: { $0.channelId == channelId }) {
-      return held
+    // A channel of that handle made from this device already: the handle is taken.
+    if self.record.conversations.contains(where: { $0.channelId == channelId }) {
+      throw AlloStepError(code: "handle_taken")
     }
     try await self.trustEpoch()
     var instances: [String] = []
@@ -1438,14 +1476,16 @@ public final class AlloChat {
     }
     let prepared = try await engine.prepareChannel(channelId: channelId, admins: admins, claimed: claimed)
     try await self.save()
+    var request = prepared.request.object ?? [:]
+    request["channel"] = channel
     var created: JSONValue = JSONValue.null
     do {
-      created = try await self.signed("POST", "/v1/conversations", body: prepared.request)
+      created = try await self.signed("POST", "/v1/conversations", body: jsonObject(request))
     } catch let failure as AlloStepError {
       try? await engine.deleteGroup(prepared.groupId)
       throw failure
     }
-    guard let id = created["conversation"]?["id"]?.string else {
+    guard let id = created["conversation"]?["id"]?.string, let made = created["channel"] else {
       throw AlloStepError(code: "invalid_answer")
     }
     if prepared.request["initialCommit"] != none {
@@ -1457,7 +1497,21 @@ public final class AlloChat {
     let conversation = AlloConversation(id: id, groupId: prepared.groupId, peer: "", channelId: channelId)
     self.keep(conversation)
     try await self.save()
-    return conversation
+    return AlloPrivateChannelCreated(conversation: conversation, channel: made)
+  }
+
+  /// `createChannel`, its failure said as a code rather than thrown (the device started first).
+  public func makeChannel(_ channelId: String, admins: [String], channel: JSONValue) async -> AlloPrivateChannelOutcome {
+    do {
+      let made = try await self.createChannel(channelId, admins: admins, channel: channel)
+      return AlloPrivateChannelOutcome(channel: made.channel, error: none)
+    } catch let failure as AlloStepError {
+      return AlloPrivateChannelOutcome(channel: none, error: failure.code)
+    } catch let failure as MlsEngineError {
+      return AlloPrivateChannelOutcome(channel: none, error: failure.code)
+    } catch {
+      return AlloPrivateChannelOutcome(channel: none, error: "failed")
+    }
   }
 
   /// A private channel whose follow request was approved: this device joins its conversation by external commit (its
@@ -1541,9 +1595,14 @@ public final class AlloChat {
     self.record.reactions.first(where: { $0.conversationId == conversationId && $0.messageId == messageId && $0.account == self.host.accountId })?.key
   }
 
-  /// The private channel `channelId`'s conversation, when this device is in it.
+  /// The private channel `channelId`'s conversation (the id its group carries), when this device is in it.
   public func channelConversation(_ channelId: String) -> AlloConversation? {
     self.record.conversations.first(where: { $0.channelId == channelId && !channelId.isEmpty })
+  }
+
+  /// A private channel's conversation by its id (Allo's `conversationId`, given to members), when this device is in it.
+  public func channelConversation(id conversationId: String) -> AlloConversation? {
+    self.record.conversations.first(where: { $0.id == conversationId && !$0.channelId.isEmpty })
   }
 
   /// The admins (accounts) a private channel's group names, and whether this account is one; none when it is not held.
@@ -1565,6 +1624,44 @@ public final class AlloChat {
   /// differ from what it names: true when the group says so afterwards.
   public func syncChannelAdmins(_ conversationId: String, admins: [String]) async -> Bool {
     (try? await self.exclusive { await self.syncChannelAdminsNow(conversationId, admins: admins) }) ?? false
+  }
+
+  /// An admin's device writes a private channel's group from Allo's seats (`alloChannelSeats` of the conversation): its
+  /// approved followers (engine rule 7: their devices may join, a dropped account's leaves go in the same commit) and its
+  /// admins (each confirmed with Oxy when seated, and again before their every send). Only what differs is committed, the
+  /// followers first, while this device is surely an admin. True when the group says what Allo does afterwards, or when this
+  /// device is no admin of it (nothing for it to write).
+  public func reconcileChannel(_ conversationId: String) async -> Bool {
+    (try? await self.exclusive { await self.reconcileChannelNow(conversationId) }) ?? false
+  }
+
+  func reconcileChannelNow(_ conversationId: String) async -> Bool {
+    guard let engine = self.engine else {
+      return false
+    }
+    guard let conversation = self.record.conversations.first(where: { $0.id == conversationId && !$0.channelId.isEmpty }) else {
+      return false
+    }
+    do {
+      guard let held = try await engine.channelInfo(conversation.groupId) else {
+        return false
+      }
+      if !held.admin {
+        return true
+      }
+      let summary = try await self.signed("GET", "/v1/conversations/\(percentEncoded(conversationId))")
+      let seats = alloChannelSeats(summary["conversation"])
+      if seats.admins.isEmpty {
+        return false
+      }
+      // The followers first, while this device is surely an admin; then the admins.
+      if !(await self.syncChannelMembersNow(conversationId, members: seats.members)) {
+        return false
+      }
+      return await self.syncChannelAdminsNow(conversationId, admins: seats.admins)
+    } catch {
+      return false
+    }
   }
 
   func syncChannelAdminsNow(_ conversationId: String, admins: [String]) async -> Bool {
@@ -2033,7 +2130,15 @@ public final class AlloChat {
     let socket = SocketIOClient.shared(self.host.apiURL)
     socket.auth = { await self.socketAuth() }
     let stops = [
-      socket.on("sync.nudge", namespace: "/v1") { _ in Task.run { _ in await self.sync() } },
+      socket.on("sync.nudge", namespace: "/v1") { data in
+        Task.run { _ in
+          await self.sync()
+          // A private channel's seats changed (a follower approved or gone, an admin seated or not): an admin's device writes them.
+          if let id = data["conversationId"]?.string, self.record.conversations.contains(where: { $0.id == id && !$0.channelId.isEmpty }) {
+            let _ = await self.reconcileChannel(id)
+          }
+        }
+      },
       // Someone this device waited for has a device in the log now: deliver what waits for them.
       socket.on("pending.ready", namespace: "/v1") { _ in Task.run { _ in await self.deliverPending() } },
       socket.on("keypackages.low", namespace: "/v1") { _ in Task.run { _ in await self.topUpKeyPackages() } },

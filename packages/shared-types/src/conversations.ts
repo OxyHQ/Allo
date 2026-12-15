@@ -13,6 +13,7 @@ import {
   isoDateSchema,
   nonNegativeIntSchema,
 } from './common';
+import { channelSchema, newPrivateChannelSchema } from './channels';
 import { submitEventRequestSchema } from './events';
 
 /** `channel`: a private channel's MLS group (ADR 0004, 5): admins send, followers only react. */
@@ -94,8 +95,26 @@ export const createConversationRequestSchema = z
     idempotencyKey: idempotencyKeySchema,
     initialCommit: submitEventRequestSchema.optional(),
     teamOperationId: z.string().min(1).max(200).optional(),
+    /** A `channel` conversation's private channel (ADR 0004, 5), created in the same write. */
+    channel: newPrivateChannelSchema.optional(),
   })
   .superRefine((v, ctx) => {
+    if ((v.kind === 'channel') !== (v.channel !== undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['channel'],
+        message: 'a channel conversation, and only one, carries its channel',
+      });
+    }
+    // Its admins are the owner account's operators, each taking a seat when Oxy says so
+    // (`POST /v1/channels/:id/seat`); its creation names nobody else.
+    if (v.kind === 'channel' && v.memberAccountIds.length > 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['memberAccountIds'],
+        message: 'a channel conversation names no other account at creation',
+      });
+    }
     if (v.kind === 'dm' && v.memberAccountIds.length !== 1) {
       ctx.addIssue({
         code: 'custom',
@@ -133,6 +152,8 @@ export const createConversationResponseSchema = z.object({
   conversation: conversationSummarySchema,
   /** `false` when a DM already existed for the pair and that one was returned. */
   created: z.boolean(),
+  /** A `channel` conversation's private channel. */
+  channel: channelSchema.optional(),
 });
 export type CreateConversationResponse = z.infer<typeof createConversationResponseSchema>;
 

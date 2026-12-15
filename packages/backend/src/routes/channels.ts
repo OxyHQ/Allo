@@ -197,6 +197,15 @@ export function createChannelRoutes(deps: ChannelRouteDeps = {}): Router {
     );
   }
 
+  // An operator of the owner account takes their admin seat in a private channel's conversation (ADR 0004 §1).
+  router.post(
+    '/channels/:id/seat',
+    asyncRoute(async (req, res) => {
+      await channels.takeAdminSeat(callerOf(req), id(req), opts);
+      res.status(204).end();
+    }),
+  );
+
   router.get(
     '/channels/:id/posts',
     asyncRoute(async (req, res) => {

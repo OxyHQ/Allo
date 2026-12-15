@@ -78,6 +78,19 @@ export async function findChannelByHandle(
   return row ?? null;
 }
 
+/** The private channel whose MLS conversation is `conversationId`, if any. */
+export async function findChannelByConversationId(
+  conversationId: string,
+  db: AlloDatabaseOrTransaction,
+): Promise<ChannelRow | null> {
+  const [row] = await db
+    .select()
+    .from(channels)
+    .where(eq(channels.conversationId, conversationId))
+    .limit(1);
+  return row ?? null;
+}
+
 export async function lockChannel(
   id: string,
   db: AlloDatabaseOrTransaction,

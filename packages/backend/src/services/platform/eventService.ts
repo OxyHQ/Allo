@@ -76,8 +76,10 @@ export async function listConversationEvents(
   const db = deps.db ?? getDb();
   const { participants, page } = await db.transaction(
     async (tx) => {
+      // Only a joined member reads the log: an account that left or was removed
+      // (a private channel's follower who unfollowed) reads nothing more.
       const member = await findMember(conversationId, caller.accountId, tx);
-      if (!member) throw notFound('Conversation not found');
+      if (member?.state !== 'joined') throw notFound('Conversation not found');
       const participants = await transcriptParticipants([conversationId], tx);
       const page = await listEvents(conversationId, query.after, query.limit, tx);
       return { participants, page };

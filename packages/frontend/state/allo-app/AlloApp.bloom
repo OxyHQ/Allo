@@ -151,13 +151,10 @@ public final class AlloApp {
       if let chat = self.chat() {
         host.privateFeed = alloPrivateChannelFeed(chat)
       }
-      // Private channels are groups of this device's chats (ADR 0004, 5): made on Android and iOS, where the device is the phone's.
-      if ALLO_DEVICE_PLATFORM != "web" {
-        host.privateMaker = AlloPrivateChannelMaker(make: { channelId, admins in
-          guard let chat = await self.chat() else { return none }
-          if !(await chat.start()) { return none }
-          return (try? await chat.createChannel(channelId, admins: admins))?.id
-        })
+      // Private channels are groups of this device's chats (ADR 0004, 5): made on Android and iOS, where the device is the phone's,
+      // each with its group in one write.
+      if ALLO_DEVICE_PLATFORM != "web", let chat = self.chat() {
+        host.privateMaker = alloPrivateChannelMaker(chat)
       }
     }
     let made = AlloChannels(host: host)

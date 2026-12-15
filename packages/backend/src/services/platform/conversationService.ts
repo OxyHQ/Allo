@@ -148,6 +148,11 @@ export async function createConversation(
     managed?: ManagedTeamAuthorization;
     /** The chat-settings reads (`chatAcceptance.ts`), replaced in tests. */
     acceptance?: ChatAcceptanceReads;
+    /**
+     * More of the same write, run in the creating transaction once the conversation exists (a private channel's row,
+     * ADR 0004, 5): a throw undoes the conversation too. Not run when an existing conversation is answered.
+     */
+    within?: (tx: AlloTransaction, conversationId: string) => Promise<void>;
   } = {},
 ): Promise<CreateConversationResult> {
   const db = deps.db ?? getDb();
@@ -252,13 +257,14 @@ export async function createConversation(
         },
         tx,
       );
+      // A channel's creation names nobody else (the schema refuses it): its other admins take their seats when Oxy says
+      // they operate the owner account, and followers come approved (ADR 0004, 5).
       for (const accountId of request.memberAccountIds) {
-        // A channel's creation names its other admins (ADR 0004, 5); followers come later, approved.
         await upsertJoinedMember(
           {
             conversationId: row.id,
             accountId,
-            role: request.kind === 'channel' ? 'admin' : 'member',
+            role: 'member',
             addedByAccountId: caller.accountId,
             inbox: request.kind === 'dm' ? recipientInbox : 'accepted',
           },
@@ -286,6 +292,7 @@ export async function createConversation(
         );
         nudges = appended.recipients;
       }
+      if (deps.within) await deps.within(tx, row.id);
       return row.id;
     });
   } catch (error: unknown) {
