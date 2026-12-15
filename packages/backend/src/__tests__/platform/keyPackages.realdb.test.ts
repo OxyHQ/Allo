@@ -144,8 +144,6 @@ describe('POST /v1/key-packages/claim', () => {
     });
     const target = await TestInstance.register(h.app, accountId());
     const own = await TestInstance.register(h.app, claimer.accountId, { platform: 'android' });
-    await claimer.approve(claimerSecond);
-    await claimer.approve(own);
     await target.stockKeyPackages(KEY_PACKAGE_CLAIMS_PER_DEVICE_PER_DAY + 2);
     await own.stockKeyPackages(KEY_PACKAGE_CLAIMS_PER_DEVICE_PER_DAY + 2);
     for (let i = 0; i < KEY_PACKAGE_CLAIMS_PER_DEVICE_PER_DAY; i++) {
