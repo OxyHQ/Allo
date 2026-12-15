@@ -65,16 +65,6 @@ that way. Every non-2xx answer on `/v1` is `{ error: { code, message, details? }
 
 ## Account-side routes: `/api`
 
-### People directory
-
-`GET /api/directory/*` answers the five Oxy lookups the app makes, so the app
-draws a person through this backend rather than by calling Oxy itself:
-profile by username, user by id, users by ids, profile search, asset URL.
-Every answer is a `DirectoryUser` projection (id, handle, display name,
-avatar, bio) rather than the Oxy `User`, which carries email, phone, address
-and birthday. The [backend README](https://github.com/OxyHQ/Allo/blob/main/packages/backend/README.md#people-directory)
-has the route table.
-
 ### Profile settings
 
 Per-account settings document. There is no separate user record; these
@@ -114,19 +104,16 @@ settings hang off the Oxy user id.
 
 - `DELETE /api/profile/settings/behavior`: reset learned UX preferences.
 
-### Blocks and restricts
+### Blocks
 
 | Method | Path | Body |
 | --- | --- | --- |
 | `GET` | `/api/profile/blocks` | |
 | `POST` | `/api/profile/blocks` | `{ blockedId }` |
 | `DELETE` | `/api/profile/blocks/:blockedId` | |
-| `GET` | `/api/profile/restricts` | |
-| `POST` | `/api/profile/restricts` | `{ restrictedId }` |
-| `DELETE` | `/api/profile/restricts/:restrictedId` | |
 
-Both lists are written and stored; nothing in the messaging platform reads
-them yet.
+A block is read by `chatAcceptance.ts`: nobody blocked either way starts a
+conversation with the other.
 
 ### Reports
 

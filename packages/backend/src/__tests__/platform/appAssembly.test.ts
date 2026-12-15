@@ -46,7 +46,7 @@ function appWith(overrides: Partial<CreateAppDependencies> = {}, postgres = true
     writeLimits: { devices: pass, pendingChats: pass },
     cors: pass,
     webhooks: express.Router(),
-    api: { profile: express.Router(), reports: express.Router(), directory: express.Router() },
+    api: { profile: express.Router(), reports: express.Router() },
     checkPostgres: async () => postgres,
     blobMaxBytes: 1024,
     ...overrides,
@@ -172,7 +172,7 @@ describe('the error envelope', () => {
     });
     boom.get('/teapot', (_req, _res, next) => next(new AlloHttpError('rate_limited', 'slow down')));
     const { app } = appWith({
-      api: { profile: boom, reports: express.Router(), directory: express.Router() },
+      api: { profile: boom, reports: express.Router() },
     });
 
     const crashed = await request(app).get('/api/profile/boom').set(USER_HEADER, 'acct-00000001');

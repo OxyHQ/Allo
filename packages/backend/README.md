@@ -195,25 +195,6 @@ the instance signature (see "Messaging platform" below).
 is mounted at `/webhooks/crowdsource`, ahead of the JSON body parser, because it
 needs the raw body to verify its signature; so is `POST /v1/blobs`.
 
-### People directory
-
-`/api/directory/*` answers the five Oxy lookups the app makes, so the app draws
-a person through this backend rather than by calling Oxy itself.
-
-| Route | Replaces |
-| --- | --- |
-| `GET /api/directory/profiles/username/:username` | `oxy.users.byUsername` |
-| `GET /api/directory/users/:userId` | `oxy.users.get` |
-| `POST /api/directory/users/by-ids` (`{ ids }`, max 100) | `oxy.users.getMany` (answered with `users.lookupMany`) |
-| `GET /api/directory/profiles/search?query=&limit=&offset=` | `oxy.users.search` |
-| `GET /api/directory/assets/:fileId/url?variant=` | `oxy.assets.publicUrl` |
-
-Every one answers a `DirectoryUser` (or a list of them) from
-`@allo/shared-types`, which is a **projection**: id, handle, display name,
-first/last, avatar id, resolved avatar URL, bio. The Oxy `User` carries `email`,
-`phone`, `address` and `birthday`, and this backend asks Oxy as itself, so
-anything it forwarded it would forward to every signed-in user.
-
 Each `DirectoryUser` already carries `avatarUrl`, so a place in the app that
 turns an avatar id into a URL becomes a field read rather than a request. The
 asset endpoint exists for an id that arrives from somewhere else.
@@ -395,16 +376,6 @@ TypeScript AST to keep it that way.
 
 #### DELETE /api/profile/blocks/:blockedId
 - Unblock a user
-
-#### GET /api/profile/restricts
-- Get list of restricted users
-
-#### POST /api/profile/restricts
-- Restrict a user
-- Body: `{ "restrictedId": "user_id" }`
-
-#### DELETE /api/profile/restricts/:restrictedId
-- Unrestrict a user
 
 ### Reports (moderation)
 

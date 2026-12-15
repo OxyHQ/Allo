@@ -4,14 +4,6 @@
  * Ported from the three `Block` call sites in `routes/profileSettings.ts`. This
  * module is the whole surface those need and deliberately nothing more.
  *
- * ## Why this is not shared with `restrictRepository`
- *
- * `blocks` and `restricts` are separate tables with identical shape, on purpose
- * (`schema/CONVENTIONS.md`). A generic helper parameterised over "the table and
- * its target column" would express in TypeScript exactly the merge the schema
- * declined to make, and would hide the one thing worth reading here — which
- * unique index each statement converges on.
- *
  * ## Self-blocking
  *
  * `POST /blocks` refuses `userId === blockedId` with a 400. That rule is not
