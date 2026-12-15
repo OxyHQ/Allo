@@ -28,6 +28,9 @@ function main() {
 
 try {
   main();
-} catch {
-  // Never fail an install over a hook.
+} catch (error) {
+  // An install never fails over a hook, and never hides why the hook is not there.
+  console.warn(
+    `hooks: pre-push checks NOT enabled: ${error instanceof Error ? error.message : String(error)}`,
+  );
 }

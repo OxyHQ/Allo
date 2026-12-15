@@ -77,23 +77,13 @@ jspm_packages/
 .cache
 .parcel-cache
 
-# Expo
-.expo/
-.expo-shared/
-
-# React Native
+# Signing keys and certificates: release signing is OXY_UPLOAD_* Gradle properties and CI secrets, never the repo.
 *.jks
 *.p8
 *.p12
 *.key
 *.mobileprovision
 *.orig.*
-
-# Metro
-.metro-health-check*
-
-# Flipper
-ios/Pods/
 
 # Temporary files
 tmp/
