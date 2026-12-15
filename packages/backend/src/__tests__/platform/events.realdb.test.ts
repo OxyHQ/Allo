@@ -13,6 +13,7 @@ import {
   submitEventResponseSchema,
 } from '@allo/shared-types';
 import * as schema from '../../db/schema';
+import { revokeInstance } from '../../services/platform/instanceService';
 import {
   accountId,
   base64,
@@ -242,6 +243,57 @@ describe('POST /v1/conversations/:id/events', () => {
       (l: { instanceId: string }) => l.instanceId === a2.id,
     );
     expect(leaf.state).toBe('removed');
+  });
+
+  it("a revoked device's leaf is removed by the elector, whoever it is, and its account stays in the conversation", async () => {
+    // a's second device is revoked; b (no owner or admin in a DM) is the elector that commits the Remove.
+    const { a, b, a2, conversationId } = await withSecondDevice();
+    await revokeInstance(a.accountId, a2.id);
+    const remove = await b.signed('post', `/v1/conversations/${conversationId}/events`, {
+      idempotencyKey: key(),
+      kind: 'mls_commit',
+      epoch: 2,
+      payload: base64('remove-revoked-a2'),
+      commit: { newEpoch: 3, groupInfo: base64('gi-3'), addedLeaves: [], removedLeaves: [a2.id] },
+    });
+    expect(remove.status).toBe(200);
+    const view = await a.signed('get', `/v1/conversations/${conversationId}`);
+    const leaf = view.body.conversation.leaves.find(
+      (l: { instanceId: string }) => l.instanceId === a2.id,
+    );
+    expect(leaf.state).toBe('removed');
+    // A message after the Remove reaches a's remaining device, never the revoked one.
+    const after = await b.signed('post', `/v1/conversations/${conversationId}/events`, {
+      idempotencyKey: key(),
+      kind: 'app_message',
+      epoch: 3,
+      payload: base64('after-revoke'),
+    });
+    expect(after.status).toBe(200);
+    expect(await recipientsOf(after.body.event.id)).toEqual([a.id]);
+
+    // An account whose ONLY device was revoked keeps its place: its next device joins by external commit.
+    const dm = await dmBetween(h.app);
+    await revokeInstance(dm.b.accountId, dm.b.id);
+    const last = await dm.a.signed('post', `/v1/conversations/${dm.conversationId}/events`, {
+      idempotencyKey: key(),
+      kind: 'mls_commit',
+      epoch: 1,
+      payload: base64('remove-revoked-b'),
+      commit: {
+        newEpoch: 2,
+        groupInfo: base64('gi-2'),
+        addedLeaves: [],
+        removedLeaves: [dm.b.id],
+      },
+    });
+    expect(last.status).toBe(200);
+    const after2 = await dm.a.signed('get', `/v1/conversations/${dm.conversationId}`);
+    expect(
+      after2.body.conversation.members.find(
+        (m: { accountId: string }) => m.accountId === dm.b.accountId,
+      ).state,
+    ).toBe('joined');
   });
 
   it("removing an account's last leaf marks the member removed (by another) or left (by itself)", async () => {

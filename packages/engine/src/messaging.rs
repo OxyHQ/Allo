@@ -8,6 +8,8 @@
 //!   device involved is in the device lists this engine verified against Key Transparency (`Directory`); otherwise the
 //!   answer is `unverified` with the accounts to look up, and nothing is sent.
 //! - **Admission from the log**: an external joiner is admitted only when its account's verified list holds it.
+//! - **A removed device leaves every group**: a leaf whose account's verified list no longer holds it is removed by one
+//!   commit of the group's elector, the lowest-index verified leaf that stays (`remove_revoked`).
 //! - **A 1:1 conversation with every verified device of both people**: `prepare_direct` adds a claimed key package of
 //!   each verified device of the peer and of this account (but this one), and nothing else.
 //! - **A private channel** (ADR 0004, 5): `prepare_channel` makes a `channel` conversation with every verified device of
@@ -394,6 +396,126 @@ pub fn seal(engine: &mut Engine, group_id: &[u8], plaintext: &[u8], key: Option<
         "kind": "app_message",
         "epoch": epoch,
         "payload": B64.encode(&ciphertext),
+    }))
+}
+
+/// What [`revoked_leaves`] finds in a group, from this engine's verified lists alone.
+struct Revocation {
+    /// Leaves whose account has a verified list that does not hold them (that instance with that key): revoked devices,
+    /// or devices the log never published. Never this device's own leaf.
+    revoked: Vec<Leaf>,
+    /// Accounts with leaves in the group and no verified list held: nothing is decided about them until they are looked
+    /// up.
+    unknown: Vec<String>,
+    /// This device's own account's list is held and does not hold this device: it was revoked.
+    self_revoked: bool,
+    /// The leaf that commits the removal: the lowest-index leaf that stays and is verified (in a channel, an admin's).
+    elector: Option<Leaf>,
+}
+
+fn revoked_leaves(engine: &Engine, group_id: &[u8]) -> Result<Revocation, EngineError> {
+    let me = engine.identity().ok_or(EngineError::NoIdentity)?;
+    let channel = engine.channel(group_id)?;
+    let members = engine.members(group_id)?;
+    let mut revoked = vec![];
+    let mut unknown = vec![];
+    let mut self_revoked = false;
+    let mut elector: Option<Leaf> = None;
+    for leaf in members {
+        let mine = leaf.account_id == me.account_id && leaf.instance_id == me.instance_id;
+        if engine.directory.list(&leaf.account_id).is_none() {
+            unknown.push(leaf.account_id.clone());
+        } else if !engine.directory.verifies(&leaf) {
+            if mine {
+                self_revoked = true;
+            } else {
+                revoked.push(leaf);
+            }
+        } else if channel.as_ref().is_none_or(|c| c.is_admin(&leaf.account_id))
+            && elector.as_ref().is_none_or(|e| leaf.leaf_index < e.leaf_index)
+        {
+            elector = Some(leaf);
+        }
+    }
+    unknown.sort();
+    unknown.dedup();
+    Ok(Revocation {
+        revoked,
+        unknown,
+        self_revoked,
+        elector,
+    })
+}
+
+/// Removes from the group every leaf that is no longer a verified device (ADR 0003, 3.3): a device removed in Settings →
+/// Devices leaves the log, and one member commits the Remove, which re-keys the group so the removed device reads nothing
+/// after it. Run it when a verified list changes (`ktAcceptLookup` answering `change.removed`), on the server's
+/// `instance_revoked` control event, and before sealing when `seal` answered `unverified` and the lookup still does not
+/// list a leaf.
+///
+/// Which member commits is decided the same way on every device, so the group gets one commit and not one per member:
+/// the **elector** is the lowest-index leaf that stays and is in a verified list (in a channel, an admin's leaf). A
+/// device that is not the elector commits only with `force` (it must send now and cannot wait; two commits at once
+/// are settled by the server's epoch check, the loser answered `epoch_conflict` → `clearPending`, then this again).
+///
+/// Answers, every time with `unverified` (accounts with leaves here and no verified list held: look them up and call
+/// again, nothing about them is decided before):
+/// - `{status: "clean"}`: no leaf to remove;
+/// - `{status: "selfRevoked"}`: this device's own account's list does not hold it: it was removed, and it stops;
+/// - `{status: "waiting", removing, elector}`: another device commits it;
+/// - `{status: "commit", removing, event}`: the commit to post (`POST /v1/conversations/:id/events`), pending until
+///   the server answers (`mergePending`, or `clearPending` on `epoch_conflict`).
+pub fn remove_revoked(
+    engine: &mut Engine,
+    group_id: &[u8],
+    force: bool,
+    key: Option<&str>,
+) -> Result<Value, EngineError> {
+    let me = engine.identity().ok_or(EngineError::NoIdentity)?;
+    let found = revoked_leaves(engine, group_id)?;
+    let removing: Vec<Value> = found
+        .revoked
+        .iter()
+        .map(|l| json!({ "instanceId": l.instance_id, "accountId": l.account_id }))
+        .collect();
+    if found.self_revoked {
+        return Ok(json!({ "status": "selfRevoked", "unverified": found.unknown }));
+    }
+    if found.revoked.is_empty() {
+        return Ok(json!({ "status": "clean", "unverified": found.unknown }));
+    }
+    let elected = found
+        .elector
+        .as_ref()
+        .is_some_and(|e| e.account_id == me.account_id && e.instance_id == me.instance_id);
+    if !elected && !force {
+        return Ok(json!({
+            "status": "waiting",
+            "removing": removing,
+            "elector": found.elector.as_ref().map(sender_json),
+            "unverified": found.unknown,
+        }));
+    }
+    let indexes: Vec<u32> = found.revoked.iter().map(|l| l.leaf_index).collect();
+    let out = engine.commit(group_id, &[], &indexes)?;
+    let removed_ids: Vec<&str> = found.revoked.iter().map(|l| l.instance_id.as_str()).collect();
+    Ok(json!({
+        "status": "commit",
+        "removing": removing,
+        "unverified": found.unknown,
+        "event": {
+            "idempotencyKey": idempotency_key(engine, key)?,
+            "kind": "mls_commit",
+            "epoch": out.epoch,
+            "payload": B64.encode(&out.commit),
+            "commit": {
+                "newEpoch": out.epoch + 1,
+                "kind": "member",
+                "addedLeaves": [],
+                "removedLeaves": removed_ids,
+                "groupInfo": B64.encode(&out.group_info),
+            },
+        },
     }))
 }
 

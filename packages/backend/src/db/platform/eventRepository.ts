@@ -401,21 +401,27 @@ export async function appendClientEvent(
     ...addedAccounts.filter((id) => !joined.has(id)),
   ]);
 
-  // Removed leaves: present, and either the sender's own account or removed by an owner/admin.
+  // Removed leaves: present, and either the sender's own account, removed by an
+  // owner/admin, or a revoked device's leaf. A leaf `removed` with no epoch is one
+  // whose instance its own account revoked (`revokeWithin`): the account already
+  // decided, and the group's elector, any member (ADR 0003, 3.3), commits the
+  // Remove that re-keys the group; in a DM nobody is an owner or admin, so
+  // without this nobody but the revoked account could ever remove it.
   // A resync's removed leaf is the sender's own, replaced by the upsert below
   // rather than marked removed after it; it is not a removal.
   const mayRemoveOthers = member.role === 'owner' || member.role === 'admin';
   const removedLeaves: LeafRow[] = [];
+  const revokedInstanceIds = new Set<string>();
   for (const instanceId of commit.kind === 'resync' ? [] : commit.removedLeaves) {
     const leaf = leaves.find((l) => l.instanceId === instanceId);
-    const removable =
-      leaf && (leaf.state === 'active' || (leaf.state === 'removed' && leaf.removedEpoch === null));
-    if (!removable) {
+    const revoked = leaf?.state === 'removed' && leaf.removedEpoch === null;
+    if (!leaf || (leaf.state !== 'active' && !revoked)) {
       throw validationFailed('a removed instance holds no leaf to remove', { instanceId });
     }
-    if (leaf.accountId !== sender.accountId && !mayRemoveOthers) {
+    if (leaf.accountId !== sender.accountId && !mayRemoveOthers && !revoked) {
       throw forbidden("only an owner or admin may remove another account's instance");
     }
+    if (revoked) revokedInstanceIds.add(leaf.instanceId);
     removedLeaves.push(leaf);
   }
 
@@ -500,10 +506,14 @@ export async function appendClientEvent(
   // no leaf at all (invited before it installed Allo, waiting for the elector
   // to add its first device) has nothing to lose here and stays `joined`.
   // "No active leaf after the commit" alone would remove it on every commit.
+  // A revoked device's leaf is not its account leaving: the account removed a
+  // device, not the conversation, and its next device joins by external commit,
+  // which needs the account still `joined`.
   const remaining = await listLeaves(conversationId, tx);
   const accountsStillIn = new Set(activeLeaves(remaining).map((leaf) => leaf.accountId));
   for (const leaf of removedLeaves) {
     if (
+      revokedInstanceIds.has(leaf.instanceId) ||
       accountsStillIn.has(leaf.accountId) ||
       managedTeam?.targetAccountIds.includes(leaf.accountId)
     )
