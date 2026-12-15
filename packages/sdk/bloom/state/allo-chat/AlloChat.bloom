@@ -233,6 +233,22 @@ public enum AlloWhoCanMessage: String, Equatable {
   case nobody
 }
 
+/// An account's privacy settings on Allo: who can start a chat with them, and whether they show their online status.
+public struct AlloPrivacySettings: Equatable {
+  public let whoCanMessage: AlloWhoCanMessage
+  public let showOnlineStatus: Bool
+}
+
+/// The privacy settings of `GET /api/profile/settings/me` or a `PUT`'s answer (`{ data }` or the settings themselves); what the
+/// answer does not say is everyone, and shown.
+public func alloPrivacySettings(_ body: JSONValue?) -> AlloPrivacySettings {
+  let privacy = (body?["data"] ?? body)?["privacy"]
+  return AlloPrivacySettings(
+    whoCanMessage: AlloWhoCanMessage(rawValue: privacy?["whoCanMessage"]?.string ?? "") ?? AlloWhoCanMessage.everyone,
+    showOnlineStatus: privacy?["showOnlineStatus"]?.bool ?? true,
+  )
+}
+
 /// Whether the reader may start a chat with someone, and why not.
 public enum AlloAcceptance: Equatable {
   /// They take it: in their chats, or (`request`) in their Requests.
@@ -430,6 +446,8 @@ public final class AlloChat {
   public private(set) var requests: [AlloConversation] = []
   /// The private channels this device is in (ADR 0004), the latest first.
   public private(set) var channels: [AlloConversation] = []
+  /// This account's privacy settings once read (`privacySettings`), none before.
+  public private(set) var privacy: AlloPrivacySettings? = none
   /// Every message this device holds, oldest first (`thread(_:)` for one conversation).
   public private(set) var messages: [AlloMessage] = []
   /// This device's id once registered.
@@ -2132,13 +2150,24 @@ public final class AlloChat {
     return alloAcceptance(body["data"] ?? body)
   }
 
-  /// This account's "who can message you" (`privacy.whoCanMessage` of `GET /api/profile/settings/me`). None when it could
-  /// not be read.
-  public func whoCanMessage() async -> AlloWhoCanMessage? {
+  /// This account's privacy settings on Allo (`privacy` of `GET /api/profile/settings/me`), read once for every screen that
+  /// shows them (the app's Privacy page, AlloSDK's chat settings) and kept current by the saves below; `reload` reads them
+  /// again. None when they could not be read.
+  public func privacySettings(reload: Bool = false) async -> AlloPrivacySettings? {
+    if let held = self.privacy, !reload {
+      return held
+    }
     guard let body = try? await self.plain("GET", "/api/profile/settings/me") else {
       return none
     }
-    return AlloWhoCanMessage(rawValue: (body["data"] ?? body)["privacy"]?["whoCanMessage"]?.string ?? "everyone")
+    let read = alloPrivacySettings(body)
+    self.privacy = read
+    return read
+  }
+
+  /// This account's "who can message you". None when it could not be read.
+  public func whoCanMessage() async -> AlloWhoCanMessage? {
+    (await self.privacySettings())?.whoCanMessage
   }
 
   /// Sets "who can message you" (`PUT /api/profile/settings`): the setting as Allo kept it, none when it could not.
@@ -2147,7 +2176,21 @@ public final class AlloChat {
     guard let answer = try? await self.plain("PUT", "/api/profile/settings", body: body) else {
       return none
     }
-    return AlloWhoCanMessage(rawValue: (answer["data"] ?? answer)["privacy"]?["whoCanMessage"]?.string ?? "")
+    let kept = alloPrivacySettings(answer)
+    self.privacy = kept
+    return kept.whoCanMessage
+  }
+
+  /// Sets whether this account shows its online status (`PUT /api/profile/settings`): the setting as Allo kept it, none when
+  /// it could not.
+  public func setShowOnlineStatus(_ on: Bool) async -> Bool? {
+    let body = jsonObject(["privacy": jsonObject(["showOnlineStatus": Bool.encode(on)])])
+    guard let answer = try? await self.plain("PUT", "/api/profile/settings", body: body) else {
+      return none
+    }
+    let kept = alloPrivacySettings(answer)
+    self.privacy = kept
+    return kept.showOnlineStatus
   }
 
   // MARK: Realtime
@@ -2169,10 +2212,16 @@ public final class AlloChat {
     return jsonObject(auth)
   }
 
-  /// Listens on Allo's socket (`/v1`), its handshake signed by this device on every connect: a nudge reads the stream, a
-  /// low stock tops the key packages up, a person who has a device now gets what waited for them.
-  /// Returns the call that stops it.
+  /// Listens on Allo's socket for this device (`AlloChatSocket`: one listener in the app, whoever asks): a host asks once for
+  /// its session (`AlloChatListener` at its root), never per screen. Returns the call that lets go.
   public func listen() -> () -> Void {
+    AlloChatSocket.shared.hold(self)
+  }
+
+  /// The socket's handlers for this device, its handshake signed by this device on every connect: a nudge reads the stream, a
+  /// low stock tops the key packages up, a person who has a device now gets what waited for them. Returns the call that
+  /// removes them. Only `AlloChatSocket` calls it: two sets of handlers on the one socket would set its `auth` in turn.
+  func subscribe() -> () -> Void {
     let socket = SocketIOClient.shared(self.host.apiURL)
     socket.auth = { await self.socketAuth() }
     let stops = [
@@ -2197,5 +2246,56 @@ public final class AlloChat {
       }),
     ]
     return { for stop in stops { stop() } }
+  }
+}
+
+/// The one listener on Allo's socket in the app (ADR 0003): its handshake is one device's, so it serves one `AlloChat` at a
+/// time. Asking for the same device again shares the subscription (each holder lets go with its own call; the last one ends
+/// it); asking for another account's device ends the previous one first, so two devices never set the socket's `auth` in
+/// turn.
+@MainActor
+public final class AlloChatSocket {
+  public static let shared = AlloChatSocket()
+
+  /// The account whose device listens now, empty when none does.
+  public private(set) var account: String = ""
+  /// How many hold the subscription.
+  public private(set) var holders: Int = 0
+  var stop: () -> Void = {}
+  var generation: Int = 0
+
+  public init() {}
+
+  /// Listens for `chat`'s device; the call returned lets go of it.
+  public func hold(_ chat: AlloChat) -> () -> Void {
+    self.hold(account: chat.accountId, subscribe: { chat.subscribe() })
+  }
+
+  /// Listens for `account`'s device, `subscribe` adding its handlers (and answering how to remove them) when it is not the one
+  /// listening already; the call returned lets go of it.
+  public func hold(account: String, subscribe: () -> (() -> Void)) -> () -> Void {
+    if self.account != account || self.holders == 0 {
+      self.end()
+      self.account = account
+      self.stop = subscribe()
+    }
+    self.holders += 1
+    let held = self.generation
+    var released = false
+    return {
+      // A holder lets go once, and only of the subscription it held (another account's has replaced it meanwhile).
+      if released || held != self.generation { return }
+      released = true
+      self.holders -= 1
+      if self.holders == 0 { self.end() }
+    }
+  }
+
+  func end() {
+    self.stop()
+    self.stop = {}
+    self.account = ""
+    self.holders = 0
+    self.generation += 1
   }
 }

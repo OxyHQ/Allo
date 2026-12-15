@@ -34,10 +34,11 @@ let ALLO_ATTACHMENT_PICK = OxyFilePickOptions(multiSelect: true, maxSelection: 1
 
 /// The chats' photos, videos and files over the person's Oxy files (ADR 0005): Oxy's file selector handing over what was chosen
 /// (never uploading it), each photo or video encoded at the person's Allo upload quality, the sealed copy uploaded as a private,
-/// encrypted Oxy file, and read back by id. The keys never reach Oxy: AlloSDK seals and opens.
+/// encrypted Oxy file, and read back by id. The keys never reach Oxy: AlloSDK seals and opens. `account`'s only: it acts while
+/// that account is the one in front (AlloSDK's `alloAttachmentsFor`), so an account switch mid-send moves no file between accounts.
 @MainActor
-func alloAttachmentsHost(_ session: Session) -> AlloAttachmentsHost {
-  AlloAttachmentsHost(
+func alloAttachmentsHost(_ session: Session, account: String) -> AlloAttachmentsHost {
+  let host = AlloAttachmentsHost(
     picker: { done, cancel in
       FileManagementScreen(
         account: session.account,
@@ -60,6 +61,7 @@ func alloAttachmentsHost(_ session: Session) -> AlloAttachmentsHost {
       let _ = try? await session.account.send(.delete, "/assets/\(percentEncoded(id))")
     },
   )
+  return alloAttachmentsFor(host, inFront: { session.accountId == account })
 }
 
 @MainActor
@@ -87,7 +89,7 @@ public final class AlloApp {
       appAssertion: { await session.appAssertion() },
       clientId: alloOxyClientId,
     )
-    host.attachments = alloAttachmentsHost(session)
+    host.attachments = alloAttachmentsHost(session, account: account)
     let made = AlloChat(host: host)
     self.chats[account] = made
     return made
@@ -150,16 +152,19 @@ public final class AlloApp {
     return made
   }
 
-  /// The signed-in person's privacy settings (online status, blocked), none signed out.
+  /// The signed-in person's privacy settings (online status, blocked), none signed out. The online status is one of the account's
+  /// privacy settings, read once by its device of the chats (`AlloChat.privacySettings`), as the chat settings read them.
   public func privacy() -> PrivacyStore? {
     let session = Session.shared
-    guard let account = session.accountId else {
+    guard let account = session.accountId, let chat = self.chat() else {
       return none
     }
     if let held = self.privacyStores[account] {
       return held
     }
     let made = PrivacyStore(host: PrivacyHost(
+      onlineStatus: { (await chat.privacySettings())?.showOnlineStatus },
+      setOnlineStatus: { on in await chat.setShowOnlineStatus(on) },
       allo: { method, path, body in try await session.alloClient().send(method, path, json: body).json() },
       oxy: { path in try await session.oxyClient().send(.get, path).json() },
     ))

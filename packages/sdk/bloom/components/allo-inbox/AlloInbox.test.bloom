@@ -48,20 +48,38 @@ func inboxPeople() async -> [String] {
       if request.path == "/users/u1" {
         return JSON.parse("{\"data\":{\"id\":\"u1\",\"username\":\"ana\",\"name\":{\"displayName\":\"Ana\"}}}")
       }
+      if request.path == "/users/u3" {
+        return JSON.parse("{}")
+      }
       throw AlloStepFailure()
     },
     picture: { _ in "" },
   )
   let people = AlloInboxPeople()
-  await people.load(host, ["u1", "u2"])
-  await people.load(host, ["u1"])
-  return [asked.joined(separator: ","), people.name("u1"), people.name("u2")]
+  await people.load(host, ["u1", "u2", "u3"])
+  await people.load(host, ["u1", "u2", "u3"])
+  return [asked.joined(separator: ","), people.name("u1"), people.name("u2"), people.name("u3")]
 }
 
 struct AlloStepFailure: Error {}
 
-test("the people of the chats are read from Oxy once each; one not found is shown by id") {
-  #expect(await inboxPeople() == ["/users/u1,/users/u2", "Ana", "u2"])
+test("the people of the chats are read from Oxy once each; a failed read is asked again, one Oxy does not know is shown by id") {
+  #expect(await inboxPeople() == ["/users/u1,/users/u2,/users/u3,/users/u2", "Ana", "u2", "u3"])
+}
+
+test("a send that did not go says why: they don't take chats from the reader, else it did not go") {
+  #expect(alloSendFailure(AlloSendOutcome.sent) == none)
+  #expect(alloSendFailure(AlloSendOutcome.queued) == none)
+  #expect(alloSendFailure(AlloSendOutcome.failed("not_accepted")) == "They don't take chats from you.")
+  #expect(alloSendFailure(AlloSendOutcome.failed("forbidden")) == "They don't take chats from you.")
+  #expect(alloSendFailure(AlloSendOutcome.failed("unavailable")) == "Couldn't send. Try again.")
+}
+
+test("a device listens on Allo's socket once it has started, never before") {
+  #expect(alloChatListens(AlloChatPhase.ready))
+  #expect(!alloChatListens(AlloChatPhase.idle))
+  #expect(!alloChatListens(AlloChatPhase.starting))
+  #expect(!alloChatListens(AlloChatPhase.unavailable("refused")))
 }
 
 test("a chats screen shows the skeleton while the device starts, the chats once ready, and not available when it cannot") {

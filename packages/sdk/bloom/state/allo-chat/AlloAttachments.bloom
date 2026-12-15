@@ -81,6 +81,27 @@ public struct AlloAttachmentsHost {
   }
 }
 
+/// Thrown by an attachments host whose account is no longer the one in front: nothing goes out as the next account.
+public struct AlloAttachmentAccountGone: Error {}
+
+/// `host` for one account's device, acting only while `inFront()` says that account is the one in front (a host with several
+/// signed-in accounts): an upload as another account is refused, no file of the next account is read or deleted. Every host
+/// wraps its attachments in it, so an account switch in the middle of a send never moves a file between accounts.
+public func alloAttachmentsFor(_ host: AlloAttachmentsHost, inFront: () -> Bool) -> AlloAttachmentsHost {
+  AlloAttachmentsHost(
+    picker: host.picker,
+    encode: host.encode,
+    upload: { document, progress in
+      if !inFront() { throw AlloAttachmentAccountGone() }
+      return try await host.upload(document, progress)
+    },
+    url: { id in inFront() ? await host.url(id) : none },
+    delete: { id in
+      if inFront() { await host.delete(id) }
+    },
+  )
+}
+
 /// Where an attachment's opening is: `opening` (fetching and opening it, `progress` 0 to 1), `opened` (`url` is the local copy),
 /// `failed` (it could not be fetched or did not open: try again) or `gone` (its file is no longer there).
 public struct AlloAttachmentState: Equatable {

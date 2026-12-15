@@ -20,9 +20,8 @@ import AlloLinks
 import AlloShare
 import Conversation
 import FileUpload
+import SettingsDialog
 
-/// A skeleton row's picture.
-let ALLO_INBOX_AVATAR: Double = 44.0
 /// The width a photo is fitted into in a bubble (Bloom's `ImageMessage`): a video's player and a photo's placeholder take it too.
 let ALLO_MEDIA_WIDTH: Double = 260.0
 
@@ -35,7 +34,8 @@ public final class AlloInboxPeople {
 
   public init() {}
 
-  /// Reads the people of `ids` not read yet; a read that fails leaves the id as it is (its row says the id until then).
+  /// Reads the people of `ids` not read yet. A read that fails (Oxy not answering) is asked again by the next load, its row
+  /// saying the id until then; one Oxy answers with nobody is not asked again.
   public func load(_ host: AlloPeople, _ ids: [String]) async {
     for id in ids {
       if self.asked.contains(id) {
@@ -48,7 +48,7 @@ public final class AlloInboxPeople {
           self.known[id] = found
         }
       } catch {
-        // Shown by id until a later load.
+        self.asked = self.asked.filter { $0 != id }
       }
     }
   }
@@ -255,25 +255,40 @@ func alloInboxRows(_ chat: AlloChat, _ names: AlloInboxPeople, _ people: AlloPeo
   }
 }
 
-/// The skeleton of the chats: four rows, a picture and a line.
-struct AlloInboxSkeleton: View {
-  var body: some View {
-    SkeletonGroup {
-      VStack(alignment: .leading, spacing: .md) {
-        for i in 0..<4 {
-          HStack(alignment: .center, spacing: .sm) {
-            Skeleton("circle").frame(width: ALLO_INBOX_AVATAR, height: ALLO_INBOX_AVATAR)
-            VStack(alignment: .leading, spacing: .xs) {
-              Skeleton("text").frame(width: "1/3")
-              Skeleton("text").frame(width: "2/3")
-            }
-            .grow()
-          }
-          .id("\(i)")
-        }
-      }
-      .padding(.all, .lg)
-      .frame(width: .full)
+/// What a send that did not go says: the person does not take chats from the reader (their chat settings, a block), or it did
+/// not go. None for a send that went or waits.
+public func alloSendFailure(_ outcome: AlloSendOutcome) -> String? {
+  if outcome == AlloSendOutcome.sent || outcome == AlloSendOutcome.queued { return none }
+  if outcome == AlloSendOutcome.failed("not_accepted") || outcome == AlloSendOutcome.failed("forbidden") {
+    return String(localized: "allo.send.notAccepted", defaultValue: "They don't take chats from you.")
+  }
+  return String(localized: "allo.send.notSent", defaultValue: "Couldn't send. Try again.")
+}
+
+/// Whether a device listens on Allo's socket: once it has started (registered, its engine open).
+public func alloChatListens(_ phase: AlloChatPhase) -> Bool {
+  switch phase {
+  case .ready:
+    return true
+  default:
+    return false
+  }
+}
+
+/// Allo's socket for the signed-in account's device, once for the whole session (ADR 0003): a host places this once at its root
+/// (never per screen), with the device of the account in front, none signed out. It listens from when the device has started,
+/// wherever the person is in the app, so new messages, requests and waiting deliveries arrive on every screen; another
+/// account's device takes the socket over (`AlloChatSocket`). Draws nothing.
+public struct AlloChatListener: View {
+  let chat: AlloChat?
+
+  public var body: some View {
+    let listens = chat.map { alloChatListens($0.phase) } ?? false
+    EmptyView().task(id: "\(chat?.accountId ?? "")|\(listens)") {
+      guard let device = chat, listens else { return }
+      let stop = device.listen()
+      defer { stop() }
+      await Task.cancellation
     }
   }
 }
@@ -353,7 +368,7 @@ struct AlloInboxList: View {
   var body: some View {
     VStack(alignment: .leading, spacing: .sm) {
       if view == AlloChatsView.loading && rows.isEmpty {
-        AlloInboxSkeleton()
+        ListSkeleton()
       } else if view == AlloChatsView.unavailable {
         // The chats cannot be read on this device now; the channels still are.
         AlloChatsUnavailable(onRetry: onRetry)
@@ -388,6 +403,8 @@ public struct AlloInboxScreen: View {
   /// a channel's row goes (its handle: the host opens the conversation in its channel mode). None: the chats alone.
   var channels: AlloChannels? = none
   var onOpenChannel: (String) -> Void = { _ in }
+  /// The toolbar's title: what the host's own navigation calls its chats ("Chats" in Allo); "Chat" when it gives none.
+  var title: String? = none
 
   @State private var names = AlloInboxPeople()
   @State private var composing: Bool = false
@@ -405,9 +422,9 @@ public struct AlloInboxScreen: View {
 
   /// The toolbar: Chat, the host's leading items when it gives them, and New message.
   func toolbar(_ view: AlloChatsView) -> View {
-    let title = String(localized: "allo.inbox.title", defaultValue: "Chat")
+    let named = title ?? String(localized: "allo.inbox.title", defaultValue: "Chat")
     if let lead = leading {
-      return TopToolbar(title)
+      return TopToolbar(named)
         .presentation(.floating)
         .backLabel(String.common(.back))
         .navigationBarBackButtonHidden(root)
@@ -415,7 +432,7 @@ public struct AlloInboxScreen: View {
         .toolbar(newButton(view))
         .inPage()
     }
-    return TopToolbar(title)
+    return TopToolbar(named)
       .presentation(.floating)
       .backLabel(String.common(.back))
       .navigationBarBackButtonHidden(root)
@@ -483,15 +500,16 @@ public struct AlloInboxScreen: View {
       },
       { onDismiss: { showingRequests = false } },
     )
-    // The device, kept while the screen is in front: made (registered the first time, silently), its socket open so new messages
-    // arrive, closed when the screen goes.
-    .task {
-      if !(await chat.start()) { return }
-      let stop = chat.listen()
-      defer { stop() }
-      await Task.cancellation
+    // The device: made (registered the first time, silently). Its socket is the host's, once for the session
+    // (`AlloChatListener`), not this screen's.
+    .task { let _ = await chat.start() }
+    // The people's names: read when the chats change, and each minute those Oxy could not answer are asked again.
+    .task(id: chat.conversations.count) {
+      while true {
+        await names.load(people, chat.conversations.map { $0.peer })
+        do { try await sleep(for: .seconds(60.0)) } catch { return }
+      }
     }
-    .task(id: chat.conversations.count) { await names.load(people, chat.conversations.map { $0.peer }) }
     // The channels' rows: read when the chats open, then again each minute while they are in front (a channel's posts reach the
     // chats by this read, not by the device's socket).
     .task(id: channels?.host.readerId ?? "") {
@@ -785,9 +803,8 @@ struct AlloMessageBar: View {
 
   @State private var draft: String = ""
   @State private var sending: Bool = false
-  @State private var failed: Bool = false
-  /// The person does not take chats from the reader (their chat settings, a block).
-  @State private var refused: Bool = false
+  /// Why the last message did not go (`alloSendFailure`), none when it went.
+  @State private var sendFailed: String? = none
   @State private var picking: Bool = false
   /// Why the last attachment did not go, empty when it went.
   @State private var attachFailed: String = ""
@@ -813,25 +830,20 @@ struct AlloMessageBar: View {
     let text = draft.trimmed()
     if text.isEmpty || sending { return }
     sending = true
-    failed = false
+    sendFailed = none
     Task {
       let held = chat.conversations.contains { $0.id == conversationId }
       let outcome = held || person.isEmpty ? await chat.reply(text, in: conversationId) : await chat.send(text, to: person)
       sending = false
-      if outcome == AlloSendOutcome.sent || outcome == AlloSendOutcome.queued {
-        draft = ""
-        refused = false
-      } else {
-        failed = true
-        refused = outcome == AlloSendOutcome.failed("not_accepted") || outcome == AlloSendOutcome.failed("forbidden")
-      }
+      let said = alloSendFailure(outcome)
+      sendFailed = said
+      if said == none { draft = "" }
     }
   }
 
   /// Why the last send did not go: the person does not take chats from the reader, the message did not go, the attachment did not.
   func notice() -> String? {
-    if refused { return String(localized: "allo.send.notAccepted", defaultValue: "They don't take chats from you.") }
-    if failed { return String(localized: "allo.send.notSent", defaultValue: "Couldn't send. Try again.") }
+    if let said = sendFailed { return said }
     if !attachFailed.isEmpty { return attachFailed }
     return none
   }
@@ -1052,12 +1064,7 @@ struct AlloConversationWaiting: View {
     }
     .frame(width: .full)
     .topToolbar(alloConversationToolbar(chrome))
-    .task {
-      if !(await chat.start()) { return }
-      let stop = chat.listen()
-      defer { stop() }
-      await Task.cancellation
-    }
+    .task { let _ = await chat.start() }
     .task(id: lookUp) {
       if lookUp.isEmpty { return }
       if let host = people, let known = names {
@@ -1105,9 +1112,7 @@ struct AlloConversationLive: View {
     .task {
       // The opened attachments live while the conversation is in front, and go with it.
       defer { chat.releaseAttachments() }
-      if !(await chat.start()) { return }
-      let stop = chat.listen()
-      defer { stop() }
+      let _ = await chat.start()
       await Task.cancellation
     }
     .task(id: "\(conversationId)|\(chat.thread(conversationId).count)") { if !request { chat.markRead(conversationId) } }
@@ -1162,7 +1167,7 @@ struct AlloNewChat: View {
     if said == AlloSendOutcome.noDevice {
       return String(localized: "allo.new.noDevice", args: ["name": person?.name ?? ""], defaultValue: "{name} isn't on Allo yet.")
     }
-    return String(localized: "allo.send.notSent", defaultValue: "Couldn't send. Try again.")
+    return alloSendFailure(said)
   }
 
   var body: some View {
@@ -1216,7 +1221,7 @@ struct AlloPeopleList: View {
   var body: some View {
     let shown = model.people
     if model.phase == AlloSendPhase.loading && shown.isEmpty {
-      AlloInboxSkeleton()
+      ListSkeleton()
     } else if model.phase == AlloSendPhase.failed && shown.isEmpty {
       EmptyState(String(localized: "allo.send.failed", defaultValue: "Couldn't load people"))
       .style(.compact)

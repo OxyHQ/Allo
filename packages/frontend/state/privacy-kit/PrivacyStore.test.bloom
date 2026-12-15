@@ -13,6 +13,13 @@ final class FakePrivacy {
 
   var host: PrivacyHost {
     PrivacyHost(
+      onlineStatus: { self.online },
+      setOnlineStatus: { on in
+        self.puts += 1
+        if self.failPut { return none }
+        self.online = on
+        return self.online
+      },
       allo: { method, path, body in try self.allo(method, path, body) },
       oxy: { path in
         if path == "/users/u1" {
@@ -23,20 +30,7 @@ final class FakePrivacy {
     )
   }
 
-  func settings() -> JSONValue {
-    jsonObject(["data": jsonObject(["privacy": jsonObject(["showOnlineStatus": Bool.encode(self.online)])])])
-  }
-
   func allo(_ method: HTTPMethod, _ path: String, _ body: JSONValue?) throws -> JSONValue? {
-    if path == "/api/profile/settings/me" {
-      return self.settings()
-    }
-    if path == "/api/profile/settings" {
-      self.puts += 1
-      if self.failPut { throw FakeFailure() }
-      self.online = body?["privacy"]?["showOnlineStatus"]?.bool ?? self.online
-      return self.settings()
-    }
     if path == "/api/profile/blocks" && method == HTTPMethod.post {
       let id = body?["blockedId"]?.string ?? ""
       if !self.blocked.contains(id) { self.blocked.append(id) }
@@ -74,7 +68,6 @@ test("privacy: the switch is saved, and put back when it could not be; blocked p
   #expect(await privacyRun() == ["true true", "true false false", "false false", "u1:Ana:ana,u2::", "true u2 u2", "true u2,u3 true"])
 }
 
-test("an answer that does not say the online status leaves it on") {
-  #expect(privacyOnlineStatus(none) == true)
+test("an answer that says no blocked people is nobody") {
   #expect(privacyBlockedIds(jsonObject(["data": jsonObject([:])])) == [])
 }
