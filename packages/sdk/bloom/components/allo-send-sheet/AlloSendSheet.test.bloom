@@ -1,0 +1,9 @@
+import AlloShare
+import AlloSendSheet
+
+test("a recipient shows their name under a distinct handle, never twice") {
+  #expect(alloSendDetail(AlloRecipient(id: "1", name: "Ana Pérez", handle: "ana")) == "Ana Pérez")
+  #expect(alloSendDetail(AlloRecipient(id: "2", name: "ana", handle: "ana")).isEmpty)
+  #expect(alloSendDetail(AlloRecipient(id: "3", name: "@ana", handle: "ana")).isEmpty)
+  #expect(alloSendDetail(AlloRecipient(id: "4", name: "Ana")).isEmpty)
+}
