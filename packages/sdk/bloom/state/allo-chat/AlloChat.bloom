@@ -151,6 +151,16 @@ func alloHTTPSend(_ base: HTTPClient, _ request: AlloRequest) async -> AlloReply
 }
 
 /// One conversation this device is in.
+/// Who came into or left a conversation, as its group says (a commit's accounts; ADR 0003 3.1, the ghost-joiner rule): the
+/// server's word is never what a conversation's members are.
+public struct AlloMembershipChange: Equatable {
+  public let conversationId: String
+  public let added: [String]
+  public let removed: [String]
+  /// Milliseconds since 1970, when this device read it.
+  public let at: Double
+}
+
 public struct AlloConversation: Codable, Equatable, Identifiable {
   public let id: String
   /// The MLS group (`mlsGroupId`).
@@ -410,6 +420,10 @@ public final class AlloChat {
   /// The device this installation was when its stored state did not open: the next registration replaces it.
   @ObservationIgnored var lostDevice: String? = none
   @ObservationIgnored let log = Logger(subsystem: "allo", category: "device")
+  @ObservationIgnored let membershipLog = Logger(subsystem: "allo", category: "membership")
+  /// Every change of who is in a conversation this device saw since it started, oldest first (at most 100), for the host to
+  /// show: what each conversation's own group said, never the server.
+  public var membershipChanges: [AlloMembershipChange] = []
   /// Attachments on their way out: the pending bubble's id and how far (0 to 1).
   var sending: [String: Double] = [:]
   /// Attachments being opened or opened (ADR 0005), by message id.
@@ -1142,7 +1156,16 @@ public final class AlloChat {
       for account in failure.accounts {
         let _ = try await self.lookUp(account)
       }
-      event = try await engine.seal(conversation.groupId, text: body)
+      do {
+        event = try await engine.seal(conversation.groupId, text: body)
+      } catch let still as MlsEngineError {
+        // Still unverified after the lookup: a device the log no longer lists is in the group (removed, and its elector has
+        // not committed yet). This message must not reach it: this device removes it first.
+        if still.code != "unverified" || !(try await self.removeRevoked(conversation, force: true)) {
+          throw still
+        }
+        event = try await engine.seal(conversation.groupId, text: body)
+      }
     }
     try await self.save()
     let key = event["idempotencyKey"]?.string ?? ""
@@ -1580,6 +1603,107 @@ public final class AlloChat {
     }
   }
 
+  /// An admin's device writes the private channel's approved followers (`members`, the accounts Allo approved) into its
+  /// group when they differ from what it names (ADR 0004, 5): only then do their devices join, and an account left out
+  /// (unfollowed, declined, removed) loses its devices' leaves in the same commit. True when the group says so afterwards.
+  public func syncChannelMembers(_ conversationId: String, members: [String]) async -> Bool {
+    (try? await self.exclusive { await self.syncChannelMembersNow(conversationId, members: members) }) ?? false
+  }
+
+  func syncChannelMembersNow(_ conversationId: String, members: [String]) async -> Bool {
+    guard let engine = self.engine else {
+      return false
+    }
+    guard let conversation = self.record.conversations.first(where: { $0.id == conversationId && !$0.channelId.isEmpty }) else {
+      return false
+    }
+    do {
+      guard let held = try await engine.channelInfo(conversation.groupId) else {
+        return false
+      }
+      var wanted: [String] = []
+      for member in members.sorted() {
+        if !wanted.contains(member) && !held.admins.contains(member) {
+          wanted.append(member)
+        }
+      }
+      if held.members == wanted {
+        return true
+      }
+      let event = try await engine.channelMembers(conversation.groupId, members: wanted)
+      try await self.save()
+      do {
+        let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversation.id))/events", body: event)
+      } catch {
+        try? await engine.clearPending(conversation.groupId)
+        return false
+      }
+      let _ = try await engine.mergePending(conversation.groupId)
+      try await self.save()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  // MARK: Removed devices
+
+  /// A device of `account` was removed (the server's `instance_revoked` in `conversation`): once the log no longer lists it
+  /// (`ktEpoch` names the epoch that does; an older list says nothing, so it looks again, a few times), the group's
+  /// elector commits its Remove, which re-keys the conversation without it. Only the log decides, never the event.
+  func revoked(_ conversation: AlloConversation, account: String, ktEpoch: Int?) async {
+    if account.isEmpty {
+      return
+    }
+    var tries = 0
+    while tries < 4 {
+      tries += 1
+      do {
+        let looked = try await self.lookUp(account)
+        let at = looked?.list.epoch ?? 0
+        if let wanted = ktEpoch, at < wanted {
+          do { try await sleep(for: .seconds(Double(tries))) } catch { return }
+          continue
+        }
+        let _ = try await self.removeRevoked(conversation, force: false)
+        return
+      } catch {
+        self.membershipLog.error("A removed device of \(account) could not be taken out of \(conversation.id) yet: \(error.localizedDescription)")
+        return
+      }
+    }
+    self.membershipLog.error("The log did not reach epoch \(ktEpoch ?? 0) for \(account): the removed device stays until the next sync")
+  }
+
+  /// Commits the Remove of every device the verified lists no longer hold in `conversation`, when this device is its elector
+  /// or `force` (it must send now): true when nothing is left to remove or someone else will.
+  func removeRevoked(_ conversation: AlloConversation, force: Bool) async throws -> Bool {
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    var found = try await engine.removeRevoked(conversation.groupId, force: force)
+    if !found.unverified.isEmpty {
+      for account in found.unverified {
+        let _ = try await self.lookUp(account)
+      }
+      found = try await engine.removeRevoked(conversation.groupId, force: force)
+    }
+    if found.status != "commit" {
+      return found.status != "selfRevoked"
+    }
+    try await self.save()
+    do {
+      let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversation.id))/events", body: found.event ?? JSONValue.null)
+    } catch {
+      // Another member's commit got there first (`epoch_conflict`): it is read at the next sync, and this runs again.
+      try? await engine.clearPending(conversation.groupId)
+      return false
+    }
+    let _ = try await engine.mergePending(conversation.groupId)
+    try await self.save()
+    return true
+  }
+
   /// One step as an outcome: `.sent`, or the failure's code.
   func attempt(_ step: () async throws -> Void) async -> AlloSendOutcome {
     do {
@@ -1704,6 +1828,21 @@ public final class AlloChat {
             self.remember(AlloMessage(id: event["id"]?.string ?? "", conversationId: conversationId, sender: sender, text: alloAttachmentCaption(message), at: at, attachment: attachment), unread: sender != self.host.accountId)
           }
         }
+      }
+      if opened.kind == "commit" {
+        let added = opened.accountsAdded ?? []
+        let removed = opened.accountsRemoved ?? []
+        if !added.isEmpty || !removed.isEmpty {
+          self.membershipLog.info("\(conversationId): in \(added.joined(",")), out \(removed.joined(","))")
+          self.membershipChanges.append(AlloMembershipChange(conversationId: conversationId, added: added, removed: removed, at: Date.now.millisecondsSince1970))
+          if self.membershipChanges.count > 100 {
+            self.membershipChanges.removeFirst(self.membershipChanges.count - 100)
+          }
+          self.publish()
+        }
+      }
+      if opened.kind == "control", let held = conversation, opened.control?["t"]?.string == "instance_revoked" {
+        await self.revoked(held, account: opened.control?["accountId"]?.string ?? "", ktEpoch: opened.control?["ktEpoch"]?.int)
       }
       if opened.kind == "commit" && opened.removedSelf == true {
         try? await engine.deleteGroup(conversation?.groupId ?? "")
