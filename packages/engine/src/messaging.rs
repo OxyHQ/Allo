@@ -373,6 +373,93 @@ pub fn channel_info(engine: &Engine, group_id: &[u8]) -> Result<Value, EngineErr
     })
 }
 
+/// Adds to a group this device holds the devices it should hold and does not: a peer's devices after the peer left a
+/// direct conversation and came back, an approved account's first device, or a new device of this account (ADR 0003, 3.1
+/// and 4). `claimed` is the answer to `POST /v1/key-packages/claim` (`ClaimedKeyPackage[]`). A key package is added only
+/// when it names the instance it was claimed for, that instance is in its account's verified list with that key, its
+/// account is one the group admits (rule 7: a direct conversation's two accounts, a channel's admins and members; in a
+/// group from before the roster, an account already in it, or the single other account of a tree that holds one), and
+/// the instance holds no leaf yet; any other is `refused`. Answers `{event, refused}`, `event` null when nothing is added:
+/// the member commit with its Welcome, pending until the server answers (`mergePending`, or `clearPending` on
+/// `epoch_conflict`).
+pub fn add_devices(
+    engine: &mut Engine,
+    group_id: &[u8],
+    claimed: &[Value],
+    key: Option<&str>,
+) -> Result<Value, EngineError> {
+    let members = engine.members(group_id)?;
+    let admitted = engine.admitted(group_id)?;
+    let held: Vec<&str> = members.iter().map(|m| m.instance_id.as_str()).collect();
+    let mut tree_accounts: Vec<String> = members.iter().map(|m| m.account_id.clone()).collect();
+    tree_accounts.sort();
+    tree_accounts.dedup();
+    let mut add: Vec<Vec<u8>> = vec![];
+    let mut added: Vec<Value> = vec![];
+    let mut recipients: Vec<String> = vec![];
+    let mut refused: Vec<String> = vec![];
+    let mut newcomer: Option<String> = None;
+    for item in claimed {
+        let instance = item
+            .get("instanceId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| bad("a claimed key package names its instanceId"))?;
+        let data = item
+            .get("data")
+            .and_then(Value::as_str)
+            .and_then(|d| B64.decode(d).ok())
+            .ok_or_else(|| bad("a claimed key package's data is base64"))?;
+        let leaf = engine.key_package_identity(&data).ok().filter(|leaf| {
+            let account_ok = match &admitted {
+                Some(accounts) => accounts.contains(&leaf.account_id),
+                None => {
+                    tree_accounts.contains(&leaf.account_id)
+                        || (tree_accounts.len() == 1 && newcomer.as_ref().is_none_or(|n| *n == leaf.account_id))
+                }
+            };
+            leaf.instance_id == instance
+                && account_ok
+                && !held.contains(&leaf.instance_id.as_str())
+                && engine.directory.verifies(leaf)
+                && !recipients.contains(&leaf.instance_id)
+        });
+        let Some(leaf) = leaf else {
+            refused.push(instance.to_string());
+            continue;
+        };
+        if admitted.is_none() && !tree_accounts.contains(&leaf.account_id) {
+            newcomer = Some(leaf.account_id.clone());
+        }
+        added.push(json!({ "instanceId": leaf.instance_id, "accountId": leaf.account_id }));
+        recipients.push(leaf.instance_id);
+        add.push(data);
+    }
+    if add.is_empty() {
+        return Ok(json!({ "event": Value::Null, "refused": refused }));
+    }
+    let out = engine.commit(group_id, &add, &[])?;
+    let mut commit = json!({
+        "newEpoch": out.epoch + 1,
+        "kind": "member",
+        "addedLeaves": added,
+        "removedLeaves": [],
+        "groupInfo": B64.encode(&out.group_info),
+    });
+    if let Some(welcome) = &out.welcome {
+        commit["welcome"] = json!({ "payload": B64.encode(welcome), "recipients": recipients });
+    }
+    Ok(json!({
+        "event": {
+            "idempotencyKey": idempotency_key(engine, key)?,
+            "kind": "mls_commit",
+            "epoch": out.epoch,
+            "payload": B64.encode(&out.commit),
+            "commit": commit,
+        },
+        "refused": refused,
+    }))
+}
+
 /// Joins an existing conversation from its stored GroupInfo (`GET /v1/conversations/:id/group-info`) by external
 /// commit: every leaf of its tree must be a verified device first. A device that already holds a leaf under its key
 /// (it lost its state) resyncs. Answers the group id and the event to post (`POST /v1/conversations/:id/events`); the
