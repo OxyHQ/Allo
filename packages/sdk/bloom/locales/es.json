@@ -114,8 +114,7 @@
       "missingHint": "Puede que se haya eliminado o que sea de otra cuenta."
     },
     "new": {
-      "nobody": "Busca a alguien a quien escribir",
-      "noDevice": "{name} aún no está en Allo."
+      "nobody": "Busca a alguien a quien escribir"
     },
     "handoff": {
       "title": "Tus chats están en Allo",

@@ -33,8 +33,7 @@
       "missingHint": "Potrebbe essere stata eliminata o appartenere a un altro account."
     },
     "new": {
-      "nobody": "Cerca qualcuno a cui scrivere",
-      "noDevice": "{name} non è ancora su Allo."
+      "nobody": "Cerca qualcuno a cui scrivere"
     },
     "handoff": {
       "title": "Le tue chat sono in Allo",

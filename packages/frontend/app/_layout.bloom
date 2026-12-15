@@ -63,6 +63,8 @@ struct RootLayout: View {
       defer { stop() }
       await Task.cancellation
     }
+    // The account that leaves this device (signed out or switched away from) takes its recent people with it.
+    .task(id: session.accountId ?? "") { AlloApp.shared.accountChanged(session.accountId) }
     // A tapped notification opens what it is about: a channel's post, or the conversation of a new message.
     .task(id: session.accountId ?? "") {
       let stop = Notifications.onOpen { data in openPush(alloPushTarget(data)) }

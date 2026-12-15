@@ -1,0 +1,23 @@
+import AlloApp
+import AlloShare
+
+@MainActor
+func recentsAfterSwitch() async -> [String] {
+  let recents = AlloRecents.shared
+  recents.forget("acct-a")
+  recents.forget("acct-b")
+  recents.remember("acct-a", [AlloRecipient(id: "u1", name: "Ana")])
+  recents.remember("acct-b", [AlloRecipient(id: "u2", name: "Bea")])
+  let app = AlloApp()
+  app.accountChanged("acct-a")
+  let kept = recents.people("acct-a").map { $0.id }.joined(separator: ",")
+  app.accountChanged("acct-b")
+  let afterSwitch = recents.people("acct-a").map { $0.id }.joined(separator: ",")
+  app.accountChanged(none)
+  let afterSignOut = recents.people("acct-b").map { $0.id }.joined(separator: ",")
+  return [kept, afterSwitch, afterSignOut]
+}
+
+test("the account that leaves the device takes its recent people with it, on a switch and on a sign-out") {
+  #expect(await recentsAfterSwitch() == ["u1", "", ""])
+}

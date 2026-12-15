@@ -33,8 +33,7 @@
       "missingHint": "Potser s'ha eliminat o és d'un altre compte."
     },
     "new": {
-      "nobody": "Cerca algú a qui escriure",
-      "noDevice": "{name} encara no és a Allo."
+      "nobody": "Cerca algú a qui escriure"
     },
     "handoff": {
       "title": "Els teus xats són a Allo",

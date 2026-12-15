@@ -33,8 +33,7 @@
       "missingHint": "Mungkin sudah dihapus, atau milik akun lain."
     },
     "new": {
-      "nobody": "Cari seseorang untuk dikirimi pesan",
-      "noDevice": "{name} belum ada di Allo."
+      "nobody": "Cari seseorang untuk dikirimi pesan"
     },
     "handoff": {
       "title": "Chat Anda ada di Allo",

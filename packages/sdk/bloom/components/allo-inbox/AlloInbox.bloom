@@ -1164,9 +1164,6 @@ struct AlloNewChat: View {
 
   func notice() -> String? {
     guard let said = outcome else { return none }
-    if said == AlloSendOutcome.noDevice {
-      return String(localized: "allo.new.noDevice", args: ["name": person?.name ?? ""], defaultValue: "{name} isn't on Allo yet.")
-    }
     return alloSendFailure(said)
   }
 

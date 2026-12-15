@@ -172,7 +172,7 @@ func directSend() async -> [String] {
   let result = await send.sendDirect(people, link: "https://mention.org/p/p1", direct: AlloDirect(send: { text, person in
     asked.append("\(person):\(text)")
     if person == "u1" { return AlloSendOutcome.sent }
-    if person == "u2" { return AlloSendOutcome.noDevice }
+    if person == "u2" { return AlloSendOutcome.unavailable }
     return AlloSendOutcome.failed("unreachable")
   }))
   return [
