@@ -332,6 +332,19 @@ public struct AlloChannelOwner: Equatable, Identifiable {
   }
 }
 
+/// The accounts the reader operates, as Oxy's `GET /accounts` lists them (the reader excluded): who a channel can belong to, and whose
+/// channels are the reader's to run. One reading for every host (`AlloChannelsHost.operatedAccounts`).
+public func alloOperatedOwners(_ payload: JSONValue?, reader: String) -> [AlloChannelOwner] {
+  (payload?["accounts"]?.array ?? []).compactMap { node in
+    guard let id = node["accountId"]?.string else { return none }
+    if id == reader { return none }
+    let row = node["account"] ?? JSONValue.null
+    let handle = row["username"]?.string ?? ""
+    let name = row["name"]?["displayName"]?.string ?? ""
+    return AlloChannelOwner(id: id, name: name.isEmpty ? handle : name, handle: handle)
+  }
+}
+
 /// One person asking to follow a private channel: their Oxy account and when they asked (epoch milliseconds).
 public struct AlloChannelRequest: Equatable, Identifiable {
   public let id: String
@@ -362,6 +375,10 @@ public struct AlloChannelsHost {
   public let send: (AlloChannelsRequest) async -> AlloChannelsReply
   /// The accounts the reader may make a channel for and publish as: themself first, then the accounts they operate.
   public var operatedAccounts: () async -> [AlloChannelOwner] = { [] }
+  /// The host lets the channels' admins run them here: publish, edit and delete posts, the settings and the follow requests (Allo).
+  /// False in a host that only reads channels in its chats (Mention): its readers, admins too, read, follow, react and turn the
+  /// notifications on and off, and run their channels in Allo.
+  public var administers: Bool = true
   /// Private channels can be created only through the host's device of the reader's chats; none: standard only.
   public var privateMaker: AlloPrivateChannelMaker? = none
   /// Photos and videos for a post; none: text only.
