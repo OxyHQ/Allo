@@ -40,6 +40,19 @@ export interface V1RouterDeps {
   devices?: DeviceServiceDeps;
   /** Channels' account authority (ADR 0004); Oxy when absent. */
   channels?: ChannelRouteDeps;
+  /** The per-account bounds of the writes anyone with a session can repeat (`WriteLimits`). */
+  writeLimits: WriteLimits;
+}
+
+/**
+ * Per-account bounds on the `/v1` writes a session alone can repeat at will, beside the app-wide limit: registering a
+ * device (each one is a Key Transparency entry and a notice on the account's other devices) and opening a pending chat
+ * (each one lands among the recipient's message requests the day they join). `runtimeApp.ts` builds them with Oxy's rate
+ * limit; a test hands its own.
+ */
+export interface WriteLimits {
+  devices: RequestHandler;
+  pendingChats: RequestHandler;
 }
 
 export function createV1Router(deps: V1RouterDeps): Router {
@@ -51,10 +64,15 @@ export function createV1Router(deps: V1RouterDeps): Router {
   router.use(createChannelReadRoutes(deps.channels));
   router.use(createManagedTeamRoutes(deps));
   router.use(createInstanceRoutes(deps));
-  router.use(createDeviceRoutes(deps.devices ?? {}));
+  router.use(createDeviceRoutes(deps.devices ?? {}, deps.writeLimits.devices));
   router.use(createDevicePushRoutes(deps));
   router.use(createKtRoutes());
-  router.use(createPendingChatRoutes(deps));
+  router.use(
+    createPendingChatRoutes({
+      instanceAuth: deps.instanceAuth,
+      limit: deps.writeLimits.pendingChats,
+    }),
+  );
   router.use(createKeyPackageRoutes(deps));
   router.use(createConversationRoutes(deps));
   router.use(createEventRoutes(deps));

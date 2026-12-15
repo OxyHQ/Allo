@@ -2,7 +2,7 @@
  * `device_directory_updates` (ADR 0003, 3.2): the account's device changes waiting for, then carrying, their Key
  * Transparency epoch. Appended in the same transaction as the instance change it records.
  */
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { uuidv7 } from '@oxy.so/db';
 import { getDb, type AlloDatabaseOrTransaction } from '../index';
 import { deviceDirectoryUpdates, type DeviceDirectoryAction } from '../schema/deviceDirectory';
@@ -71,4 +71,35 @@ export async function listUnpublishedDeviceDirectoryUpdates(
     .where(isNull(deviceDirectoryUpdates.publishedEpoch))
     .orderBy(asc(deviceDirectoryUpdates.createdAt), asc(deviceDirectoryUpdates.id))
     .limit(limit);
+}
+
+/**
+ * Which of `accountIds` have a device the log lists as theirs now: a device whose latest PUBLISHED change is `added`. Only
+ * published epochs count (a change still waiting is not verifiable by anyone), and a device the log has since revoked does
+ * not: the answer is the log's, never the instance table's.
+ */
+export async function accountsWithPublishedDevice(
+  accountIds: readonly string[],
+  db: AlloDatabaseOrTransaction = getDb(),
+): Promise<Set<string>> {
+  if (accountIds.length === 0) return new Set();
+  const latest = await db
+    .selectDistinctOn([deviceDirectoryUpdates.instanceId], {
+      accountId: deviceDirectoryUpdates.accountId,
+      action: deviceDirectoryUpdates.action,
+    })
+    .from(deviceDirectoryUpdates)
+    .where(
+      and(
+        inArray(deviceDirectoryUpdates.accountId, [...accountIds]),
+        isNotNull(deviceDirectoryUpdates.publishedEpoch),
+      ),
+    )
+    .orderBy(
+      asc(deviceDirectoryUpdates.instanceId),
+      desc(deviceDirectoryUpdates.publishedEpoch),
+      desc(deviceDirectoryUpdates.createdAt),
+      desc(deviceDirectoryUpdates.id),
+    );
+  return new Set(latest.filter((row) => row.action === 'added').map((row) => row.accountId));
 }

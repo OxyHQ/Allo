@@ -43,6 +43,7 @@ function appWith(overrides: Partial<CreateAppDependencies> = {}, postgres = true
     serviceAuth: fixtureOxy.middleware.service(),
     instanceAuth,
     rateLimit: pass,
+    writeLimits: { devices: pass, pendingChats: pass },
     cors: pass,
     webhooks: express.Router(),
     api: { profile: express.Router(), reports: express.Router(), directory: express.Router() },

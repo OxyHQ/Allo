@@ -193,6 +193,7 @@ export async function createPlatformHarness(
     serviceAuth: oxy.middleware.service(),
     instanceAuth: requireInstance({ getDb }),
     rateLimit: passThrough,
+    writeLimits: { devices: passThrough, pendingChats: passThrough },
     cors: passThrough,
     webhooks: express.Router(),
     api: { profile: express.Router(), reports: express.Router(), directory: express.Router() },

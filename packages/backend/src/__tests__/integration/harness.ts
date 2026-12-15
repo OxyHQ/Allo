@@ -131,6 +131,7 @@ export class Harness {
       serviceAuth: fixtureOxy.middleware.service(),
       instanceAuth: requireInstance({ getDb }),
       rateLimit: pass,
+      writeLimits: { devices: pass, pendingChats: pass },
       cors: pass,
       webhooks: express.Router(),
       api: { profile: express.Router(), reports: express.Router(), directory: express.Router() },

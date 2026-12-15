@@ -14,6 +14,7 @@ import { getDb, type AlloDatabase } from '../../db';
 import {
   claimKeyPackage,
   countAvailableKeyPackages,
+  countRecentClaimsByAccount,
   insertKeyPackages,
 } from '../../db/platform/keyPackageRepository';
 import { getRealtime } from '../../runtime/realtime';
@@ -57,7 +58,16 @@ export async function uploadKeyPackages(
 }
 
 /**
- * One package per requested instance, all in one transaction. An instance
+ * The most packages of one device another account may take in a day. A package is spent on adding that device to a
+ * conversation (a new chat with its person, a group), a handful a day; without a bound any account could empty a stranger's
+ * stock and leave them out of every new conversation until their devices came back online to upload more.
+ */
+export const KEY_PACKAGE_CLAIMS_PER_DEVICE_PER_DAY = 20;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * One package per requested instance, all in one transaction. A claim that would take more than
+ * `KEY_PACKAGE_CLAIMS_PER_DEVICE_PER_DAY` of another account's device in a day is `rate_limited`, naming those devices. An instance
  * with nothing left lands in `missing`. Afterwards, every instance whose
  * stock dropped below the low-water mark is nudged.
  */
@@ -73,6 +83,22 @@ export async function claimKeyPackages(
     caller.accountId,
     ...instances.map((instance) => instance.accountId),
   ]);
+  const taken = await countRecentClaimsByAccount(
+    unique,
+    caller.accountId,
+    new Date(Date.now() - DAY_MS),
+    db,
+  );
+  const spent = unique.filter(
+    (id) => (taken.get(id) ?? 0) >= KEY_PACKAGE_CLAIMS_PER_DEVICE_PER_DAY,
+  );
+  if (spent.length > 0) {
+    throw new AlloHttpError(
+      'rate_limited',
+      `At most ${KEY_PACKAGE_CLAIMS_PER_DEVICE_PER_DAY} key packages of another account's device a day`,
+      { instanceIds: spent },
+    );
+  }
   const claimed = await db.transaction(async (tx) => {
     const out: ClaimKeyPackagesResponse = { keyPackages: [], missing: [] };
     for (const instanceId of unique) {

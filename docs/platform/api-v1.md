@@ -205,12 +205,15 @@ it `active`, clears the challenge, and emits `instance.approved` to
 | --- | --- | --- | --- | --- | --- |
 | GET | `/v1/key-packages` | instance-signed | — | `KeyPackageStockResponse` `{ available }` | — |
 | PUT | `/v1/key-packages` | instance-signed | `UploadKeyPackagesRequest` (1..50 `KeyPackageUpload`) | `UploadKeyPackagesResponse` `{ available }` | `validation_failed`, `idempotency_conflict` (duplicate `ref`) |
-| POST | `/v1/key-packages/claim` | instance-signed | `ClaimKeyPackagesRequest` (1..100 instance ids) | `ClaimKeyPackagesResponse` `{ keyPackages, missing }` | `validation_failed` |
+| POST | `/v1/key-packages/claim` | instance-signed | `ClaimKeyPackagesRequest` (1..100 instance ids) | `ClaimKeyPackagesResponse` `{ keyPackages, missing }` | `validation_failed`, `rate_limited` |
 
 `KeyPackageUpload` is `{ ciphersuite: 1..65535, ref: base64 ≤128, data: base64 ≤8192 }`.
 A claim consumes at most one package per instance, atomically; an instance
 with none left appears in `missing` rather than failing the call. An instance
-whose stock drops below the low-water mark is sent `keypackages.low`.
+whose stock drops below the low-water mark is sent `keypackages.low`. Another
+account takes at most 20 packages of one device a day
+(`KEY_PACKAGE_CLAIMS_PER_DEVICE_PER_DAY`): past that the claim is `rate_limited`,
+`details.instanceIds` naming the devices, so nobody can empty a stranger's stock.
 
 **Read the stock before topping it up.** Nothing expires a key package and no
 sweep collects one, so whatever is uploaded stays — on the server, and with its
@@ -250,7 +253,14 @@ is `request` (it is `accepted` otherwise) until they accept it
 (`POST …/accept`); deleting one is `leave`. Their devices get no push for it
 (the socket still nudges). The rule decides only new conversations: an existing
 DM is converged on whatever the setting says now. `POST /v1/pending-chats` is
-decided the same way, and its answer says the `inbox` the chat will land in.
+decided the same way, after Oxy's messaging safety (`requireMessageAccess`, as
+for a conversation of the two), and its answer says the `inbox` the chat will
+land in. An account waits for at most 50 people at once
+(`PENDING_CHATS_OPEN_MAX`; `rate_limited` past it), and a wait is ready
+(`GET /v1/pending-chats/ready`) only when the recipient has a device in a
+published Key Transparency epoch that the log has not since revoked. `POST
+/v1/devices` (20 an hour) and `POST /v1/pending-chats` (120 an hour) are also
+bounded per account (`WriteLimits`, `runtimeApp.ts`).
 `GET /api/chat-privacy/accepts/:accountId` (`{ accepts, reason?, inbox? }`) and
 `GET /api/chat-privacy/requests` (`{ count }`, requests and chats waiting for
 the caller's first device from people they do not follow) answer the same

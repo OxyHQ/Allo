@@ -9,7 +9,10 @@ import {
   uploadKeyPackagesResponseSchema,
 } from '@allo/shared-types';
 import * as schema from '../../db/schema';
-import { KEY_PACKAGE_LOW_WATER_MARK } from '../../services/platform/keyPackageService';
+import {
+  KEY_PACKAGE_CLAIMS_PER_DEVICE_PER_DAY,
+  KEY_PACKAGE_LOW_WATER_MARK,
+} from '../../services/platform/keyPackageService';
 import {
   accountId,
   createPlatformHarness,
@@ -132,6 +135,54 @@ describe('POST /v1/key-packages/claim', () => {
     expect(
       consumed.every((row) => row.consumedAt !== null && row.consumedByInstanceId === claimer.id),
     ).toBe(true);
+  });
+
+  it(`lets another account take at most ${KEY_PACKAGE_CLAIMS_PER_DEVICE_PER_DAY} of one device's packages a day`, async () => {
+    const claimer = await TestInstance.register(h.app, accountId());
+    const claimerSecond = await TestInstance.register(h.app, claimer.accountId, {
+      platform: 'ios',
+    });
+    const target = await TestInstance.register(h.app, accountId());
+    const own = await TestInstance.register(h.app, claimer.accountId, { platform: 'android' });
+    await claimer.approve(claimerSecond);
+    await claimer.approve(own);
+    await target.stockKeyPackages(KEY_PACKAGE_CLAIMS_PER_DEVICE_PER_DAY + 2);
+    await own.stockKeyPackages(KEY_PACKAGE_CLAIMS_PER_DEVICE_PER_DAY + 2);
+    for (let i = 0; i < KEY_PACKAGE_CLAIMS_PER_DEVICE_PER_DAY; i++) {
+      // Spread over the account's two devices: the bound is the account's, not one device's.
+      const device = i % 2 === 0 ? claimer : claimerSecond;
+      const res = await device.signed('post', '/v1/key-packages/claim', {
+        instanceIds: [target.id],
+      });
+      expect(res.status).toBe(200);
+    }
+    const drained = await claimer.signed('post', '/v1/key-packages/claim', {
+      instanceIds: [target.id],
+    });
+    expect(drained.status).toBe(429);
+    expect(drained.body.error.code).toBe('rate_limited');
+    expect(drained.body.error.details).toEqual({ instanceIds: [target.id] });
+    // The target keeps what is left; the account's own devices are never bounded.
+    const left = await h.db
+      .select()
+      .from(schema.keyPackages)
+      .where(
+        and(eq(schema.keyPackages.instanceId, target.id), isNull(schema.keyPackages.consumedAt)),
+      );
+    expect(left.length).toBe(2);
+    for (let i = 0; i <= KEY_PACKAGE_CLAIMS_PER_DEVICE_PER_DAY; i++) {
+      const res = await claimer.signed('post', '/v1/key-packages/claim', { instanceIds: [own.id] });
+      expect(res.status).toBe(200);
+    }
+    // A day later the bound is spent no more.
+    await h.db
+      .update(schema.keyPackages)
+      .set({ consumedAt: new Date(Date.now() - 25 * 60 * 60 * 1000) })
+      .where(eq(schema.keyPackages.instanceId, target.id));
+    const nextDay = await claimer.signed('post', '/v1/key-packages/claim', {
+      instanceIds: [target.id],
+    });
+    expect(nextDay.status).toBe(200);
   });
 
   it('nudges the instance whose stock fell below the low-water mark, and only then', async () => {
