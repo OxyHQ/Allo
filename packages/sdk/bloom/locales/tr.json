@@ -33,8 +33,7 @@
       "missingHint": "Silinmiş ya da başka bir hesaba ait olabilir."
     },
     "new": {
-      "nobody": "Yazacağın birini ara",
-      "noDevice": "{name} henüz Allo'da değil."
+      "nobody": "Yazacağın birini ara"
     },
     "handoff": {
       "title": "Sohbetlerin Allo'da",

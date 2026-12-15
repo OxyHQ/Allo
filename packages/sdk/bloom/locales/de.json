@@ -33,8 +33,7 @@
       "missingHint": "Er wurde vielleicht gelöscht oder gehört zu einem anderen Konto."
     },
     "new": {
-      "nobody": "Suche jemanden, dem du schreiben möchtest",
-      "noDevice": "{name} ist noch nicht bei Allo."
+      "nobody": "Suche jemanden, dem du schreiben möchtest"
     },
     "handoff": {
       "title": "Deine Chats sind in Allo",

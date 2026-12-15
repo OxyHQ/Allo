@@ -33,8 +33,7 @@
       "missingHint": "它可能已被删除，或属于其他账号。"
     },
     "new": {
-      "nobody": "搜索要发消息的人",
-      "noDevice": "{name} 还没有使用 Allo。"
+      "nobody": "搜索要发消息的人"
     },
     "handoff": {
       "title": "你的聊天在 Allo 中",

@@ -53,8 +53,6 @@ public final class AlloRecents {
 /// What sending to one person did.
 public enum AlloSendOutcome: Equatable {
   case sent
-  /// The person has no device yet (or the API has no devices to give): hand Allo a link instead.
-  case noDevice
   /// The person has no device yet: the message waits on this device, sealed with its state, and goes on its own the moment
   /// their first device is in the log (deferred delivery, ADR 0003). The person is told someone wrote.
   case queued
@@ -195,7 +193,7 @@ public final class AlloSendModel {
       switch outcome {
       case .sent, .queued:
         sent.append(person)
-      case .noDevice, .unavailable:
+      case .unavailable:
         handOff.append(person)
       case .failed:
         failed.append(person)

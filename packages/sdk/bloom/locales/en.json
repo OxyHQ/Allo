@@ -114,8 +114,7 @@
       "missingHint": "It may have been removed, or it belongs to another account."
     },
     "new": {
-      "nobody": "Search for someone to write to",
-      "noDevice": "{name} isn't on Allo yet."
+      "nobody": "Search for someone to write to"
     },
     "handoff": {
       "title": "Your chats are in Allo",

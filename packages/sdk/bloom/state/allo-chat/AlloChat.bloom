@@ -4,7 +4,7 @@
 //       deviceName: "Mention en Pixel", authorization: { await account.authorization() },
 //       appAssertion: { await account.appAssertion()?.assertion }, clientId: mentionOxyClientId))
 //     .task { _ = await chat.start() }                    // registers the device the first time, silently
-//     let outcome = await chat.send("look https://mention.earth/p/1", to: personId)   // .sent, or .noDevice: hand Allo a link
+//     let outcome = await chat.send("look https://mention.earth/p/1", to: personId)   // .sent, .queued, or .unavailable: hand Allo a link
 //
 // What it does, with the engine (`MlsEngine`, the Rust OpenMLS core) holding every key:
 //
@@ -457,8 +457,9 @@ public final class AlloChat {
   @ObservationIgnored let transport: AlloTransport
   @ObservationIgnored let store: KeyValueStore
   @ObservationIgnored let vault: SecretVault
-  /// A test's fixed signing key (base64 secret, public), so its Key Transparency answers can be made ahead.
-  @ObservationIgnored let fixedKey: (String, String)?
+  /// A test's fixed signing key (base64 secret, public), so its Key Transparency answers can be made ahead. Set by the
+  /// module's tests before `start()`; internal, so no host can pin a device's key.
+  @ObservationIgnored var fixedKey: (String, String)? = none
   @ObservationIgnored var engine: MlsEngine? = none
   @ObservationIgnored var storageKey: String = ""
   @ObservationIgnored var record = AlloChatRecord()
@@ -486,12 +487,11 @@ public final class AlloChat {
 
   /// `store` keeps what is not secret (which device this installation is, the state's generation); `vault` the keys and the
   /// sealed state (a test gives its own of each).
-  public init(host: AlloChatHost, transport: AlloTransport? = none, store: KeyValueStore = KeyValueStore(name: "allo.chat"), vault: SecretVault? = none, fixedKey: (String, String)? = none) {
+  public init(host: AlloChatHost, transport: AlloTransport? = none, store: KeyValueStore = KeyValueStore(name: "allo.chat"), vault: SecretVault? = none) {
     self.host = host
     self.transport = transport ?? AlloTransport.http(host.apiURL)
     self.store = store
     self.vault = vault ?? SecretVault(name: "allo.\(host.accountId)")
-    self.fixedKey = fixedKey
   }
 
   /// The account this device belongs to.

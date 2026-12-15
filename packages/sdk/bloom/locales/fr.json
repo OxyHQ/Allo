@@ -33,8 +33,7 @@
       "missingHint": "Elle a peut-être été supprimée, ou elle appartient à un autre compte."
     },
     "new": {
-      "nobody": "Recherchez quelqu'un à qui écrire",
-      "noDevice": "{name} n'est pas encore sur Allo."
+      "nobody": "Recherchez quelqu'un à qui écrire"
     },
     "handoff": {
       "title": "Vos discussions sont dans Allo",

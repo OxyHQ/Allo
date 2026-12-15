@@ -69,6 +69,8 @@ public final class AlloApp {
   public static let shared = AlloApp()
 
   var chats: [String: AlloChat] = [:]
+  /// The account `accountChanged` last saw on this device.
+  var signedInAccount: String? = none
   var channelSets: [String: AlloChannels] = [:]
   var privacyStores: [String: PrivacyStore] = [:]
 
@@ -178,6 +180,17 @@ public final class AlloApp {
     if let chat = self.chat() {
       let _ = await chat.unregisterPush()
     }
+    AlloRecents.shared.forget(Session.shared.accountId)
     await Session.shared.signOut()
+  }
+
+  /// The account on this device changed (a sign-in, a switch, a sign-out from any screen, Oxy's own sheet included): the
+  /// account that left takes its recent people with it (`AlloRecents`, the send sheet's "lately"), so whoever uses this device
+  /// next never sees who it wrote to.
+  public func accountChanged(_ account: String?) {
+    if let left = self.signedInAccount, left != account {
+      AlloRecents.shared.forget(left)
+    }
+    self.signedInAccount = account
   }
 }

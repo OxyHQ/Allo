@@ -2,6 +2,12 @@ import AlloChat
 import AlloShare
 import MlsEngine
 
+/// `chat` with a test's fixed signing key (`AlloChat.fixedKey`, internal: no host can set it).
+func fixedChat(_ chat: AlloChat, _ key: (String, String)) -> AlloChat {
+  chat.fixedKey = key
+  return chat
+}
+
 // A small Allo server in memory: the routes `AlloChat` calls, the deliveries of each device, and Key Transparency answers
 // from a real `allo-kt` for fixed test devices (`KtFixture.test.bloom`). It checks no signature (the engine's own tests and
 // the backend's do); it records which requests were signed.
@@ -463,8 +469,6 @@ func outcomeName(_ outcome: AlloSendOutcome) -> String {
   switch outcome {
   case .sent:
     return "sent"
-  case .noDevice:
-    return "noDevice"
   case .queued:
     return "queued"
   case .unavailable:
@@ -488,7 +492,7 @@ func chat(_ server: FakeAllo, _ account: String, _ device: String, store: String
     appAssertion: { assertion ? "assertion-\(device)" : none },
     clientId: clientId,
   )
-  return AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: store), vault: SecretVault(name: "vault." + store), fixedKey: seed(device))
+  return fixedChat(AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: store), vault: SecretVault(name: "vault." + store)), seed(device))
 }
 
 @MainActor
@@ -526,9 +530,9 @@ test("Mention's device registers itself and sends at once; the other person's de
 }
 
 @MainActor
-func noDeviceAndUnproven() async -> [String] {
+func queuedAndUnproven() async -> [String] {
   let server = FakeAllo()
-  let mention = chat(server, "alice", "a-mention", store: "test.chat.nodevice.alice")
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.queued.alice")
   let unproven = chat(server, "alice", "a-mention", store: "test.chat.unproven", assertion: false)
   let toCarol = await mention.send("hola", to: "carol")
   let fromUnproven = await unproven.send("hola", to: "bob")
@@ -536,7 +540,7 @@ func noDeviceAndUnproven() async -> [String] {
 }
 
 test("a person with no device gets the message later; an app that cannot prove itself is no device") {
-  #expect(await noDeviceAndUnproven() == ["true", "true", "true"])
+  #expect(await queuedAndUnproven() == ["true", "true", "true"])
 }
 
 @MainActor
@@ -565,7 +569,7 @@ func deferredDelivery() async -> [String] {
     appAssertion: { "assertion-a-mention" },
     tellRecipient: { person in told.append(person) },
   )
-  let mention = AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.deferred.alice"), vault: SecretVault(name: "vault.test.chat.deferred.alice"), fixedKey: seed("a-mention"))
+  let mention = fixedChat(AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.deferred.alice"), vault: SecretVault(name: "vault.test.chat.deferred.alice")), seed("a-mention"))
   let bob = chat(server, "bob", "b-allo", store: "test.chat.deferred.bob")
   var out: [String] = []
   // Bob has no device: the message waits on Mention's device, in a waiting conversation, shown pending; Allo keeps only
@@ -1097,10 +1101,10 @@ func attachmentEndToEnd() async -> [String] {
   let alice = chat(server, "alice", "a-mention", store: "test.chat.attach.alice")
   var bobHost = AlloChatHost(accountId: "bob", apiURL: "https://allo.test", platform: "android", deviceName: "Allo en Pixel", authorization: { "Bearer token-bob" }, appAssertion: { "assertion-b-allo" })
   bobHost.attachments = oxy.host()
-  let bob = AlloChat(host: bobHost, transport: server.transport, store: KeyValueStore(name: "test.chat.attach.bob"), vault: SecretVault(name: "vault.test.chat.attach.bob"), fixedKey: seed("b-allo"))
+  let bob = fixedChat(AlloChat(host: bobHost, transport: server.transport, store: KeyValueStore(name: "test.chat.attach.bob"), vault: SecretVault(name: "vault.test.chat.attach.bob")), seed("b-allo"))
   var aliceHost = AlloChatHost(accountId: "alice", apiURL: "https://allo.test", platform: "android", deviceName: "Mention en Pixel", authorization: { "Bearer token-alice" }, appAssertion: { "assertion-a-mention" })
   aliceHost.attachments = oxy.host()
-  let sender = AlloChat(host: aliceHost, transport: server.transport, store: KeyValueStore(name: "test.chat.attach.alice2"), vault: SecretVault(name: "vault.test.chat.attach.alice2"), fixedKey: seed("a-mention"))
+  let sender = fixedChat(AlloChat(host: aliceHost, transport: server.transport, store: KeyValueStore(name: "test.chat.attach.alice2"), vault: SecretVault(name: "vault.test.chat.attach.alice2")), seed("a-mention"))
   var out: [String] = []
   let _ = await bob.start()
   let _ = await sender.start()
@@ -1170,7 +1174,7 @@ func brokenAttachmentSkipped() async -> [String] {
   oxy.answer = sampleBytes(40)
   var aliceHost = AlloChatHost(accountId: "alice", apiURL: "https://allo.test", platform: "android", deviceName: "Mention en Pixel", authorization: { "Bearer token-alice" }, appAssertion: { "assertion-a-mention" })
   aliceHost.attachments = oxy.host()
-  let alice = AlloChat(host: aliceHost, transport: server.transport, store: KeyValueStore(name: "test.chat.kinds.alice"), vault: SecretVault(name: "vault.test.chat.kinds.alice"), fixedKey: seed("a-mention"))
+  let alice = fixedChat(AlloChat(host: aliceHost, transport: server.transport, store: KeyValueStore(name: "test.chat.kinds.alice"), vault: SecretVault(name: "vault.test.chat.kinds.alice")), seed("a-mention"))
   let bob = chat(server, "bob", "b-allo", store: "test.chat.kinds.bob")
   let _ = await bob.start()
   let _ = await alice.start()
@@ -1262,7 +1266,7 @@ func refusedAndQuiet() async -> [String] {
     appAssertion: { "assertion-a-mention" },
     tellRecipient: { person in told.append(person) },
   )
-  let mention = AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.refused.alice"), vault: SecretVault(name: "vault.test.chat.refused.alice"), fixedKey: seed("a-mention"))
+  let mention = fixedChat(AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.refused.alice"), vault: SecretVault(name: "vault.test.chat.refused.alice")), seed("a-mention"))
   var out: [String] = []
   // Carol takes no chat from Alice: refused, nothing kept, nobody told.
   out.append(outcomeName(await mention.send("hola", to: "carol")))
@@ -1332,7 +1336,7 @@ func pushRegistration() async -> [String] {
   let allo = chat(server, "bob", "b-allo", store: "test.chat.push.bob")
   var quiet = AlloChatHost(accountId: "alice", apiURL: "https://allo.test", platform: "android", deviceName: "Mention en Pixel", authorization: { "Bearer token-alice" }, appAssertion: { "assertion-a-mention" })
   quiet.notify = false
-  let mention = AlloChat(host: quiet, transport: server.transport, store: KeyValueStore(name: "test.chat.push.alice"), vault: SecretVault(name: "vault.test.chat.push.alice"), fixedKey: seed("a-mention"))
+  let mention = fixedChat(AlloChat(host: quiet, transport: server.transport, store: KeyValueStore(name: "test.chat.push.alice"), vault: SecretVault(name: "vault.test.chat.push.alice")), seed("a-mention"))
   let given = await allo.registerPush(service: "fcm", token: "tok-1")
   let wrongService = await allo.registerPush(service: "webpush", token: "tok-2")
   let notHere = await mention.registerPush(service: "fcm", token: "tok-3")
@@ -1362,12 +1366,12 @@ test("signing out takes the device's push token back from Allo: the phone rings 
 func pushTakenBackWhenNotNotified() async -> [String] {
   let server = FakeAllo()
   var host = AlloChatHost(accountId: "alice", apiURL: "https://allo.test", platform: "android", deviceName: "Mention en Pixel", authorization: { "Bearer token-alice" }, appAssertion: { "assertion-a-mention" })
-  let first = AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.push.quiet.alice"), fixedKey: seed("a-mention"))
+  let first = fixedChat(AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.push.quiet.alice")), seed("a-mention"))
   let given = await first.registerPush(service: "fcm", token: "tok-1")
   let held = server.pushTokens["a-mention"] ?? "-"
   // Allo is installed beside it now: the same device takes no notifications, and takes back the token it gave.
   host.notify = false
-  let quiet = AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.push.quiet.alice"), fixedKey: seed("a-mention"))
+  let quiet = fixedChat(AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.push.quiet.alice")), seed("a-mention"))
   let _ = await quiet.start()
   let again = await quiet.registerPush(service: "fcm", token: "tok-1")
   return ["\(given) \(again)", held, server.pushTokens["a-mention"] ?? "-"]
