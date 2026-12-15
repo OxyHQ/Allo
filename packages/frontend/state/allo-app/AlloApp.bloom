@@ -85,6 +85,7 @@ public final class AlloApp {
     }
     var host = AlloChatHost(
       accountId: account,
+      apiURL: alloAPIBase,
       platform: ALLO_DEVICE_PLATFORM,
       deviceName: alloDeviceName(app: "Allo"),
       authorization: { await session.authorization() },
@@ -114,7 +115,7 @@ public final class AlloApp {
     if let held = self.channelSets[key] {
       return held
     }
-    var host = AlloChannelsHost.http(readerId: session.accountId, authorization: { await session.authorization() })
+    var host = AlloChannelsHost.http(readerId: session.accountId, apiURL: alloAPIBase, authorization: { await session.authorization() })
     if let reader = session.accountId {
       host.operatedAccounts = {
         let me = await session.account.user

@@ -8,6 +8,7 @@
 // https://allo.you), which Allo's API reads when this installation becomes a device of the chats; on Android the app names itself
 // by its client id (`alloOxyClientId`, ADR 0003 B6).
 
+import BuildConfig
 import OxyClient
 import OxyCore
 import OxyHost
@@ -15,8 +16,9 @@ import OxyHost
 /// Allo's application on Oxy (Oxy application `6a2f851751b784a86fd0e92b`): the client id the Expo app's `OxyProvider` used.
 public let alloOxyClientId = "oxy_dk_7b2fab6623e0ac753b38319664d4f0c6bb164e5fc219f60f"
 
-/// Allo's API (`api.allo.you`): the directory, the profile settings and blocks (`/api/…`), the devices and the chats (`/v1/…`).
-public let alloAPIBase = "https://api.allo.you"
+/// Allo's API: the directory, the profile settings and blocks (`/api/…`), the devices and the chats (`/v1/…`). The build's
+/// (`bloom.json`'s `config`): api.allo.you in a release build, the backend on this machine in a debug build.
+public let alloAPIBase = BuildConfig.alloApi
 
 /// Oxy's API: the people, their names and pictures.
 public let oxyAPIBase = "https://api.oxy.so"

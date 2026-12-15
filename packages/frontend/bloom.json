@@ -54,6 +54,12 @@
   // (`/ch/<handle>`, `/ch/<handle>/<postId>`: title, description, canonical, Open Graph, JSON-LD, its posts in the HTML; 404 for a
   // private or missing channel, 410 for a deleted one), the home, robots.txt and the sitemap (the backend's
   // `routes/webDocuments.ts`). Every other screen is behind sign-in and `noindex`.
+  // The build's configuration (Bloom ADR 0012): `BuildConfig.alloApi` is where Allo's API is. A debug build (`bloom dev`, `bloom run`)
+  // talks to the backend on this machine (`bun run dev:backend`, port 4140; a phone reaches it with `adb reverse tcp:4140 tcp:4140`),
+  // never to production, so it never registers a device on a real account. A release build talks to api.allo.you.
+  "config": {
+    "alloApi": { "debug": "http://localhost:4140", "release": "https://api.allo.you" },
+  },
   "web": {
     "documents": { "origin": "https://api.allo.you", "host": "allo.you" },
   },

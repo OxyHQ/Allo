@@ -16,6 +16,10 @@ The Expo app it replaced was never launched and is in git history only.
 - **Layout and theme.** Pure flow layout (stacks, their spacing, padding and frames); the theme is set once at the root
   (`.colorPreset`, the account's colour or Allo's green) and everything inherits it; no literal colours, no shadows; a screen that
   reads data draws Bloom's skeleton, never a spinner.
+- **Where the API is** comes from the build (`bloom.json`'s `config`, Bloom ADR 0012): `BuildConfig.alloApi` is
+  `https://api.allo.you` in a release build and the backend on this machine (`bun run dev:backend`, port 4140; a phone over
+  `adb reverse tcp:4140 tcp:4140`) in a debug one, so `bloom dev` never registers a device on a real account. The app hands it to
+  AlloSDK's hosts; never write an API URL as a literal.
 - **Strings** are in `locales/` (en, es, it), the SDK's in its own `locales/` (15 languages).
 - **Checks**: `bloom check` and `bloom test` in `packages/frontend` (and in `packages/sdk/bloom` for an SDK change), `bloom build
   android --check-only` for the Android Kotlin (CI: `app-android.yml`; locally under `.android-build/android-check.lock`), and
