@@ -1,8 +1,8 @@
 // Allo's chats as complete screens, the same in every app that shows them (Mention now, Allo's own Bloom app later; ADR 0003,
 // 5.1): the recent chats (`AlloInboxScreen`) and one conversation (`AlloConversationView`: a chat, or in its channel mode a channel,
 // whose posts are its messages, ADR 0004 §6; `AlloConversationScreen` is its chat mode), each with its Bloom TopToolbar,
-// its states (the skeleton while the device starts, the empty chats, "not available yet" with Try again) and the notice of a
-// device that started using the person's chats (OK, Remove). They sit over the host's `AlloChat` (the device; every key stays in
+// its states (the skeleton while the device starts, the empty chats, "not available yet" with Try again). Nothing about devices is
+// said here: signing in just works, and the person's devices are a list in the host's settings (`AlloDevicesList`). They sit over the host's `AlloChat` (the device; every key stays in
 // Allo's engine) and know no route: the host hands in its navigation as callbacks (open a conversation, a person) and its
 // session as `AlloPeople`, and its theme reaches them as it reaches any view. Bloom's pieces only: `ListItem` rows with an
 // `Avatar` and a `Badge`; the conversation is BloomUI's (`Conversation`, the one Gemies' chats draw: its list, bubbles, day labels,
@@ -255,31 +255,6 @@ func alloInboxRows(_ chat: AlloChat, _ names: AlloInboxPeople, _ people: AlloPeo
   }
 }
 
-/// The notices of devices that started using the person's chats ("Mention (Android)"), each with Remove (takes the device off
-/// the account) and OK (keeps it).
-struct AlloDeviceNotices: View {
-  let chat: AlloChat
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: .sm) {
-      for alert in chat.alerts {
-        ListItem(String(localized: "allo.inbox.newDevice", defaultValue: "A new device started using your chats"))
-        .supporting(alert.name.isEmpty ? alloAppName(alert.app) : alert.name)
-        .trailing(
-          HStack(alignment: .center, spacing: .xs) {
-            Button(String.common(.ok)).style(.subtle).size(.compact).onPress { chat.dismiss(alert) }
-            Button(String.common(.remove)).style(.subtle).tint(.danger).size(.compact).testID("allo-device-remove-\(alert.id)").onPress {
-              Task { let _ = await chat.remove(alert) }
-            }
-          },
-        )
-        .id(alert.id)
-      }
-    }
-    .frame(width: .full)
-  }
-}
-
 /// The skeleton of the chats: four rows, a picture and a line.
 struct AlloInboxSkeleton: View {
   var body: some View {
@@ -453,7 +428,6 @@ public struct AlloInboxScreen: View {
     let channelRows = channels.map { alloChannelInboxRows($0.inChats) } ?? []
     ScrollView {
       VStack(alignment: .leading, spacing: .sm) {
-        AlloDeviceNotices(chat: chat)
         if view == AlloChatsView.ready && !chat.requests.isEmpty {
           AlloRequestsEntry(count: chat.requests.count, onPress: { showingRequests = true })
         }
@@ -1125,7 +1099,6 @@ struct AlloConversationLive: View {
         AlloThread(
           lines: alloThreadLines(messages, me: me, today: String(localized: "allo.thread.today", defaultValue: "Today"), yesterday: String(localized: "allo.thread.yesterday", defaultValue: "Yesterday")),
           row: { line in AlloThreadRow(chat: chat, line: line, messages: messages, me: me) },
-          header: { AlloDeviceNotices(chat: chat) },
         )
       },
     )

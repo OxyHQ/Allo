@@ -282,16 +282,10 @@ extension AlloChat {
       self.dropEncoded(encoded, document)
       encoded = document
       let named = AlloAttachment(id: uploaded, key: attachment.key, chunk: attachment.chunk, size: attachment.size, plain: plain, kind: attachment.kind, mime: attachment.mime, name: attachment.name, width: attachment.width, height: attachment.height, duration: attachment.duration, thumb: attachment.thumb, blurhash: attachment.blurhash)
-      try await self.trustEpoch()
-      let _ = try await self.lookUp(held.peer)
-      let _ = try await self.lookUp(self.host.accountId)
-      let conversation = try await self.conversationReady(with: held.peer)
-      let id = try await self.postSealed(alloAttachmentBody(named, caption: caption), in: conversation)
+      // The message itself, with the device held alone (`exclusive`): the upload above ran without it.
+      try await self.exclusive { try await self.postAttachment(named, caption: caption, echo: echo, to: held.peer) }
       // Sent: the file is the message's now, whatever happens after.
       uploaded = ""
-      self.forget(echo)
-      self.remember(AlloMessage(id: id, conversationId: conversation.id, sender: self.host.accountId, text: caption, at: Date.now.millisecondsSince1970, attachment: named), unread: false)
-      try await self.save()
       return AlloSendOutcome.sent
     } catch let failure as MlsEngineError {
       await self.abandon(echo, sealed: sealed, uploaded: uploaded, encoded: encoded, document: document)
@@ -303,6 +297,18 @@ extension AlloChat {
       await self.abandon(echo, sealed: sealed, uploaded: uploaded, encoded: encoded, document: document)
       return AlloSendOutcome.failed("failed")
     }
+  }
+
+  /// Names an uploaded attachment in its message, in the chat with `peer`, and puts its sent bubble in place of the pending one.
+  func postAttachment(_ named: AlloAttachment, caption: String, echo: String, to peer: String) async throws {
+    try await self.trustEpoch()
+    let _ = try await self.lookUp(peer)
+    let _ = try await self.lookUp(self.host.accountId)
+    let conversation = try await self.conversationReady(with: peer)
+    let id = try await self.postSealed(alloAttachmentBody(named, caption: caption), in: conversation)
+    self.forget(echo)
+    self.remember(AlloMessage(id: id, conversationId: conversation.id, sender: self.host.accountId, text: caption, at: Date.now.millisecondsSince1970, attachment: named), unread: false)
+    try await self.save()
   }
 
   /// An encoded copy the host made, released once sealed (the picked document is the host's).

@@ -18,15 +18,16 @@ screens are written once here and every app shows the same ones (ADR 0003, miles
 The rules it keeps:
 
 1. **Three layers, each usable alone**: the engine (`AlloEngine`, no UI) under `AlloChat` (the device's logic:
-   registration, sealing, sync, alerts) under the screens. A view draws plain values; a screen feeds them from its
+   registration, sealing, sync) under the screens. A view draws plain values; a screen feeds them from its
    `AlloChat`.
 2. **The host owns navigation and theme**: no screen knows a route. They take callbacks (open a conversation, open a
    person, back) and inherit the host's theme as any view does; nothing paints a background of its own.
 3. **No app-specific branches**: nothing says "if Mention". What differs between hosts is an option or a callback the
    host fills (`invitation`, `onProfile`).
 4. **A small, stable public API**. The screens and the rule:
-   - `AlloInboxScreen(chat:people:onOpen:invitation:root:leading:channels:onOpenChannel:)`: the recent chats, New message, the
-     device notices, and given `channels` the channels the reader follows or runs as rows of the same list; `root` and
+   - `AlloInboxScreen(chat:people:onOpen:invitation:root:leading:channels:onOpenChannel:)`: the recent chats, New message,
+     and given `channels` the channels the reader follows or runs as rows of the same list (nothing about devices: they are
+     `AlloDevicesList`, in the host's settings); `root` and
      `leading` for a host whose first screen it is (Allo's app: its shell's menu, no Back), as `AlloChannelsScreen` takes them.
    - `AlloDevicesList(chat:)`: the account's devices (`AlloChat.devices()`), this one marked and each other one with Remove
      (`AlloChat.removeDevice`), plain content for a host's settings page (Allo's Settings → Devices).

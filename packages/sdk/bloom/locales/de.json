@@ -14,7 +14,6 @@
     },
     "inbox": {
       "you": "Du",
-      "newDevice": "Ein neues Gerät nutzt jetzt deine Chats",
       "empty": "Noch keine Nachrichten",
       "emptyHint": "Nachrichten, die du sendest und empfängst, erscheinen hier, Ende-zu-Ende-verschlüsselt.",
       "title": "Chat",
@@ -124,6 +123,7 @@
       "discoverTitle": "Kanäle entdecken"
     },
     "devices": {
+      "title": "Deine Geräte",
       "waiting": "Wartet auf Beitritt",
       "lastSeen": "Zuletzt gesehen {when}",
       "web": "Web",

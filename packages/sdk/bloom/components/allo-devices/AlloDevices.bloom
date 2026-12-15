@@ -90,6 +90,9 @@ struct AlloDeviceRow: View {
 /// The account's devices: this one first, then the others, each other one with Remove.
 public struct AlloDevicesList: View {
   let chat: AlloChat
+  /// Whether the list carries its heading ("Your devices"), for a host page that shows it among other settings (Mention's
+  /// Privacy → Chat); a page of its own (Allo's Settings → Devices) has its title already.
+  var titled: Bool = false
 
   @State private var devices: [AlloDevice]? = none
   @State private var failed: Bool = false
@@ -137,12 +140,22 @@ public struct AlloDevicesList: View {
           .description(String(localized: "allo.devices.emptyHint", defaultValue: "A device joins your chats when you sign in to Allo or Mention on it."))
           .style(.compact)
         } else {
-          GroupedSection {
-            for device in list {
-              AlloDeviceRow(device: device, removing: removing == device.id, onRemove: { found in remove(found) }).id(device.id)
+          if titled {
+            GroupedSection {
+              for device in list {
+                AlloDeviceRow(device: device, removing: removing == device.id, onRemove: { found in remove(found) }).id(device.id)
+              }
             }
+            .title(String(localized: "allo.devices.title", defaultValue: "Your devices"))
+            .separator(.line)
+          } else {
+            GroupedSection {
+              for device in list {
+                AlloDeviceRow(device: device, removing: removing == device.id, onRemove: { found in remove(found) }).id(device.id)
+              }
+            }
+            .separator(.line)
           }
-          .separator(.line)
         }
       } else if failed {
         EmptyState(String(localized: "allo.devices.loadFailed", defaultValue: "Couldn't load your devices"))

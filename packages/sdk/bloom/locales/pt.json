@@ -14,7 +14,6 @@
     },
     "inbox": {
       "you": "Você",
-      "newDevice": "Um novo dispositivo começou a usar suas conversas",
       "empty": "Nenhuma mensagem ainda",
       "emptyHint": "As mensagens que você envia e recebe aparecem aqui, com criptografia de ponta a ponta.",
       "title": "Chat",
@@ -124,6 +123,7 @@
       "discoverTitle": "Descobrir canais"
     },
     "devices": {
+      "title": "Seus dispositivos",
       "waiting": "À espera de entrar",
       "lastSeen": "Visto {when}",
       "web": "Web",

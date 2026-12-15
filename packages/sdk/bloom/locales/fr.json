@@ -14,7 +14,6 @@
     },
     "inbox": {
       "you": "Vous",
-      "newDevice": "Un nouvel appareil utilise désormais vos discussions",
       "empty": "Aucun message pour l'instant",
       "emptyHint": "Les messages que vous envoyez et recevez s'affichent ici, chiffrés de bout en bout.",
       "title": "Chat",
@@ -124,6 +123,7 @@
       "discoverTitle": "Découvrir des chaînes"
     },
     "devices": {
+      "title": "Vos appareils",
       "waiting": "En attente",
       "lastSeen": "Vu {when}",
       "web": "Web",

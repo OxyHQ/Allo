@@ -14,7 +14,6 @@
     },
     "inbox": {
       "you": "You",
-      "newDevice": "A new device started using your chats",
       "empty": "No messages yet",
       "emptyHint": "Messages you send and receive show up here, end-to-end encrypted.",
       "title": "Chat",
@@ -124,6 +123,7 @@
       "open": "Open Allo"
     },
     "devices": {
+      "title": "Your devices",
       "waiting": "Waiting to join",
       "lastSeen": "Last seen {when}",
       "web": "Web",
