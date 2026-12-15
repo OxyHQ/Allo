@@ -124,7 +124,6 @@ describe('POST /v1/statuses', () => {
   it("always seals to the author's own other devices, so a status shows on the phone that did not post it", async () => {
     const { a } = await dmBetween(h.app);
     const second = await TestInstance.register(h.app, a.accountId);
-    await a.approve(second);
 
     const response = await post(a, [second]);
     expect(expectParses(createStatusResponseSchema, response.body).refused).toEqual([]);

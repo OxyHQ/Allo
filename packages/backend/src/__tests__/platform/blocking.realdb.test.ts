@@ -151,7 +151,6 @@ describe('blocks govern new contact, preserving history and shared groups', () =
       (await listMembers(conversationId, h.db)).some((m) => m.accountId === stranger.accountId),
     ).toBe(false);
     const b2 = await TestInstance.register(h.app, b.accountId);
-    await b.approve(b2);
     await blockUser(h.db, { userId: a.accountId, blockedId: b.accountId });
     expect((await add(b2)).status).toBe(200);
   });

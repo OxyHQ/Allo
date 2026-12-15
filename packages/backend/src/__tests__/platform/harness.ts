@@ -15,18 +15,19 @@ import express, { type RequestHandler } from 'express';
 import request, { type Test } from 'supertest';
 import type { ZodType } from 'zod';
 import {
+  APP_ASSERTION_HEADER,
   BLOB_SHA256_HEADER,
   INSTANCE_HEADER,
   SIGNATURE_HEADER,
   TIMESTAMP_HEADER,
-  enrollmentApprovalMessage,
-  registerInstanceResponseSchema,
+  registerDeviceResponseSchema,
   signedRequestMessage,
   type Platform,
-  type RegisterInstanceResponse,
+  type RegisterDeviceResponse,
   type SyncNudgeEvent,
   type DeviceAddedEvent,
 } from '@allo/shared-types';
+import type { DeviceServiceDeps } from '../../services/platform/deviceService';
 import { createApp, type CreateAppDependencies } from '../../app';
 import { oxy } from '../../oxy';
 import { createMessagingAuth } from '../../middleware/messagingAuth';
@@ -39,6 +40,7 @@ import {
 } from '../../db';
 import { setUpTestDatabase, type TestDatabaseHandle } from '../../db/testDatabase';
 import { requireInstance, sha256Hex } from '../../middleware/instanceAuth';
+import { insertInstance } from '../../db/platform/instanceRepository';
 import { clearRealtime, setRealtime, type Realtime } from '../../runtime/realtime';
 
 export const USER_HEADER = 'x-test-user';
@@ -180,6 +182,30 @@ export interface PlatformHarness {
 
 export const TEST_BLOB_MAX_BYTES = 64 * 1024;
 
+/** The first-party application every test device registers as (`POST /v1/devices`), by the harness's own assertion. */
+export const HARNESS_APP = 'app-harness';
+const HARNESS_ASSERTION = 'harness-assertion:';
+
+/**
+ * The harness's registration path: an assertion `harness-assertion:<account>` is this session's own Allo app, the way a
+ * test or a script registers (ADR 0003, B6: "tests and scripts get a test assertion path"). A suite that brings its own
+ * verifier and list (`devices.realdb.test.ts`) keeps them for every other assertion and app.
+ */
+function harnessDevices(own: DeviceServiceDeps = {}): DeviceServiceDeps {
+  return {
+    ...own,
+    firstPartyApps: new Set([HARNESS_APP, ...(own.firstPartyApps ?? [])]),
+    verifyAssertion: async (token, options) => {
+      if (token?.startsWith(HARNESS_ASSERTION)) {
+        return token === `${HARNESS_ASSERTION}${options.session.userId}`
+          ? { applicationId: HARNESS_APP, platform: 'web' }
+          : null;
+      }
+      return own.verifyAssertion ? own.verifyAssertion(token, options) : null;
+    },
+  };
+}
+
 export async function createPlatformHarness(
   overrides: Partial<CreateAppDependencies> = {},
 ): Promise<PlatformHarness> {
@@ -199,6 +225,7 @@ export async function createPlatformHarness(
     checkPostgres: checkPostgresHealth,
     blobMaxBytes: TEST_BLOB_MAX_BYTES,
     ...overrides,
+    devices: harnessDevices(overrides.devices),
   });
   return {
     app,
@@ -246,24 +273,27 @@ export function generateX25519(): X25519Key {
 
 type Method = 'get' | 'post' | 'put' | 'delete';
 
-export class TestInstance {
+/** A device with real keys. `R` is what registering it answered (`POST /v1/devices` unless a suite registers otherwise). */
+export class TestInstance<R = RegisterDeviceResponse> {
   constructor(
     readonly app: express.Express,
     readonly accountId: string,
     readonly key: Ed25519Key,
     readonly transferKey: X25519Key,
     public id: string,
-    public registration: RegisterInstanceResponse,
+    public registration: R,
   ) {}
 
-  /** `POST /v1/instances` with fresh keys; the response is parsed with the contract schema. */
+  /**
+   * `POST /v1/devices` with fresh keys, as an app installation registers (active at once, ADR 0003 B1), by the harness's
+   * assertion; the response is parsed with the contract schema.
+   */
   static async register(
     app: express.Express,
     accountId: string,
     options: {
       platform?: Platform;
       displayName?: string;
-      appId?: string;
       key?: Ed25519Key;
       transferKey?: X25519Key;
     } = {},
@@ -271,10 +301,10 @@ export class TestInstance {
     const key = options.key ?? generateEd25519();
     const transferKey = options.transferKey ?? generateX25519();
     const response = await request(app)
-      .post('/v1/instances')
+      .post('/v1/devices')
       .set(USER_HEADER, accountId)
+      .set(APP_ASSERTION_HEADER, `${HARNESS_ASSERTION}${accountId}`)
       .send({
-        appId: options.appId ?? 'allo',
         platform: options.platform ?? 'web',
         displayName: options.displayName ?? 'test device',
         signingPublicKey: key.publicKeyBase64,
@@ -283,8 +313,8 @@ export class TestInstance {
     if (response.status !== 201) {
       throw new Error(`register failed: ${response.status} ${JSON.stringify(response.body)}`);
     }
-    const parsed = registerInstanceResponseSchema.parse(response.body);
-    return new TestInstance(app, accountId, key, transferKey, parsed.instance.id, parsed);
+    const parsed = registerDeviceResponseSchema.parse(response.body);
+    return new TestInstance(app, accountId, key, transferKey, parsed.device.id, parsed);
   }
 
   /** The three headers for `method path` with `body` (already serialised). */
@@ -335,27 +365,33 @@ export class TestInstance {
       .send(bytes);
   }
 
-  approvalSignatureFor(target: TestInstance): string {
-    const challenge = target.registration.challenge;
-    if (!challenge) throw new Error('target has no challenge');
-    return signMessage(
-      this.key,
-      enrollmentApprovalMessage({
-        accountId: this.accountId,
-        newInstanceId: target.id,
-        newSigningPublicKey: target.key.publicKeyBase64,
-        challenge,
-      }),
+  /**
+   * A row as the retired enrollment flow (`POST /v1/instances`) left one: in the `allo` space, with no verified app
+   * (`client_application_id` null). What production still holds from before the switch, for suites that check such a row
+   * is refused or ignored. `status` `pending` is that flow's device awaiting approval.
+   */
+  static async retired(
+    app: express.Express,
+    db: AlloDatabase,
+    accountId: string,
+    status: 'active' | 'pending' = 'active',
+  ): Promise<TestInstance<null>> {
+    const key = generateEd25519();
+    const transferKey = generateX25519();
+    const row = await insertInstance(
+      {
+        accountId,
+        appId: 'allo',
+        platform: 'web',
+        displayName: 'retired device',
+        signingPublicKey: key.publicKeyBase64,
+        transferPublicKey: transferKey.publicKeyBase64,
+        status,
+        enrollmentChallenge: null,
+      },
+      db,
     );
-  }
-
-  /** Approve `target` from this (active) instance. */
-  async approve(target: TestInstance): Promise<void> {
-    const response = await this.signed('post', `/v1/instances/${target.id}/approve`, {
-      approvalSignature: this.approvalSignatureFor(target),
-    });
-    if (response.status !== 200)
-      throw new Error(`approve failed: ${response.status} ${JSON.stringify(response.body)}`);
+    return new TestInstance(app, accountId, key, transferKey, row.id, null);
   }
 
   /** Upload `count` throwaway key packages. */

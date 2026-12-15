@@ -190,7 +190,6 @@ describe('PUT /v1/accounts/me/backup', () => {
     const account = accountId();
     const phone = await TestInstance.register(h.app, account);
     const laptop = await TestInstance.register(h.app, account, { platform: 'desktop' });
-    await phone.approve(laptop);
     const [shared, onlyOld] = await uploadChunks(phone, 2);
     const [onlyNew] = await uploadChunks(laptop, 1);
 
@@ -228,7 +227,6 @@ describe('PUT /v1/accounts/me/backup', () => {
     const account = accountId();
     const phone = await TestInstance.register(h.app, account);
     const laptop = await TestInstance.register(h.app, account, { platform: 'desktop' });
-    await phone.approve(laptop);
     const [chunk] = await uploadChunks(phone, 1);
     const [other] = await uploadChunks(phone, 1);
     const offerManifest = manifestFor([chunk], 'transfer');

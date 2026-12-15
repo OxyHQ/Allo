@@ -73,9 +73,7 @@ describe('POST /v1/calls', () => {
   it("rings every active device of the callee, and none of the caller's own", async () => {
     const { a, b, conversationId } = await dmBetween(h.app);
     const second = await TestInstance.register(h.app, b.accountId);
-    await b.approve(second);
     const mine = await TestInstance.register(h.app, a.accountId);
-    await a.approve(mine);
 
     const response = await ring(a, conversationId);
     expect(response.status).toBe(201);
@@ -144,7 +142,6 @@ describe('answering', () => {
   it("lets exactly one device win, and stops that account's other phones", async () => {
     const { a, b, conversationId } = await dmBetween(h.app);
     const second = await TestInstance.register(h.app, b.accountId);
-    await b.approve(second);
     const id = (await ring(a, conversationId)).body.call.id as string;
 
     const won = await b.signed('post', `/v1/calls/${id}/answer`);
