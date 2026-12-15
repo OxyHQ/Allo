@@ -7,6 +7,7 @@ import { registerFixtureActor } from './oxySafetyFixture';
 
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import request from 'supertest';
 import { io as connect, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
@@ -28,6 +29,7 @@ import {
   signMessage,
   TestInstance,
   accountId,
+  USER_HEADER,
   type PlatformHarness,
 } from './harness';
 
@@ -126,24 +128,16 @@ describe('the handshake', () => {
     expect(noSession.error).toBe('no session');
   });
 
-  it('admits a PENDING instance so it can hear instance.approved, and refuses a revoked one', async () => {
+  it("admits an account's second device at once, and refuses a revoked one", async () => {
     const account = accountId();
     const first = await TestInstance.register(h.app, account);
     const second = await TestInstance.register(h.app, account);
-    expect(second.registration.enrollment).toBe('pending');
-    const pending = await open(socketAuthFor(second));
-    expect(pending.error).toBeUndefined();
+    expect(second.registration.device.status).toBe('active');
+    const admitted = await open(socketAuthFor(second));
+    expect(admitted.error).toBeUndefined();
+    admitted.socket.close();
 
-    const approved = new Promise<unknown>((resolve) =>
-      pending.socket.once('instance.approved', resolve),
-    );
-    setRealtime(sockets.realtime);
-    await first.approve(second);
-    expect(await approved).toEqual({ instanceId: second.id });
-    setRealtime(h.realtime);
-    pending.socket.close();
-
-    await second.signed('post', `/v1/instances/${first.id}/revoke`).expect(200);
+    await request(h.app).delete(`/v1/devices/${first.id}`).set(USER_HEADER, account).expect(200);
     const revoked = await open(socketAuthFor(first));
     expect(revoked.error).toBe('instance_revoked');
   });

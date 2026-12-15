@@ -114,7 +114,6 @@ async function twoDevices() {
   const account = accountId();
   const donor = await TestInstance.register(h.app, account);
   const recipient = await TestInstance.register(h.app, account, { platform: 'ios' });
-  await donor.approve(recipient);
   return { account, donor, recipient };
 }
 
@@ -182,7 +181,7 @@ describe('POST /v1/instances/:id/history-offers', () => {
 
   it('refuses an offer to itself, to a pending instance and to a revoked one', async () => {
     const { account, donor, recipient } = await twoDevices();
-    const pending = await TestInstance.register(h.app, account, { platform: 'android' });
+    const pending = await TestInstance.retired(h.app, h.db, account, 'pending');
     const chunks = await uploadChunks(donor, 1);
 
     const self = await donor.signed(
@@ -365,7 +364,6 @@ describe('POST /v1/instances/:id/history-offers', () => {
   it("a second donor's offer to the same recipient does not replace the first donor's", async () => {
     const { account, donor, recipient } = await twoDevices();
     const third = await TestInstance.register(h.app, account, { platform: 'desktop' });
-    await donor.approve(third);
     const a = await donor.signed(
       'post',
       `/v1/instances/${recipient.id}/history-offers`,
@@ -517,7 +515,6 @@ describe('POST /v1/instances/me/history-offers/:id/consume', () => {
   it('consuming keeps a chunk that another pending offer, the backup or an event still names', async () => {
     const { account, donor, recipient } = await twoDevices();
     const third = await TestInstance.register(h.app, account, { platform: 'desktop' });
-    await donor.approve(third);
     const [byOffer, byBackup, byEvent, alone] = await uploadChunks(donor, 4);
 
     // The same chunk in a second offer (to a different recipient).

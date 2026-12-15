@@ -433,7 +433,7 @@ describe('POST /v1/devices', () => {
 
   it('an instance of the retired enrollment flow leaves no directory entry when revoked', async () => {
     const account = accountId();
-    const old = await TestInstance.register(h.app, account);
+    const old = await TestInstance.retired(h.app, h.db, account);
     await request(h.app).delete(`/v1/instances/${old.id}`).set(USER_HEADER, account);
     const updates = await h.db
       .select()
@@ -485,7 +485,7 @@ describe('GET and DELETE /v1/devices', () => {
       (await register(account, MENTION_APP, body('web', 'Mention web'))).body,
     );
     await register(accountId(), ALLO_APP);
-    await TestInstance.register(h.app, account);
+    await TestInstance.retired(h.app, h.db, account);
     const before = await request(h.app).get('/v1/devices').set(USER_HEADER, account);
     expect(before.status).toBe(200);
     const listed = expectParses(listDevicesResponseSchema, before.body).devices;
@@ -511,7 +511,7 @@ describe('GET and DELETE /v1/devices', () => {
       .delete(`/v1/devices/${stranger.device.id}`)
       .set(USER_HEADER, account);
     expect(theirs.status).toBe(404);
-    const old = await TestInstance.register(h.app, account);
+    const old = await TestInstance.retired(h.app, h.db, account);
     const retired = await request(h.app).delete(`/v1/devices/${old.id}`).set(USER_HEADER, account);
     expect(retired.status).toBe(404);
     const rows = await h.db

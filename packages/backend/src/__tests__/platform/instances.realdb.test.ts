@@ -2,6 +2,9 @@ import { registerFixtureActor } from './oxySafetyFixture';
 /**
  * Enrollment and the instance signature, end to end against a real database
  * with real Ed25519 keys. Every response is parsed with its contract schema.
+ *
+ * This suite tests the LEGACY registration (`POST /v1/instances`, pending, approvals) that the TypeScript stack still
+ * calls; every other suite registers through `POST /v1/devices` (the harness). It goes with those routes.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -20,6 +23,8 @@ import {
   listInstancesResponseSchema,
   listPendingEnrollmentsResponseSchema,
   registerInstanceResponseSchema,
+  type Platform,
+  type RegisterInstanceResponse,
 } from '@allo/shared-types';
 import * as schema from '../../db/schema';
 import {
@@ -37,6 +42,56 @@ import {
 
 let h: PlatformHarness;
 
+type LegacyInstance = TestInstance<RegisterInstanceResponse>;
+
+/** `POST /v1/instances` with fresh keys: the legacy registration (a second device of an account is `pending`). */
+async function registerLegacy(
+  app: PlatformHarness['app'],
+  account: string,
+  options: { platform?: Platform; key?: ReturnType<typeof generateEd25519> } = {},
+): Promise<LegacyInstance> {
+  const key = options.key ?? generateEd25519();
+  const transferKey = generateX25519();
+  const response = await request(app)
+    .post('/v1/instances')
+    .set(USER_HEADER, account)
+    .send({
+      appId: 'allo',
+      platform: options.platform ?? 'web',
+      displayName: 'test device',
+      signingPublicKey: key.publicKeyBase64,
+      transferPublicKey: transferKey.publicKeyBase64,
+    });
+  if (response.status !== 201)
+    throw new Error(`register failed: ${response.status} ${JSON.stringify(response.body)}`);
+  const parsed = registerInstanceResponseSchema.parse(response.body);
+  return new TestInstance(app, account, key, transferKey, parsed.instance.id, parsed);
+}
+
+/** `approver`'s signature over `target`'s enrollment challenge. */
+function approvalSignatureFor(approver: LegacyInstance, target: LegacyInstance): string {
+  const challenge = target.registration.challenge;
+  if (!challenge) throw new Error('target has no challenge');
+  return signMessage(
+    approver.key,
+    enrollmentApprovalMessage({
+      accountId: approver.accountId,
+      newInstanceId: target.id,
+      newSigningPublicKey: target.key.publicKeyBase64,
+      challenge,
+    }),
+  );
+}
+
+/** Approve `target` from `approver` (an active instance of the same account). */
+async function approve(approver: LegacyInstance, target: LegacyInstance): Promise<void> {
+  const response = await approver.signed('post', `/v1/instances/${target.id}/approve`, {
+    approvalSignature: approvalSignatureFor(approver, target),
+  });
+  if (response.status !== 200)
+    throw new Error(`approve failed: ${response.status} ${JSON.stringify(response.body)}`);
+}
+
 beforeAll(async () => {
   h = await createPlatformHarness();
 }, 180_000);
@@ -51,7 +106,7 @@ beforeEach(() => {
 
 describe('POST /v1/instances', () => {
   it('bootstraps: the first instance on an account is active with no challenge', async () => {
-    const me = await TestInstance.register(h.app, accountId());
+    const me = await registerLegacy(h.app, accountId());
     expect(me.registration.enrollment).toBe('active');
     expect(me.registration.challenge).toBeUndefined();
     expect(me.registration.instance.status).toBe('active');
@@ -72,8 +127,8 @@ describe('POST /v1/instances', () => {
 
   it('a second instance is pending with a base64url challenge', async () => {
     const account = accountId();
-    await TestInstance.register(h.app, account);
-    const second = await TestInstance.register(h.app, account, { platform: 'ios' });
+    await registerLegacy(h.app, account);
+    const second = await registerLegacy(h.app, account, { platform: 'ios' });
     expect(second.registration.enrollment).toBe('pending');
     expect(second.registration.challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(second.registration.instance.status).toBe('pending');
@@ -101,7 +156,7 @@ describe('POST /v1/instances', () => {
   it('refuses the same signing key twice on one account', async () => {
     const account = accountId();
     const key = generateEd25519();
-    await TestInstance.register(h.app, account, { key });
+    await registerLegacy(h.app, account, { key });
     const response = await request(h.app).post('/v1/instances').set(USER_HEADER, account).send({
       appId: 'allo',
       platform: 'web',
@@ -117,7 +172,7 @@ describe('POST /v1/instances', () => {
 describe('the transfer key', () => {
   it('is stored at registration and serialised on both the own and the public projection', async () => {
     const account = accountId();
-    const me = await TestInstance.register(h.app, account);
+    const me = await registerLegacy(h.app, account);
     expect(me.registration.instance.transferPublicKey).toBe(me.transferKey.publicKeyBase64);
     const other = await request(h.app)
       .get(`/v1/accounts/${account}/instances`)
@@ -138,7 +193,7 @@ describe('the transfer key', () => {
   });
 
   it('PUT /v1/instances/me/transfer-key sets it on a row that has none (a Phase 2 instance) and answers with the instance', async () => {
-    const me = await TestInstance.register(h.app, accountId());
+    const me = await registerLegacy(h.app, accountId());
     await h.db
       .update(schema.clientInstances)
       .set({ transferPublicKey: null })
@@ -178,8 +233,8 @@ describe('the transfer key', () => {
 describe('GET /v1/instances and /v1/accounts/:accountId/instances', () => {
   it("lists own instances in full and another account's active ones projected, without the push token", async () => {
     const account = accountId();
-    const first = await TestInstance.register(h.app, account);
-    const second = await TestInstance.register(h.app, account);
+    const first = await registerLegacy(h.app, account);
+    const second = await registerLegacy(h.app, account);
     await first
       .signed('put', '/v1/instances/me/push', { provider: 'fcm', token: 'secret-token' })
       .expect(204);
@@ -215,8 +270,8 @@ describe('GET /v1/instances and /v1/accounts/:accountId/instances', () => {
 
   it('publishes the challenge to other accounts only once the instance is approved', async () => {
     const account = accountId();
-    const first = await TestInstance.register(h.app, account);
-    const second = await TestInstance.register(h.app, account);
+    const first = await registerLegacy(h.app, account);
+    const second = await registerLegacy(h.app, account);
     const stranger = accountId('stranger');
 
     // Pending: the challenge is a secret between the server and the owner. It
@@ -236,7 +291,7 @@ describe('GET /v1/instances and /v1/accounts/:accountId/instances', () => {
       second.registration.challenge as string,
     );
 
-    await first.approve(second);
+    await approve(first, second);
 
     const publicAfter = await request(h.app)
       .get(`/v1/accounts/${account}/instances`)
@@ -256,10 +311,10 @@ describe('GET /v1/instances and /v1/accounts/:accountId/instances', () => {
 
   it('keeps a revoked approver in the public listing, with its status, so what it approved still chains', async () => {
     const account = accountId();
-    const first = await TestInstance.register(h.app, account);
-    const second = await TestInstance.register(h.app, account);
-    await first.approve(second);
-    const third = await TestInstance.register(h.app, account); // pending, never listed
+    const first = await registerLegacy(h.app, account);
+    const second = await registerLegacy(h.app, account);
+    await approve(first, second);
+    const third = await registerLegacy(h.app, account); // pending, never listed
     await second.signed('post', `/v1/instances/${first.id}/revoke`).expect(200);
 
     const response = await request(h.app)
@@ -289,7 +344,7 @@ describe('GET /v1/instances and /v1/accounts/:accountId/instances', () => {
    */
   it("lets the Oxy session revoke its own account's instance, and only its own", async () => {
     const account = accountId();
-    const ghost = await TestInstance.register(h.app, account);
+    const ghost = await registerLegacy(h.app, account);
     expect(ghost.registration.instance.status).toBe('active');
 
     // A stranger's session may not touch it, and learns nothing: not_found,
@@ -308,7 +363,7 @@ describe('GET /v1/instances and /v1/accounts/:accountId/instances', () => {
 
     // Which is the whole point: the account has no active instance now, so the
     // next device to register bootstraps active instead of waiting.
-    const next = await TestInstance.register(h.app, account, { platform: 'ios' });
+    const next = await registerLegacy(h.app, account, { platform: 'ios' });
     expect(next.registration.enrollment).toBe('active');
   });
 
@@ -324,15 +379,15 @@ describe('GET /v1/instances and /v1/accounts/:accountId/instances', () => {
 describe('approval', () => {
   it('an active instance approves a pending one with a signature over the enrollment message', async () => {
     const account = accountId();
-    const first = await TestInstance.register(h.app, account);
-    const second = await TestInstance.register(h.app, account);
+    const first = await registerLegacy(h.app, account);
+    const second = await registerLegacy(h.app, account);
 
     const pending = await first.signed('get', '/v1/instances/pending');
     const pendingParsed = expectParses(listPendingEnrollmentsResponseSchema, pending.body);
     expect(pendingParsed.pending.map((p) => p.instance.id)).toEqual([second.id]);
     expect(pendingParsed.pending[0].challenge).toBe(second.registration.challenge);
 
-    const approvalSignature = first.approvalSignatureFor(second);
+    const approvalSignature = approvalSignatureFor(first, second);
     const response = await first.signed('post', `/v1/instances/${second.id}/approve`, {
       approvalSignature,
     });
@@ -376,8 +431,8 @@ describe('approval', () => {
 
   it('refuses an approval signed over the wrong challenge, by the wrong key, or by another account', async () => {
     const account = accountId();
-    const first = await TestInstance.register(h.app, account);
-    const second = await TestInstance.register(h.app, account);
+    const first = await registerLegacy(h.app, account);
+    const second = await registerLegacy(h.app, account);
 
     const wrongMessage = signMessage(first.key, 'allo-enroll-v1\nsomething else');
     const bad = await first.signed('post', `/v1/instances/${second.id}/approve`, {
@@ -386,16 +441,16 @@ describe('approval', () => {
     expect(bad.status).toBe(401);
     expect(bad.body.error.code).toBe('unauthorized');
 
-    const stranger = await TestInstance.register(h.app, accountId('stranger'));
+    const stranger = await registerLegacy(h.app, accountId('stranger'));
     const foreign = await stranger.signed('post', `/v1/instances/${second.id}/approve`, {
-      approvalSignature: stranger.approvalSignatureFor(second),
+      approvalSignature: approvalSignatureFor(stranger, second),
     });
     expect(foreign.status).toBe(404);
 
     // A pending instance cannot approve anything: it cannot even sign a request.
-    const third = await TestInstance.register(h.app, account);
+    const third = await registerLegacy(h.app, account);
     const fromPending = await third.signed('post', `/v1/instances/${second.id}/approve`, {
-      approvalSignature: third.approvalSignatureFor(second),
+      approvalSignature: approvalSignatureFor(third, second),
     });
     expect(fromPending.status).toBe(403);
     expect(fromPending.body.error.code).toBe('instance_not_active');
@@ -411,8 +466,8 @@ describe('approval', () => {
 
   it('rejects a pending instance, after which it is revoked and cannot sign', async () => {
     const account = accountId();
-    const first = await TestInstance.register(h.app, account);
-    const second = await TestInstance.register(h.app, account);
+    const first = await registerLegacy(h.app, account);
+    const second = await registerLegacy(h.app, account);
     const response = await first.signed('post', `/v1/instances/${second.id}/reject`);
     expect(response.status).toBe(200);
     expect(expectParses(instanceResponseSchema, response.body).instance.status).toBe('revoked');
@@ -424,7 +479,7 @@ describe('approval', () => {
 
 describe('the request signature', () => {
   it('accepts a valid signature and answers 401 unauthorized when the body was tampered with', async () => {
-    const me = await TestInstance.register(h.app, accountId());
+    const me = await registerLegacy(h.app, accountId());
     await me.signed('put', '/v1/instances/me/push', { provider: 'apns', token: 't' }).expect(204);
 
     const headers = me.headers(
@@ -442,7 +497,7 @@ describe('the request signature', () => {
   });
 
   it('covers the query string: the same path with a different query does not verify', async () => {
-    const me = await TestInstance.register(h.app, accountId());
+    const me = await registerLegacy(h.app, accountId());
     const headers = me.headers('GET', '/v1/sync?limit=5');
     const response = await request(h.app).get('/v1/sync?limit=6').set(headers);
     expect(response.status).toBe(401);
@@ -450,7 +505,7 @@ describe('the request signature', () => {
   });
 
   it('rejects a stale timestamp, a future one, and a missing header', async () => {
-    const me = await TestInstance.register(h.app, accountId());
+    const me = await registerLegacy(h.app, accountId());
     const stale = await me.signed('get', '/v1/sync', undefined, {
       timestampMs: Date.now() - MAX_CLOCK_SKEW_MS - 1_000,
     });
@@ -471,7 +526,7 @@ describe('the request signature', () => {
   });
 
   it('refuses an instance owned by another account with 403 forbidden', async () => {
-    const me = await TestInstance.register(h.app, accountId());
+    const me = await registerLegacy(h.app, accountId());
     const headers = me.headers('GET', '/v1/sync');
     headers.Authorization = `Bearer ${registerFixtureActor(accountId('other'))}`;
     const response = await request(h.app).get('/v1/sync').set(headers);
@@ -480,7 +535,7 @@ describe('the request signature', () => {
   });
 
   it('refuses an unknown instance id and a revoked one with their own codes', async () => {
-    const me = await TestInstance.register(h.app, accountId());
+    const me = await registerLegacy(h.app, accountId());
     const unknown = me.headers('GET', '/v1/sync');
     unknown[INSTANCE_HEADER] = 'no-such-instance-id';
     const missing = await request(h.app).get('/v1/sync').set(unknown);
@@ -493,7 +548,7 @@ describe('the request signature', () => {
   });
 
   it('verifies against the STORED key: a signature by another valid key is refused', async () => {
-    const me = await TestInstance.register(h.app, accountId());
+    const me = await registerLegacy(h.app, accountId());
     const impostor = generateEd25519();
     const headers = me.headers('GET', '/v1/sync');
     const timestamp = headers[TIMESTAMP_HEADER];
@@ -516,9 +571,9 @@ describe('the request signature', () => {
 describe('revocation', () => {
   it('revokes, disconnects, and tells the account; the instance cannot sign afterwards', async () => {
     const account = accountId();
-    const first = await TestInstance.register(h.app, account);
-    const second = await TestInstance.register(h.app, account);
-    await first.approve(second);
+    const first = await registerLegacy(h.app, account);
+    const second = await registerLegacy(h.app, account);
+    await approve(first, second);
 
     const response = await first.signed('post', `/v1/instances/${second.id}/revoke`);
     expect(response.status).toBe(200);
@@ -558,7 +613,7 @@ describe('revocation', () => {
 
 describe('push token', () => {
   it('stores and clears the token, and the pair CHECK refuses half a registration', async () => {
-    const me = await TestInstance.register(h.app, accountId());
+    const me = await registerLegacy(h.app, accountId());
     await me.signed('put', '/v1/instances/me/push', { provider: 'fcm', token: 'abc' }).expect(204);
     let [row] = await h.db
       .select()
@@ -582,7 +637,7 @@ describe('push token', () => {
 describe('a member whose first instance arrives after the conversation', () => {
   /** Alice's DM with `bob`, created with no initial commit: Bob is `joined` with no leaf. */
   async function dmAwaiting(bob: string) {
-    const alice = await TestInstance.register(h.app, accountId('a'));
+    const alice = await registerLegacy(h.app, accountId('a'));
     const created = await alice.signed('post', '/v1/conversations', {
       kind: 'dm',
       mlsGroupId: mlsGroupId(),
@@ -593,7 +648,10 @@ describe('a member whose first instance arrives after the conversation', () => {
     return { alice, conversationId: created.body.conversation.id as string };
   }
 
-  async function insertActiveLeaf(conversationId: string, instance: TestInstance): Promise<void> {
+  async function insertActiveLeaf(
+    conversationId: string,
+    instance: TestInstance<unknown>,
+  ): Promise<void> {
     await h.db.insert(schema.conversationLeaves).values({
       id: randomUUID(),
       conversationId,
@@ -609,7 +667,7 @@ describe('a member whose first instance arrives after the conversation', () => {
     const { alice, conversationId } = await dmAwaiting(bob);
     h.realtime.reset();
 
-    const bobDevice = await TestInstance.register(h.app, bob);
+    const bobDevice = await registerLegacy(h.app, bob);
     expect(bobDevice.registration.enrollment).toBe('active');
     expect(h.realtime.nudges).toEqual([{ instanceIds: [alice.id], event: { conversationId } }]);
     expect(h.realtime.nudges[0].instanceIds).not.toContain(bobDevice.id);
@@ -617,19 +675,19 @@ describe('a member whose first instance arrives after the conversation', () => {
 
   it('approval nudges too when the account still holds no leaf, and stays silent once it does', async () => {
     // Bob's first device exists BEFORE Alice creates the DM, so it is the approval that matters.
-    const first = await TestInstance.register(h.app, accountId('b'));
+    const first = await registerLegacy(h.app, accountId('b'));
     const { alice, conversationId } = await dmAwaiting(first.accountId);
-    const second = await TestInstance.register(h.app, first.accountId);
+    const second = await registerLegacy(h.app, first.accountId);
     h.realtime.reset();
 
-    await first.approve(second);
+    await approve(first, second);
     expect(h.realtime.nudges).toEqual([{ instanceIds: [alice.id], event: { conversationId } }]);
 
     // Alice's elector has since added Bob's first device: a third device approved later is that device's business.
     await insertActiveLeaf(conversationId, first);
-    const third = await TestInstance.register(h.app, first.accountId);
+    const third = await registerLegacy(h.app, first.accountId);
     h.realtime.reset();
-    await first.approve(third);
+    await approve(first, third);
     expect(h.realtime.approved).toEqual([third.id]);
     expect(h.realtime.nudges).toEqual([]);
   });
@@ -638,14 +696,14 @@ describe('a member whose first instance arrives after the conversation', () => {
     // Alice already added Bob's first device; his second one changes nothing for her.
     const bob = accountId('b');
     const { conversationId } = await dmAwaiting(bob);
-    const bobDevice = await TestInstance.register(h.app, bob);
+    const bobDevice = await registerLegacy(h.app, bob);
     await insertActiveLeaf(conversationId, bobDevice);
     h.realtime.reset();
 
-    const stranger = await TestInstance.register(h.app, accountId('s'));
+    const stranger = await registerLegacy(h.app, accountId('s'));
     expect(stranger.registration.enrollment).toBe('active');
-    const bobSecond = await TestInstance.register(h.app, bob);
-    await bobDevice.approve(bobSecond);
+    const bobSecond = await registerLegacy(h.app, bob);
+    await approve(bobDevice, bobSecond);
     expect(h.realtime.nudges).toEqual([]);
   });
 });

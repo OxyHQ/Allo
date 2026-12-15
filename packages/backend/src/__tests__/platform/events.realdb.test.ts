@@ -54,7 +54,6 @@ async function recipientsOf(eventId: string): Promise<string[]> {
 async function withSecondDevice() {
   const dm = await dmBetween(h.app);
   const a2 = await TestInstance.register(h.app, dm.a.accountId, { platform: 'ios' });
-  await dm.a.approve(a2);
   await a2.stockKeyPackages(2);
   const add = await dm.a.signed('post', `/v1/conversations/${dm.conversationId}/events`, {
     idempotencyKey: key(),
@@ -484,7 +483,6 @@ describe('POST /v1/conversations/:id/events', () => {
     expect(denied.status).toBe(404);
 
     const b2 = await TestInstance.register(h.app, b.accountId);
-    await b.approve(b2);
     const noLeaf = await b2.signed('post', `/v1/conversations/${conversationId}/events`, {
       idempotencyKey: key(),
       kind: 'app_message',

@@ -99,7 +99,6 @@ async function eventKinds(conversationId: string): Promise<string[]> {
 async function dmWithLeaflessSecondDevice() {
   const dm = await dmBetween(h.app);
   const b2 = await TestInstance.register(h.app, dm.b.accountId, { platform: 'ios' });
-  await dm.b.approve(b2);
   await b2.stockKeyPackages(2);
   return { ...dm, b2 };
 }
@@ -594,7 +593,6 @@ describe('mutation: the sender is exactly the added leaf', () => {
   it('another instance of the SAME account is refused, with no leaf created for it', async () => {
     const { b, b2, conversationId } = await dmWithLeaflessSecondDevice();
     const b3 = await TestInstance.register(h.app, b.accountId, { platform: 'android' });
-    await b.approve(b3);
     const response = await b2.signed(
       'post',
       `/v1/conversations/${conversationId}/events`,

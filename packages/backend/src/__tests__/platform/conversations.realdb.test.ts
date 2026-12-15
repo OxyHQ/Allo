@@ -122,8 +122,8 @@ describe('POST /v1/conversations', () => {
   });
 
   it('keeps ONE DM per pair across apps: Mention and Allo creating it at once converge on one row keyed by the pair', async () => {
-    const a = await TestInstance.register(h.app, accountId('a'), { appId: 'mention' });
-    const b = await TestInstance.register(h.app, accountId('b'), { appId: 'allo' });
+    const a = await TestInstance.register(h.app, accountId('a'));
+    const b = await TestInstance.register(h.app, accountId('b'));
     await Promise.all([a.signed('get', '/v1/conversations'), b.signed('get', '/v1/conversations')]);
     const body = (other: string, n: number) => ({
       kind: 'dm',
@@ -370,7 +370,7 @@ describe('POST /v1/conversations/:id/reset', () => {
     // b comes back on a new device: the account has no active instance, so it
     // bootstraps active — and lands in a conversation it cannot speak in.
     const b2 = await TestInstance.register(h.app, b.accountId);
-    expect(b2.registration.enrollment).toBe('active');
+    expect(b2.registration.device.status).toBe('active');
     return { a, b, b2, conversationId, created };
   }
 
