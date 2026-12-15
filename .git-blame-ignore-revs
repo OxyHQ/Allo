@@ -1,3 +1,6 @@
 # Mass reformat when Biome was adopted (style: format with Biome).
 # git config blame.ignoreRevsFile .git-blame-ignore-revs
 d454553067eb37d4628be95c00f0091af65ce174
+
+# Biome 2.6.11: the format pass (squashed into #407 with the standard developer commands)
+135d8abb148ed6adcd57fcebe5bf6dfde8d66522
