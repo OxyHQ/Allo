@@ -306,6 +306,10 @@ Server rules, one transaction under `FOR UPDATE` on the conversation:
   `pending_welcome` and removed ones to `removed`, turns `welcome` into a
   separate `mls_welcome` event delivered only to its recipients, and stores
   `groupInfo` as the conversation's GroupInfo for `newEpoch`;
+- `removedLeaves` names the sender's own account's leaves, any leaf when the
+  sender is an owner or admin, or a revoked device's leaf (`removed` without a
+  `removedEpoch`) for any member: that Remove is the elector's (ADR 0003, 3.3),
+  and an account whose revoked device was its last leaf stays `joined`;
 - an `external` commit makes the sender's leaf `active` at `newEpoch`
   immediately (there is no Welcome to wait for) and is delivered to every other
   active leaf, never to the sender; the DM rule ("a dm cannot gain a third

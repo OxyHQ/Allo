@@ -38,6 +38,7 @@
 //! | `verifiedDevices` | `account` | `{epoch, version, devices}` or `null` |
 //! | `prepareDirect` | `peer`, `claimed` (the claim's `keyPackages`), optional `conversationKey`, `commitKey` | `{groupId, request, groupInfo, refused}` |
 //! | `joinGroup` | `groupInfo` (base64), optional `key` | `{groupId, event}` |
+//! | `removeRevoked` | `groupId`, optional `force`, `key` | `{status: clean \| selfRevoked \| waiting \| commit, removing?, elector?, event?, unverified}` (`messaging::remove_revoked`) |
 //! | `seal` | `groupId`, `text` or `plaintext`, optional `key` | the event to post (`SubmitEventRequest`) |
 //! | `open` | optional `groupId`, `event` (`ConversationEvent`), optional `trusted` | `{kind, ...}` (`messaging::open`) |
 //! | `exportSealed` | `storageKey` (32 bytes, base64) | the state sealed with AES-256-GCM (base64): what the host may write to disk |
@@ -464,6 +465,12 @@ impl Session {
             ),
             "channelInfo" => messaging::channel_info(e, &bytes(req, "groupId")?),
             "joinGroup" => messaging::join_group(e, &bytes(req, "groupInfo")?, req.get("key").and_then(Value::as_str)),
+            "removeRevoked" => messaging::remove_revoked(
+                e,
+                &bytes(req, "groupId")?,
+                req.get("force").and_then(Value::as_bool).unwrap_or(false),
+                req.get("key").and_then(Value::as_str),
+            ),
             "seal" => {
                 let plaintext = match req.get("text") {
                     Some(Value::String(t)) => t.as_bytes().to_vec(),

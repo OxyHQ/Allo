@@ -435,11 +435,17 @@ Commits are never held, and a conversation everybody else has LEFT is not
 held either; sending there is pointless but allowed, as before.
 
 **Reacting to `instance_revoked`.** The server appends this control event when
-an instance is revoked (section 6). The elector among the revoked account's
-remaining leaves, or among all remaining leaves when that account has none
-left, commits a Remove of the revoked leaf. Until that commit lands the
-revoked instance holds the current epoch's secrets, which is the window the
-threat model names.
+an instance is revoked (section 6). Each member looks the account up in Key
+Transparency (a list older than the event's `ktEpoch` says nothing; look again)
+and calls the engine's `removeRevoked`: every leaf its verified lists no longer
+hold is removed by ONE commit of the elector, the lowest-index verified leaf
+that stays (in a private channel, an admin's). Every member computes the same
+elector, so the group gets one commit; a member that must send now and finds a
+removed device still in the tree commits it itself (`force`), and the server's
+epoch check settles a race. The server lets any member remove a revoked
+device's leaf (`removed` with no `removedEpoch`), and the account keeps its
+membership. Until that commit lands the revoked instance holds the current
+epoch's secrets, which is the window the threat model names.
 
 **Reacting to `member_left`.** A server-side leave produces this control
 event; the elector among the remaining leaves removes every leaf of the
