@@ -1,5 +1,5 @@
-// Links into Allo for other apps, the Bloom form of `@oxy.so/allo-sdk/links` (packages/sdk/src/links.ts), the same
-// URLs byte for byte so a link written here opens what the TypeScript one opens:
+// Links into Allo for other apps. Every link written here has a route in Allo's app (`packages/frontend/app`), and
+// `AlloLinks.test.bloom` holds that list against the app's routes:
 //
 // - `/c/:id?text=` opens the direct conversation with the Oxy account `id` (created by Allo when there is none) with
 //   `text` waiting in the composer as a DRAFT. Allo never sends it: a link cannot send by itself, because any page can
@@ -44,7 +44,7 @@ public func alloAccountIdValid(_ id: String) -> Bool {
 }
 
 /// `encodeURIComponent`: everything but the unreserved characters and `!'()*` percent-encoded, so the query reads
-/// back exactly as the TypeScript SDK writes it.
+/// back as Allo's routes read it.
 public func alloQueryEncoded(_ text: String) -> String {
   percentEncoded(text)
 }
@@ -79,6 +79,27 @@ public func alloSendLinks(_ text: String, to people: [String]) -> AlloLinks? {
   if people.isEmpty { return none }
   if people.count == 1 { return alloDirectMessageLinks(people[0], text: text) }
   return alloShareLinks(text, to: people)
+}
+
+/// The most a link's words (`text=`) put in a draft: a link is a share, not a document.
+public let ALLO_LINK_TEXT_MAX = 4096
+
+/// What a link's `text=` puts in the composer (Allo's `/c/<id>?text=`, `/share?text=`): the words trimmed, at most
+/// `ALLO_LINK_TEXT_MAX` characters, empty for none. It is a draft: a link never sends by itself.
+public func alloLinkDraft(_ text: String?) -> String {
+  let words = (text ?? "").trimmingStart().trimmingEnd()
+  return words.count > ALLO_LINK_TEXT_MAX ? String(words.prefix(ALLO_LINK_TEXT_MAX)) : words
+}
+
+/// The people a share link names (`to=`, read by Allo's `/share`), as `alloShareLinks` writes them: ids that can address an
+/// account, each once, at most `ALLO_SHARE_MAX_PEOPLE`.
+public func alloSharePeople(_ to: String?) -> [String] {
+  var people: [String] = []
+  for raw in (to ?? "").components(separatedBy: ",") {
+    let id = raw.trimmingStart().trimmingEnd()
+    if alloAccountIdValid(id) && !people.contains(id) && people.count < ALLO_SHARE_MAX_PEOPLE { people.append(id) }
+  }
+  return people
 }
 
 /// The links that open Allo's chats (its inbox).

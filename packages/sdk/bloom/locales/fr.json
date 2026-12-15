@@ -10,6 +10,7 @@
       "send": "Envoyer",
       "sendSeparately": "Envoyer séparément",
       "notSent": "Envoi impossible. Réessayez.",
+      "someoneMissing": "Certaines personnes du lien sont introuvables. Choisissez-les ici.",
       "notAccepted": "Cette personne n'accepte pas vos chats."
     },
     "inbox": {

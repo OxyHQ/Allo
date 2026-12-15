@@ -10,6 +10,7 @@
       "send": "Envia",
       "sendSeparately": "Envia per separat",
       "notSent": "No s'ha pogut enviar. Torna-ho a provar.",
+      "someoneMissing": "No s'han trobat algunes de les persones de l'enllaç. Tria-les aquí.",
       "notAccepted": "No accepta xats teus."
     },
     "inbox": {

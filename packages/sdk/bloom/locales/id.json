@@ -10,6 +10,7 @@
       "send": "Kirim",
       "sendSeparately": "Kirim terpisah",
       "notSent": "Tidak dapat mengirim. Coba lagi.",
+      "someoneMissing": "Beberapa orang di tautan tidak ditemukan. Pilih mereka di sini.",
       "notAccepted": "Orang ini tidak menerima obrolan darimu."
     },
     "inbox": {

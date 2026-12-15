@@ -800,8 +800,11 @@ struct AlloMessageBar: View {
   let conversationId: String
   /// The other person: a conversation not made yet (a new one with them) starts with the first message.
   var person: String = ""
+  /// Words a link brought (`/c/<id>?text=`): they wait in the field as a draft, once; nothing is sent until the reader sends it.
+  var initialDraft: String = ""
 
   @State private var draft: String = ""
+  @State private var drafted: Bool = false
   @State private var sending: Bool = false
   /// Why the last message did not go (`alloSendFailure`), none when it went.
   @State private var sendFailed: String? = none
@@ -888,6 +891,12 @@ struct AlloMessageBar: View {
 
   var body: some View {
     ConversationBar(notice: notice(), noticeFails: true, composer: { field() })
+    .task(id: initialDraft) {
+      if !drafted {
+        drafted = true
+        if draft.isEmpty { draft = alloLinkDraft(initialDraft) }
+      }
+    }
     .sheet(
       picking && chat.canAttach,
       {
@@ -924,6 +933,8 @@ public struct AlloConversationView: View {
   var focus: String = ""
   var onSignIn: () -> Void = {}
   var onDeleted: () -> Void = {}
+  /// A chat: words a link brought (`/c/<id>?text=`), waiting in the messaging bar as a draft.
+  var draft: String = ""
 
   public var body: some View {
     content()
@@ -932,7 +943,7 @@ public struct AlloConversationView: View {
   func content() -> View {
     switch mode {
     case .chat(let chat, let people, let conversationId):
-      return AlloChatConversation(chat: chat, people: people, conversationId: conversationId, onProfile: onProfile, block: block, onClosed: onClosed)
+      return AlloChatConversation(chat: chat, people: people, conversationId: conversationId, onProfile: onProfile, block: block, onClosed: onClosed, draft: draft)
     case .channel(let channels, let handle):
       return AlloChannelConversation(channels: channels, handle: handle, focus: focus, onSignIn: onSignIn, onDeleted: onDeleted)
     }
@@ -947,9 +958,11 @@ public struct AlloConversationScreen: View {
   var onProfile: ((AlloRecipient) -> Void)? = none
   var block: ((String) async -> Bool)? = none
   var onClosed: (() -> Void)? = none
+  /// Words a link brought (Allo's `/c/<id>?text=`, `alloDirectMessageLinks`): a draft in the messaging bar, never sent by itself.
+  var draft: String = ""
 
   public var body: some View {
-    AlloConversationView(mode: AlloConversationMode.chat(chat, people, conversationId), onProfile: onProfile, block: block, onClosed: onClosed)
+    AlloConversationView(mode: AlloConversationMode.chat(chat, people, conversationId), onProfile: onProfile, block: block, onClosed: onClosed, draft: draft)
   }
 }
 
@@ -967,6 +980,8 @@ struct AlloChatConversation: View {
   var block: ((String) async -> Bool)? = none
   /// The conversation is gone from here (a request deleted or blocked): the host leaves the screen.
   var onClosed: (() -> Void)? = none
+  /// Words a link brought, waiting in the messaging bar as a draft.
+  var draft: String = ""
 
   @State private var names = AlloInboxPeople()
   /// The id read as a person (`names.load`), once the read answered.
@@ -992,6 +1007,7 @@ struct AlloChatConversation: View {
         request: held?.request ?? false,
         block: block,
         onClosed: onClosed,
+        draft: draft,
       )
     } else {
       AlloConversationWaiting(
@@ -1087,12 +1103,14 @@ struct AlloConversationLive: View {
   var request: Bool = false
   var block: ((String) async -> Bool)? = none
   var onClosed: (() -> Void)? = none
+  /// Words a link brought, waiting in the messaging bar as a draft.
+  var draft: String = ""
 
   func bar() -> View {
     if request {
       return AlloRequestBar(chat: chat, conversationId: conversationId, person: person, name: names.name(person), block: block, onClosed: onClosed)
     }
-    return AlloMessageBar(chat: chat, conversationId: conversationId, person: person)
+    return AlloMessageBar(chat: chat, conversationId: conversationId, person: person, initialDraft: draft)
   }
 
   var body: some View {

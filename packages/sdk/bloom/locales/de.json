@@ -10,6 +10,7 @@
       "send": "Senden",
       "sendSeparately": "Einzeln senden",
       "notSent": "Senden fehlgeschlagen. Versuche es erneut.",
+      "someoneMissing": "Einige Personen aus dem Link wurden nicht gefunden. Wähle sie hier aus.",
       "notAccepted": "Diese Person nimmt keine Chats von dir an."
     },
     "inbox": {

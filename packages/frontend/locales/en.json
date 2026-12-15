@@ -67,5 +67,9 @@
       "original": "Original-quality photos and videos",
       "originalDescription": "Send them in chats as they were taken, never recompressed."
     }
+  },
+  "share": {
+    "title": "Send to",
+    "nothing": "There's nothing to send"
   }
 }
