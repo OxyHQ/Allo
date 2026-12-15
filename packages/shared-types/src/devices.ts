@@ -3,13 +3,15 @@
  * account's Oxy session and is active at once: a web page with an Oxy app assertion (its origin), an Android app with
  * its public Oxy client id, read in Oxy's registry (B6, Telegram's model: no attestation). A device is a client
  * instance (its keys, its MLS leaves, its signed requests); the account's devices are listed in Settings → Devices, where any
- * one may be removed (`DELETE /v1/instances/:id`, which re-keys every conversation).
+ * one may be removed. One registry: `POST /v1/devices` registers, `GET /v1/devices` lists and `DELETE /v1/devices/:id`
+ * revokes (every conversation it was in is re-keyed without it).
  */
 import { z } from 'zod';
 import {
   ed25519PublicKeySchema,
   idSchema,
   instanceIdSchema,
+  isoDateSchema,
   platformSchema,
   x25519PublicKeySchema,
 } from './common';
@@ -87,3 +89,32 @@ export type KtEpochResponse = z.infer<typeof ktEpochResponseSchema>;
 /** `GET /v1/kt/lookup/:accountId` and `/history/:accountId`: the proof (protobuf, base64) at a signed epoch. */
 export const ktProofResponseSchema = ktSignedEpochSchema.extend({ proof: z.base64() });
 export type KtProofResponse = z.infer<typeof ktProofResponseSchema>;
+
+/** One device of the account, as Settings → Devices lists it: which app, on what, since when and last seen when. */
+export const deviceSchema = z.object({
+  id: instanceIdSchema,
+  /** The Oxy application the device is (Allo, Mention…), as its registration verified it. */
+  applicationId: applicationIdSchema,
+  platform: platformSchema,
+  displayName: displayNameSchema,
+  status: z.enum(['active', 'revoked']),
+  createdAt: isoDateSchema,
+  lastSeenAt: isoDateSchema.nullable(),
+});
+export type Device = z.infer<typeof deviceSchema>;
+
+/** `GET /v1/devices` (the Oxy session): the account's active devices, oldest first. */
+export const listDevicesResponseSchema = z.object({
+  devices: z.array(deviceSchema),
+});
+export type ListDevicesResponse = z.infer<typeof listDevicesResponseSchema>;
+
+/**
+ * `DELETE /v1/devices/:id` (the Oxy session): the device, revoked. Atomic and idempotent: a device revoked already is
+ * answered as it is, and only the first revocation writes or announces anything. Another account's device, or an
+ * instance of the retired flow, is 404.
+ */
+export const revokeDeviceResponseSchema = z.object({
+  device: deviceSchema,
+});
+export type RevokeDeviceResponse = z.infer<typeof revokeDeviceResponseSchema>;

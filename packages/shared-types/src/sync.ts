@@ -114,9 +114,15 @@ export const instanceApprovedEventSchema = z.object({
 });
 export type InstanceApprovedEvent = z.infer<typeof instanceApprovedEventSchema>;
 
-/** Server → client, to the account's other instances (and the revoked one, before it is disconnected). */
+/**
+ * Server → client, to the account's other instances (and the revoked one, before it is disconnected). `ktEpoch`, for a
+ * device of the Key Transparency log: the first epoch whose list can lack it ("not before": an older verified list says
+ * nothing yet); absent for an instance of the retired flow.
+ */
 export const instanceRevokedEventSchema = z.object({
   instanceId: instanceIdSchema,
+  accountId: accountIdSchema.optional(),
+  ktEpoch: z.number().int().positive().optional(),
 });
 export type InstanceRevokedEvent = z.infer<typeof instanceRevokedEventSchema>;
 

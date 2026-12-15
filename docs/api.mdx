@@ -42,7 +42,8 @@ validates with the same schemas the SDK parses with. This page only orients.
 
 | Area | Routes | Auth |
 | --- | --- | --- |
-| Instances | `POST/GET /v1/instances`, `GET /v1/accounts/:accountId/instances` | Oxy |
+| Devices (the one registry, ADR 0003) | `POST /v1/devices` (201, or 200 for a retry of the same registration), `GET /v1/devices`, `DELETE /v1/devices/:id` (atomic) | Oxy |
+| Instances (retired flow) | `POST/GET /v1/instances`, `GET /v1/accounts/:accountId/instances` | Oxy |
 | Enrollment | `GET /v1/instances/pending`, `POST /v1/instances/:id/{approve,reject,revoke}`, `PUT/DELETE /v1/instances/me/push` | instance-signed |
 | Key packages | `PUT /v1/key-packages`, `POST /v1/key-packages/claim` | instance-signed |
 | Conversations | `POST/GET /v1/conversations`, `GET /v1/conversations/:id`, `POST /v1/conversations/:id/leave` | instance-signed |

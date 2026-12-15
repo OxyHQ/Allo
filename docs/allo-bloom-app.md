@@ -38,8 +38,8 @@ Siguen la arquitectura de la app Expo donde tiene sentido:
 
 ## Fases
 
-1. **Esta entrega**: la app, sus rutas y ajustes; dispositivos (lista y quitar, `GET /v1/instances`,
-   `DELETE /v1/instances/:id`, en AlloSDK para cualquier anfitrión); privacidad (estado en línea y bloqueados, `/api/profile`);
+1. **Esta entrega**: la app, sus rutas y ajustes; dispositivos (lista y quitar, `GET /v1/devices`,
+   `DELETE /v1/devices/:id`, en AlloSDK para cualquier anfitrión); privacidad (estado en línea y bloqueados, `/api/profile`);
    CI (`bloom check`, `bloom test`, compilación Kotlin de Android), despliegue web en el Worker de allo.you detrás de un
    interruptor (`vars.BLOOM_WEB_DEPLOY`) y release Android `bloom-native` solo a mano. La app Expo se borra.
 2. **Notificaciones** (hecho, 2026-12-14): en Android, con la sesión iniciada y el dispositivo listo, la app pide el permiso del

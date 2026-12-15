@@ -2,7 +2,7 @@
  * `device_directory_updates` (ADR 0003, 3.2): the account's device changes waiting for, then carrying, their Key
  * Transparency epoch. Appended in the same transaction as the instance change it records.
  */
-import { asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import { uuidv7 } from '@oxy.so/db';
 import { getDb, type AlloDatabaseOrTransaction } from '../index';
 import { deviceDirectoryUpdates, type DeviceDirectoryAction } from '../schema/deviceDirectory';
@@ -28,6 +28,24 @@ export async function appendDeviceDirectoryUpdate(
     .values({ id: uuidv7(), ...input })
     .returning();
   return row;
+}
+
+/** The directory entry that added `instanceId`, none for an instance of the retired flow. */
+export async function findDeviceAddedUpdate(
+  instanceId: string,
+  db: AlloDatabaseOrTransaction = getDb(),
+): Promise<DeviceDirectoryUpdateRow | null> {
+  const [row] = await db
+    .select()
+    .from(deviceDirectoryUpdates)
+    .where(
+      and(
+        eq(deviceDirectoryUpdates.instanceId, instanceId),
+        eq(deviceDirectoryUpdates.action, 'added'),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
 }
 
 /** Every change of one account, oldest first: what its history proof is built from. */

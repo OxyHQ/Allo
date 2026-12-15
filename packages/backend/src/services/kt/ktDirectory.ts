@@ -53,7 +53,19 @@ export function deviceListValue(updates: readonly UpdateRow[]): string {
 }
 
 const PUBLISH_LOCK = sql`select pg_try_advisory_xact_lock(hashtextextended('allo-kt-publish', 0)) as locked`;
+const PUBLISH_LOCK_WAIT = sql`select pg_advisory_xact_lock(hashtextextended('allo-kt-publish', 0))`;
 const BATCH = 500;
+
+/**
+ * Inside a transaction that appends a device's removal to the directory: waits for the publish lock (held to the end of
+ * `tx`, so no epoch is published while the removal is uncommitted) and returns the first epoch that can carry it, the
+ * latest stored one plus one. A client reads it as "not before": a verified list older than it says nothing yet.
+ */
+export async function firstEpochAfterWithin(tx: AlloDatabaseOrTransaction): Promise<number> {
+  await tx.execute(PUBLISH_LOCK_WAIT);
+  const [row] = await tx.select({ value: max(ktEpochs.epoch) }).from(ktEpochs);
+  return (row?.value ?? 0) + 1;
+}
 
 export function readKtKeys(env: NodeJS.ProcessEnv = process.env): KtKeys | null {
   const vrfKey = env.ALLO_KT_VRF_KEY;

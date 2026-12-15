@@ -9,14 +9,27 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { signOxyAppAssertion, verifyAppAssertion } from '@oxy.so/core/server';
-import { APP_ASSERTION_HEADER, registerDeviceResponseSchema } from '@allo/shared-types';
+import {
+  APP_ASSERTION_HEADER,
+  controlEventSchema,
+  dmKeyFor,
+  listDevicesResponseSchema,
+  registerDeviceResponseSchema,
+  revokeDeviceResponseSchema,
+} from '@allo/shared-types';
 import * as schema from '../../db/schema';
+import {
+  insertConversation,
+  upsertJoinedMember,
+  upsertLeaf,
+} from '../../db/platform/conversationRepository';
 import {
   accountId,
   createPlatformHarness,
   expectParses,
   generateEd25519,
   generateX25519,
+  mlsGroupId,
   TestInstance,
   USER_HEADER,
   type PlatformHarness,
@@ -224,13 +237,89 @@ describe('POST /v1/devices', () => {
     expect(rows).toHaveLength(0);
   });
 
-  it('the same signing key twice is an idempotency conflict', async () => {
+  it('a retry of the same registration is the same device (200), never a second one or a conflict', async () => {
     const account = accountId();
     const payload = body();
-    expect((await register(account, ALLO_APP, payload)).status).toBe(201);
+    const first = await register(account, ALLO_APP, payload);
+    expect(first.status).toBe(201);
+    const created = expectParses(registerDeviceResponseSchema, first.body);
+    h.realtime.reset();
     const again = await register(account, ALLO_APP, payload);
-    expect(again.status).toBe(409);
-    expect(again.body.error.code).toBe('idempotency_conflict');
+    expect(again.status).toBe(200);
+    const found = expectParses(registerDeviceResponseSchema, again.body);
+    expect(found.device.id).toBe(created.device.id);
+    expect(found.directoryUpdateId).toBe(created.directoryUpdateId);
+    expect(h.realtime.devicesAdded).toEqual([]);
+    const rows = await h.db
+      .select()
+      .from(schema.clientInstances)
+      .where(eq(schema.clientInstances.accountId, account));
+    expect(rows).toHaveLength(1);
+    const updates = await h.db
+      .select()
+      .from(schema.deviceDirectoryUpdates)
+      .where(eq(schema.deviceDirectoryUpdates.accountId, account));
+    expect(updates).toHaveLength(1);
+  });
+
+  it('copies of one registration at once make one device', async () => {
+    const account = accountId();
+    const payload = body();
+    const answers = await Promise.all(
+      Array.from({ length: 5 }, () => register(account, ALLO_APP, payload)),
+    );
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 200, 200, 200, 201]);
+    const ids = new Set(
+      answers.map((a) => expectParses(registerDeviceResponseSchema, a.body).device.id),
+    );
+    expect(ids.size).toBe(1);
+    const updates = await h.db
+      .select()
+      .from(schema.deviceDirectoryUpdates)
+      .where(eq(schema.deviceDirectoryUpdates.accountId, account));
+    expect(updates).toHaveLength(1);
+  });
+
+  it('the same signing key as another app, another transfer key, or a revoked device is a conflict', async () => {
+    const account = accountId();
+    const payload = body();
+    const created = expectParses(
+      registerDeviceResponseSchema,
+      (await register(account, ALLO_APP, payload)).body,
+    );
+    const otherApp = await register(account, MENTION_APP, payload);
+    expect(otherApp.status).toBe(409);
+    expect(otherApp.body.error.code).toBe('idempotency_conflict');
+    const otherTransfer = await register(account, ALLO_APP, {
+      ...payload,
+      transferPublicKey: generateX25519().publicKeyBase64,
+    });
+    expect(otherTransfer.status).toBe(409);
+    await request(h.app).delete(`/v1/devices/${created.device.id}`).set(USER_HEADER, account);
+    const revoked = await register(account, ALLO_APP, payload);
+    expect(revoked.status).toBe(409);
+    expect(revoked.body.error.code).toBe('idempotency_conflict');
+  });
+
+  it('a retry of a registration that replaced a device is the same device, and replaced it once', async () => {
+    const account = accountId();
+    const lost = expectParses(
+      registerDeviceResponseSchema,
+      (await register(account, ALLO_APP)).body,
+    );
+    const payload = { ...body(), replaces: lost.device.id };
+    const first = await register(account, ALLO_APP, payload);
+    expect(first.status).toBe(201);
+    const again = await register(account, ALLO_APP, payload);
+    expect(again.status).toBe(200);
+    const out = expectParses(registerDeviceResponseSchema, again.body);
+    expect(out.device.id).toBe(expectParses(registerDeviceResponseSchema, first.body).device.id);
+    expect(out.replaced).toBe(lost.device.id);
+    const updates = await h.db
+      .select()
+      .from(schema.deviceDirectoryUpdates)
+      .where(eq(schema.deviceDirectoryUpdates.instanceId, lost.device.id));
+    expect(updates.map((u) => u.action)).toEqual(['added', 'revoked']);
   });
 
   it('removing a device revokes it, tells the account and records it in the directory', async () => {
@@ -244,9 +333,15 @@ describe('POST /v1/devices', () => {
       (await register(account, MENTION_APP)).body,
     );
     const removed = await request(h.app)
-      .delete(`/v1/instances/${second.device.id}`)
+      .delete(`/v1/devices/${second.device.id}`)
       .set(USER_HEADER, account);
     expect(removed.status).toBe(200);
+    const out = expectParses(revokeDeviceResponseSchema, removed.body);
+    expect(out.device).toMatchObject({
+      id: second.device.id,
+      status: 'revoked',
+      applicationId: MENTION_APP,
+    });
     expect(h.realtime.revoked).toContainEqual({ accountId: account, instanceId: second.device.id });
     const updates = await h.db
       .select()
@@ -324,7 +419,7 @@ describe('POST /v1/devices', () => {
       registerDeviceResponseSchema,
       (await register(account, ALLO_APP)).body,
     );
-    await request(h.app).delete(`/v1/instances/${gone.device.id}`).set(USER_HEADER, account);
+    await request(h.app).delete(`/v1/devices/${gone.device.id}`).set(USER_HEADER, account);
     const res = await register(account, ALLO_APP, { ...body(), replaces: gone.device.id });
     expect(res.status).toBe(201);
     expect(expectParses(registerDeviceResponseSchema, res.body).replaced).toBe(gone.device.id);
@@ -345,5 +440,124 @@ describe('POST /v1/devices', () => {
       .from(schema.deviceDirectoryUpdates)
       .where(eq(schema.deviceDirectoryUpdates.accountId, account));
     expect(updates).toHaveLength(0);
+  });
+});
+
+/** A 1:1 conversation of `account` and `peer` whose MLS group holds `leaves` (devices of `account`). */
+async function dmWithLeaves(account: string, peer: string, leaves: string[]): Promise<string> {
+  return h.db.transaction(async (tx) => {
+    const row = await insertConversation(
+      {
+        kind: 'dm',
+        appId: 'allo',
+        dmKey: dmKeyFor('allo', account, peer),
+        mlsGroupId: mlsGroupId(),
+        createdByAccountId: account,
+        createdByInstanceId: leaves[0],
+      },
+      tx,
+    );
+    for (const member of [account, peer]) {
+      await upsertJoinedMember(
+        { conversationId: row.id, accountId: member, role: 'member', addedByAccountId: null },
+        tx,
+      );
+    }
+    for (const instanceId of leaves) {
+      await upsertLeaf(
+        { conversationId: row.id, instanceId, accountId: account, state: 'active', addedEpoch: 0 },
+        tx,
+      );
+    }
+    return row.id;
+  });
+}
+
+describe('GET and DELETE /v1/devices', () => {
+  it("lists the account's active devices with their app, never another account's or a revoked one", async () => {
+    const account = accountId();
+    const allo = expectParses(
+      registerDeviceResponseSchema,
+      (await register(account, ALLO_APP)).body,
+    );
+    const mention = expectParses(
+      registerDeviceResponseSchema,
+      (await register(account, MENTION_APP, body('web', 'Mention web'))).body,
+    );
+    await register(accountId(), ALLO_APP);
+    await TestInstance.register(h.app, account);
+    const before = await request(h.app).get('/v1/devices').set(USER_HEADER, account);
+    expect(before.status).toBe(200);
+    const listed = expectParses(listDevicesResponseSchema, before.body).devices;
+    expect(listed.map((d) => [d.id, d.applicationId, d.status])).toEqual([
+      [allo.device.id, ALLO_APP, 'active'],
+      [mention.device.id, MENTION_APP, 'active'],
+    ]);
+    await request(h.app).delete(`/v1/devices/${mention.device.id}`).set(USER_HEADER, account);
+    const after = expectParses(
+      listDevicesResponseSchema,
+      (await request(h.app).get('/v1/devices').set(USER_HEADER, account)).body,
+    ).devices;
+    expect(after.map((d) => d.id)).toEqual([allo.device.id]);
+  });
+
+  it("another account's device, or an instance of the retired flow, is 404 and stays as it is", async () => {
+    const account = accountId();
+    const stranger = expectParses(
+      registerDeviceResponseSchema,
+      (await register(accountId(), ALLO_APP)).body,
+    );
+    const theirs = await request(h.app)
+      .delete(`/v1/devices/${stranger.device.id}`)
+      .set(USER_HEADER, account);
+    expect(theirs.status).toBe(404);
+    const old = await TestInstance.register(h.app, account);
+    const retired = await request(h.app).delete(`/v1/devices/${old.id}`).set(USER_HEADER, account);
+    expect(retired.status).toBe(404);
+    const rows = await h.db
+      .select()
+      .from(schema.clientInstances)
+      .where(eq(schema.clientInstances.id, stranger.device.id));
+    expect(rows[0].status).toBe('active');
+  });
+
+  it('revocations of one device at once revoke it once: one directory entry, one instance_revoked per conversation, with ktEpoch', async () => {
+    const account = accountId();
+    const peer = accountId();
+    const keep = expectParses(
+      registerDeviceResponseSchema,
+      (await register(account, ALLO_APP)).body,
+    );
+    const gone = expectParses(
+      registerDeviceResponseSchema,
+      (await register(account, MENTION_APP, body('web', 'Mention web'))).body,
+    );
+    const conversation = await dmWithLeaves(account, peer, [keep.device.id, gone.device.id]);
+    h.realtime.reset();
+    const answers = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        request(h.app).delete(`/v1/devices/${gone.device.id}`).set(USER_HEADER, account),
+      ),
+    );
+    expect(answers.every((a) => a.status === 200)).toBe(true);
+    const updates = await h.db
+      .select()
+      .from(schema.deviceDirectoryUpdates)
+      .where(eq(schema.deviceDirectoryUpdates.instanceId, gone.device.id));
+    expect(updates.map((u) => u.action)).toEqual(['added', 'revoked']);
+    const events = await h.db
+      .select()
+      .from(schema.conversationEvents)
+      .where(eq(schema.conversationEvents.conversationId, conversation));
+    const controls = events
+      .filter((e) => e.kind === 'control')
+      .map((e) =>
+        expectParses(controlEventSchema, JSON.parse(Buffer.from(e.payload).toString('utf8'))),
+      );
+    expect(controls.filter((c) => c.t === 'instance_revoked')).toHaveLength(1);
+    const [revoked] = controls.filter((c) => c.t === 'instance_revoked');
+    expect(revoked).toMatchObject({ instanceId: gone.device.id, accountId: account });
+    expect(revoked.t === 'instance_revoked' && revoked.ktEpoch).toBeGreaterThan(0);
+    expect(h.realtime.revoked).toEqual([{ accountId: account, instanceId: gone.device.id }]);
   });
 });
