@@ -244,7 +244,7 @@ public struct AlloMessage: Codable, Equatable, Identifiable {
   public var attachment: AlloAttachment? = none
 }
 
-/// One device of the person's account, as the account's own list says it (`GET /v1/instances`).
+/// One device of the person's account, as the account's own list says it (`GET /v1/devices`).
 public struct AlloDevice: Equatable, Identifiable {
   public let id: String
   /// The Oxy application it is (`ALLO_APP_ALLO`, `ALLO_APP_MENTION`).
@@ -261,8 +261,7 @@ public struct AlloDevice: Equatable, Identifiable {
   public let this: Bool
 }
 
-/// One entry of `GET /v1/instances` as a device, none when it names no id or was removed (the list keeps removed devices for
-/// the chain's verifiers, never for a person). One still waiting is listed as not active.
+/// One entry of `GET /v1/devices` as a device, none when it names no id or was removed.
 public func alloDevice(_ item: JSONValue, this: String?) -> AlloDevice? {
   guard let id = item["id"]?.string else {
     return none
@@ -273,7 +272,7 @@ public func alloDevice(_ item: JSONValue, this: String?) -> AlloDevice? {
   let seen = item["lastSeenAt"]?.string.flatMap { Date.parse(iso8601: $0) }
   return AlloDevice(
     id: id,
-    app: item["appId"]?.string ?? "",
+    app: item["applicationId"]?.string ?? "",
     platform: item["platform"]?.string ?? "",
     name: item["displayName"]?.string ?? "",
     active: item["status"]?.string == "active",
@@ -849,23 +848,23 @@ public final class AlloChat {
     }
   }
 
-  /// Every device of the account, active first and then by when it was last seen (`GET /v1/instances`, the Oxy session): what
-  /// a host's devices page lists. None when the list could not be read.
+  /// Every device of the account, this one first and then by when it was last seen (`GET /v1/devices`, the Oxy session):
+  /// what a host's devices page lists. None when the list could not be read.
   public func devices() async -> [AlloDevice]? {
     do {
-      let body = try await self.plain("GET", "/v1/instances")
-      let list = (body["instances"]?.array ?? []).compactMap { alloDevice($0, this: self.deviceId) }
+      let body = try await self.plain("GET", "/v1/devices")
+      let list = (body["devices"]?.array ?? []).compactMap { alloDevice($0, this: self.deviceId) }
       return alloDevicesOrdered(list)
     } catch {
       return none
     }
   }
 
-  /// Removes one device of the account (`DELETE /v1/instances/:id`, the Oxy session): it is signed out of every conversation,
+  /// Removes one device of the account (`DELETE /v1/devices/:id`, the Oxy session): it is signed out of every conversation,
   /// which is re-keyed without it. Removing this device itself forgets it here too, and the next start registers it anew.
   public func removeDevice(_ id: String) async -> Bool {
     do {
-      let _ = try await self.plain("DELETE", "/v1/instances/\(percentEncoded(id))")
+      let _ = try await self.plain("DELETE", "/v1/devices/\(percentEncoded(id))")
       if id == self.deviceId {
         await self.forgetDevice()
       }

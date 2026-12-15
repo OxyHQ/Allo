@@ -47,6 +47,11 @@ export const controlEventSchema = z.discriminatedUnion('t', [
     t: z.literal('instance_revoked'),
     instanceId: instanceIdSchema,
     accountId: accountIdSchema,
+    /**
+     * For a device of the Key Transparency log: the first epoch whose list can lack it. A member removes the leaf only
+     * once its verified list (at this epoch or later) lacks the device; absent for an instance of the retired flow.
+     */
+    ktEpoch: z.number().int().positive().optional(),
   }),
   z.object({ t: z.literal('member_left'), accountId: accountIdSchema }),
   z.object({ t: z.literal('conversation_created') }),

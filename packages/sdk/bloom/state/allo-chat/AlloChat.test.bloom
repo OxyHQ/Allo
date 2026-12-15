@@ -75,6 +75,8 @@ final class FakeAllo {
   var later = false
   var removed: [String] = []
   var registrations = 0
+  /// The status a registration answers: 201, or 200 for a retry whose earlier answer was lost (the same device).
+  var registerStatus = 201
   /// The devices registrations named as the ones they replace (`replaces`).
   var replaced: [String] = []
   /// What each registration named its app by: the assertion, or an Android device's client id.
@@ -195,10 +197,10 @@ final class FakeAllo {
         self.replaced.append(lost)
         answer["replaced"] = String.encode(lost)
       }
-      return reply(201, jsonObject(answer))
+      return reply(self.registerStatus, jsonObject(answer))
     }
-    if path.hasPrefix("/v1/instances/") && request.method == "DELETE" {
-      self.removed.append(path.replacingOccurrences(of: "/v1/instances/", with: ""))
+    if path.hasPrefix("/v1/devices/") && request.method == "DELETE" {
+      self.removed.append(path.replacingOccurrences(of: "/v1/devices/", with: ""))
       return reply(200, jsonObject([:]))
     }
     if me.isEmpty || request.headers["X-Allo-Signature"] == none {
@@ -548,6 +550,20 @@ func restart() async -> [String] {
 
 test("the device and its chats survive a restart, kept in the vault: no second registration") {
   #expect(await restart() == ["true sent", "true true a-mention antes", "sent", "antes|después", "state,storage-key true a-mention"])
+}
+
+@MainActor
+func retriedRegistration() async -> [String] {
+  let server = FakeAllo()
+  // The server already had this device (an earlier answer was lost): it answers 200 with it, and that is this device.
+  server.registerStatus = 200
+  let alice = chat(server, "alice", "a-mention", store: "test.chat.retried.alice")
+  let started = await alice.start()
+  return ["\(started) \(alice.deviceId ?? "-") \(alice.phase == AlloChatPhase.ready) \(server.registrations)"]
+}
+
+test("a registration answered 200 (a retry of one whose answer was lost) is this device, ready") {
+  #expect(await retriedRegistration() == ["true a-mention true 1"])
 }
 
 /// Every line a `Logger` wrote while a test ran.

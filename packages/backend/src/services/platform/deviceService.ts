@@ -19,12 +19,16 @@ import {
   type VerifyAppAssertionOptions,
   type VerifiedAppAssertion,
 } from '@oxy.so/core/server';
-import type { RegisterDeviceRequest, RegisterDeviceResponse } from '@allo/shared-types';
+import type { Device, RegisterDeviceRequest, RegisterDeviceResponse } from '@allo/shared-types';
 import { getDb, type AlloDatabase } from '../../db';
-import { appendDeviceDirectoryUpdate } from '../../db/platform/deviceDirectoryRepository';
 import {
-  findInstanceById,
+  appendDeviceDirectoryUpdate,
+  findDeviceAddedUpdate,
+} from '../../db/platform/deviceDirectoryRepository';
+import {
+  findInstanceBySigningKey,
   insertInstance,
+  listInstancesByAccount,
   type InstanceRow,
 } from '../../db/platform/instanceRepository';
 import { readFirstPartyDeviceApps } from '../../config/firstPartyDevices';
@@ -33,12 +37,8 @@ import { getRealtime } from '../../runtime/realtime';
 import { announceEpoch, schedulePublish } from '../kt/ktDirectory';
 import { AlloHttpError, forbidden, notFound, unauthorized } from '../../utils/httpErrors';
 import { logger } from '../../utils/logger';
-import {
-  announceRevoked,
-  nudgeConversationsAwaitingAccount,
-  revokeWithin,
-  type RevocationNudges,
-} from './instanceService';
+import { nudgeConversationsAwaitingAccount } from './instanceService';
+import { announceRevoked, revokeWithin, type Revocation } from './deviceRevocation';
 import { toClientInstance } from './wire';
 
 /** Every first-party device is a device of the same conversations (B5). */
@@ -91,12 +91,18 @@ async function deviceApplication(
   );
 }
 
+/** A registration's answer, and whether it made the device (201) or found the one an earlier copy made (200). */
+export interface RegisteredDevice {
+  created: boolean;
+  response: RegisterDeviceResponse;
+}
+
 export async function registerDevice(
   session: OxyAppAssertionSession | null,
   assertion: string | null,
   request: RegisterDeviceRequest,
   deps: DeviceServiceDeps = {},
-): Promise<RegisterDeviceResponse> {
+): Promise<RegisteredDevice> {
   if (!session) throw unauthorized('A device registers with an Oxy session');
   const app = { applicationId: await deviceApplication(session, assertion, request, deps) };
   const listed = deps.firstPartyApps ?? readFirstPartyDeviceApps();
@@ -104,28 +110,21 @@ export async function registerDevice(
     throw forbidden('This app is not a first-party Allo device');
   }
   const db = deps.db ?? getDb();
-  const { row, updateId, replaced } = await db.transaction(async (tx) => {
-    // The device this installation was: the same account's, revoked here so it never stays beside the new one.
-    let replaced: { target: InstanceRow; nudges: RevocationNudges } | null = null;
-    if (request.replaces) {
-      const target = await findInstanceById(request.replaces, tx);
-      if (
-        !target ||
-        target.accountId !== session.userId ||
-        target.appId !== FIRST_PARTY_APP_SPACE
-      ) {
-        throw notFound('The device to replace is not a device of this account');
+  // A retry of a registration whose answer was lost (the same account, key and app) is that device, not a conflict.
+  const known = await existingRegistration(session.userId, request, app.applicationId, db);
+  if (known) return known;
+  let outcome: { row: InstanceRow; updateId: string; replaced: Revocation | null };
+  try {
+    outcome = await db.transaction(async (tx) => {
+      // The device this installation was: the same account's, revoked here so it never stays beside the new one.
+      let replaced: Revocation | null = null;
+      if (request.replaces) {
+        replaced = await revokeWithin(request.replaces, tx, { accountId: session.userId });
+        if (!replaced || replaced.target.appId !== FIRST_PARTY_APP_SPACE) {
+          throw notFound('The device to replace is not a device of this account');
+        }
       }
-      if (target.status !== 'revoked') {
-        const { nudges } = await revokeWithin(target, tx);
-        replaced = { target, nudges };
-      } else {
-        replaced = { target, nudges: new Map() };
-      }
-    }
-    let inserted: InstanceRow;
-    try {
-      inserted = await insertInstance(
+      const inserted = await insertInstance(
         {
           accountId: session.userId,
           appId: FIRST_PARTY_APP_SPACE,
@@ -139,39 +138,41 @@ export async function registerDevice(
         },
         tx,
       );
-    } catch (error: unknown) {
-      const { isUniqueViolation } = await import('@oxy.so/db');
-      if (isUniqueViolation(error, 'client_instances_account_id_signing_public_key_key')) {
-        throw new AlloHttpError(
-          'idempotency_conflict',
-          'This signing key is already a device of the account',
-        );
-      }
-      throw error;
+      const update = await appendDeviceDirectoryUpdate(
+        {
+          accountId: session.userId,
+          instanceId: inserted.id,
+          action: 'added',
+          applicationId: app.applicationId,
+          platform: request.platform,
+          signingPublicKey: request.signingPublicKey,
+          transferPublicKey: request.transferPublicKey,
+        },
+        tx,
+      );
+      return { row: inserted, updateId: update.id, replaced };
+    });
+  } catch (error: unknown) {
+    const { isUniqueViolation } = await import('@oxy.so/db');
+    if (isUniqueViolation(error, 'client_instances_account_id_signing_public_key_key')) {
+      // Two copies of one registration at once: the other committed first.
+      const raced = await existingRegistration(session.userId, request, app.applicationId, db);
+      if (raced) return raced;
+      throw new AlloHttpError(
+        'idempotency_conflict',
+        'This signing key is already another device of the account',
+      );
     }
-    const update = await appendDeviceDirectoryUpdate(
-      {
-        accountId: session.userId,
-        instanceId: inserted.id,
-        action: 'added',
-        applicationId: app.applicationId,
-        platform: request.platform,
-        signingPublicKey: request.signingPublicKey,
-        transferPublicKey: request.transferPublicKey,
-      },
-      tx,
-    );
-    return { row: inserted, updateId: update.id, replaced };
-  });
+    throw error;
+  }
+  const { row, updateId, replaced } = outcome;
   if (replaced) {
     logger.warn('[devices] an installation registered again in place of its own device', {
       replaced: replaced.target.id,
       device: row.id,
       platform: request.platform,
     });
-    if (replaced.target.status !== 'revoked') {
-      await announceRevoked(replaced.target, replaced.nudges);
-    }
+    await announceRevoked(replaced);
   }
   getRealtime().deviceAdded(session.userId, {
     instanceId: row.id,
@@ -182,9 +183,99 @@ export async function registerDevice(
   await nudgeConversationsAwaitingAccount(session.userId, db);
   schedulePublish(announceEpoch);
   return {
-    device: toClientInstance(row),
-    applicationId: app.applicationId,
-    directoryUpdateId: updateId,
-    ...(replaced ? { replaced: replaced.target.id } : {}),
+    created: true,
+    response: {
+      device: toClientInstance(row),
+      applicationId: app.applicationId,
+      directoryUpdateId: updateId,
+      ...(replaced ? { replaced: replaced.target.id } : {}),
+    },
   };
+}
+
+/**
+ * The device this registration already made: the account's installation with this signing key, active, of the same
+ * app and with the same transfer key. Anything else holding the key (revoked, another app, another transfer key) is a
+ * conflict, never this device.
+ */
+async function existingRegistration(
+  accountId: string,
+  request: RegisterDeviceRequest,
+  applicationId: string,
+  db: AlloDatabase,
+): Promise<RegisteredDevice | null> {
+  const row = await findInstanceBySigningKey(accountId, request.signingPublicKey, db);
+  if (!row) return null;
+  const same =
+    row.status === 'active' &&
+    row.appId === FIRST_PARTY_APP_SPACE &&
+    row.clientApplicationId === applicationId &&
+    row.transferPublicKey === request.transferPublicKey &&
+    row.platform === request.platform;
+  if (!same) {
+    throw new AlloHttpError(
+      'idempotency_conflict',
+      'This signing key is already another device of the account',
+    );
+  }
+  const added = await findDeviceAddedUpdate(row.id, db);
+  if (!added) throw new Error(`device ${row.id} has no directory entry`);
+  return {
+    created: false,
+    response: {
+      device: toClientInstance(row),
+      applicationId,
+      directoryUpdateId: added.id,
+      ...(request.replaces ? { replaced: request.replaces } : {}),
+    },
+  };
+}
+
+/** A device as Settings → Devices shows it; none for an instance of the retired flow (no verified app). */
+function toDevice(row: InstanceRow): Device | null {
+  if (row.appId !== FIRST_PARTY_APP_SPACE || !row.clientApplicationId) return null;
+  if (row.status !== 'active' && row.status !== 'revoked') return null;
+  return {
+    id: row.id,
+    applicationId: row.clientApplicationId,
+    platform: row.platform,
+    displayName: row.displayName,
+    status: row.status,
+    createdAt: row.createdAt.toISOString(),
+    lastSeenAt: row.lastSeenAt ? row.lastSeenAt.toISOString() : null,
+  };
+}
+
+/** `GET /v1/devices`: the account's active devices, oldest first (the same table registration and revocation write). */
+export async function listDevices(
+  accountId: string,
+  deps: DeviceServiceDeps = {},
+): Promise<Device[]> {
+  const rows = await listInstancesByAccount(accountId, deps.db ?? getDb());
+  return rows
+    .filter((row) => row.status === 'active')
+    .map(toDevice)
+    .filter((device): device is Device => device !== null);
+}
+
+/**
+ * `DELETE /v1/devices/:id`: revokes one of the account's devices in one transaction (`revokeWithin`: the row under its
+ * lock, the directory, its leaves, `instance_revoked` with `ktEpoch`), then tells the sockets. Idempotent.
+ */
+export async function revokeDevice(
+  accountId: string,
+  id: string,
+  deps: DeviceServiceDeps = {},
+): Promise<Device> {
+  const db = deps.db ?? getDb();
+  const revocation = await db.transaction(async (tx) => {
+    const found = await revokeWithin(id, tx, { accountId });
+    // Only a device of the registry: an instance of the retired flow is not one (and is left untouched).
+    if (!found || !toDevice(found.target)) throw notFound('Device not found');
+    return found;
+  });
+  await announceRevoked(revocation);
+  const device = toDevice(revocation.row);
+  if (!device) throw notFound('Device not found');
+  return device;
 }

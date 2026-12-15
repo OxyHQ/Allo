@@ -78,6 +78,42 @@ export async function findInstanceById(
   return row ?? null;
 }
 
+/**
+ * The row, locked for the rest of `tx` (`FOR UPDATE`): what a revocation reads before it writes, so two revocations of
+ * one device run one after the other and the second sees the first's `revoked`.
+ */
+export async function lockInstanceById(
+  id: string,
+  tx: AlloDatabaseOrTransaction,
+): Promise<InstanceRow | null> {
+  const [row] = await tx
+    .select(INSTANCE_COLUMNS)
+    .from(clientInstances)
+    .where(eq(clientInstances.id, id))
+    .limit(1)
+    .for('update');
+  return row ?? null;
+}
+
+/** The account's installation holding this signing key (unique per account), none when there is none. */
+export async function findInstanceBySigningKey(
+  accountId: string,
+  signingPublicKey: string,
+  db: AlloDatabaseOrTransaction = getDb(),
+): Promise<InstanceRow | null> {
+  const [row] = await db
+    .select(INSTANCE_COLUMNS)
+    .from(clientInstances)
+    .where(
+      and(
+        eq(clientInstances.accountId, accountId),
+        eq(clientInstances.signingPublicKey, signingPublicKey),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
 export async function findInstancesByIds(
   ids: readonly string[],
   db: AlloDatabaseOrTransaction = getDb(),

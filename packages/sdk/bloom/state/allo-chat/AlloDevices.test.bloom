@@ -6,8 +6,7 @@ import AlloChat
 func instance(_ id: String, _ status: String, seen: String?, name: String = "", app: String = ALLO_APP_ALLO) -> JSONValue {
   var fields: [String: JSONValue] = [
     "id": String.encode(id),
-    "accountId": String.encode("alice"),
-    "appId": String.encode(app),
+    "applicationId": String.encode(app),
     "platform": String.encode("android"),
     "displayName": String.encode(name),
     "status": String.encode(status),
@@ -36,20 +35,20 @@ final class DevicesServer {
     if self.failing {
       return AlloReply(status: 503, text: "")
     }
-    if request.method == "GET" && request.path == "/v1/instances" {
+    if request.method == "GET" && request.path == "/v1/devices" {
       let list = Array.encode(
         [
           instance("old", "active", seen: "2026-12-01T10:00:00.000Z", name: "Allo en Pixel"),
           instance("gone", "revoked", seen: "2026-11-01T10:00:00.000Z"),
           instance("new", "active", seen: "2026-12-10T10:00:00.000Z", app: ALLO_APP_MENTION),
-          instance("wait", "pending", seen: none),
+          instance("never", "active", seen: none),
         ],
         { $0 },
       )
-      return AlloReply(status: 200, text: JSON.stringify(jsonObject(["instances": list])))
+      return AlloReply(status: 200, text: JSON.stringify(jsonObject(["devices": list])))
     }
-    if request.method == "DELETE" && request.path.hasPrefix("/v1/instances/") {
-      self.removed.append(request.path.replacingOccurrences(of: "/v1/instances/", with: ""))
+    if request.method == "DELETE" && request.path.hasPrefix("/v1/devices/") {
+      self.removed.append(request.path.replacingOccurrences(of: "/v1/devices/", with: ""))
       return AlloReply(status: 200, text: "{}")
     }
     return AlloReply(status: 404, text: "")
@@ -84,8 +83,8 @@ func listAndRemove() async -> [String] {
   return out
 }
 
-test("the account's devices: removed ones left out, the active ones by when they were last seen, then the one waiting") {
-  #expect(await listAndRemove() == ["new:true,old:true,wait:false", "Allo en Pixel", "true old true", "true false"])
+test("the account's devices (one registry, `/v1/devices`): removed ones left out, the rest by when they were last seen") {
+  #expect(await listAndRemove() == ["new:true,old:true,never:true", "Allo en Pixel", "true old true", "true false"])
 }
 
 test("a device without a name is called by its app") {

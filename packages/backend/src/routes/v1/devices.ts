@@ -1,15 +1,28 @@
 /**
- * `POST /v1/devices` (ADR 0003, 3.1): an app installation registers itself with the Oxy session and an Oxy app
- * assertion (`X-Oxy-App-Assertion`), or on Android with its public client id (`clientId`, B6), and is active at once. Removal stays `DELETE /v1/instances/:id` (the device
- * itself, another device of the account, or the Oxy session), which re-keys every conversation and records the
- * change in the directory.
+ * The one device registry (ADR 0003, 3.1–3.3), all with the Oxy session:
+ *
+ * - `POST /v1/devices`: an app installation registers itself with an Oxy app assertion (`X-Oxy-App-Assertion`), or on
+ *   Android with its public client id (`clientId`, B6), and is active at once (201). A retry of the same registration
+ *   (same account, signing key, transfer key and app) is answered with that device (200), never a conflict.
+ * - `GET /v1/devices`: the account's active devices, for Settings → Devices.
+ * - `DELETE /v1/devices/:id`: revokes one, atomically, which re-keys every conversation it was in and records the change
+ *   in the directory.
  */
 import { Router } from 'express';
 import { getRequiredOxyUserId } from '@oxy.so/core/server';
-import { APP_ASSERTION_HEADER, registerDeviceRequestSchema } from '@allo/shared-types';
-import { registerDevice, type DeviceServiceDeps } from '../../services/platform/deviceService';
+import {
+  APP_ASSERTION_HEADER,
+  instanceIdSchema,
+  registerDeviceRequestSchema,
+} from '@allo/shared-types';
+import {
+  listDevices,
+  registerDevice,
+  revokeDevice,
+  type DeviceServiceDeps,
+} from '../../services/platform/deviceService';
 import { asyncRoute } from './asyncRoute';
-import { parseBody } from './validate';
+import { parseBody, parseParam } from './validate';
 
 export function createDeviceRoutes(deps: DeviceServiceDeps): Router {
   const router = Router();
@@ -20,13 +33,26 @@ export function createDeviceRoutes(deps: DeviceServiceDeps): Router {
       const userId = getRequiredOxyUserId(req);
       const sessionId = Reflect.get(req, 'sessionId');
       const session = typeof sessionId === 'string' && sessionId ? { userId, sessionId } : null;
-      const response = await registerDevice(
+      const { created, response } = await registerDevice(
         session,
         req.get(APP_ASSERTION_HEADER) ?? null,
         body,
         deps,
       );
-      res.status(201).json(response);
+      res.status(created ? 201 : 200).json(response);
+    }),
+  );
+  router.get(
+    '/devices',
+    asyncRoute(async (req, res) => {
+      res.json({ devices: await listDevices(getRequiredOxyUserId(req), deps) });
+    }),
+  );
+  router.delete(
+    '/devices/:id',
+    asyncRoute(async (req, res) => {
+      const id = parseParam(instanceIdSchema, req.params.id, 'id');
+      res.json({ device: await revokeDevice(getRequiredOxyUserId(req), id, deps) });
     }),
   );
   return router;

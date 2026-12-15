@@ -27,9 +27,8 @@ import { alias } from 'drizzle-orm/pg-core';
 import { assertMigrationTarget, readTargetDatabase } from '@oxy.so/db/migrate';
 import type { AlloDatabase } from './index';
 import { openDatabase } from './index';
-import { findInstanceById } from './platform/instanceRepository';
 import { clientInstances, conversationMembers, conversations } from './schema';
-import { revokeWithin } from '../services/platform/instanceService';
+import { revokeWithin } from '../services/platform/deviceRevocation';
 import { FIRST_PARTY_APP_SPACE } from '../services/platform/deviceService';
 
 /** How long before its successor registered a ghost may last have been seen. */
@@ -235,9 +234,9 @@ export async function applyDeviceRepair(
   }
   let revoked = 0;
   for (const id of ghosts) {
-    const target = await findInstanceById(id, db);
-    if (target?.status !== 'active') continue;
-    await db.transaction((tx) => revokeWithin(target, tx));
+    const revocation = await db.transaction((tx) => revokeWithin(id, tx));
+    // The running service publishes the directory's next epoch; members' devices read `instance_revoked` at sync.
+    if (!revocation?.revokedNow) continue;
     revoked += 1;
   }
   return revoked;

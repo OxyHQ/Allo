@@ -815,3 +815,17 @@ Mention can only send in place once it is a device that encrypts, so the milesto
 - **The damage already done**: a one-time repair (`db:device-repair`, the `Repair ghost devices (one time)` workflow):
   its report counts devices, ghosts and duplicate 1:1 conversations first; the ghosts are revoked only after the owner
   approves that count. Not a recurring cleanup: nothing revokes devices by age.
+
+### 2026-12-15: one device registry
+
+- `/v1/devices` is the one registry: `POST` registers, `GET` lists the account's active devices (with the app each one
+  is) and `DELETE /v1/devices/:id` revokes. AlloSDK's `devices()` and `removeDevice` use it; `/v1/instances` is the retired
+  flow's, for the cleanup to delete.
+- Registration is idempotent: the same account, signing key, transfer key and app is answered with that device (200),
+  so a lost answer never turns every later start into a 409. Anything else holding the key is still a conflict.
+- Revocation is atomic: the row is read under `FOR UPDATE` in the transaction that writes it (two at once write once),
+  and that transaction holds the Key Transparency publish lock. `instance_revoked` (each conversation) and
+  `instance.revoked` (the account's sockets) carry `ktEpoch`, the first epoch whose list can lack the device: a member's
+  device reads it as "not before" and commits the MLS Remove once its verified list lacks the device.
+- The one-time repair ran: 0 ghosts by the 15-minute window, 4 `superseded` devices (one each on 4 accounts), revoked
+  with the owner's approval; 0 duplicate 1:1 conversations.
