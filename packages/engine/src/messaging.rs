@@ -534,21 +534,30 @@ struct Revocation {
     unknown: Vec<String>,
     /// This device's own account's list is held and does not hold this device: it was revoked.
     self_revoked: bool,
+    /// This device's own account is among the accounts that left.
+    self_left: bool,
     /// The leaf that commits the removal: the lowest-index leaf that stays and is verified (in a channel, an admin's).
     elector: Option<Leaf>,
 }
 
-fn revoked_leaves(engine: &Engine, group_id: &[u8]) -> Result<Revocation, EngineError> {
+fn revoked_leaves(engine: &Engine, group_id: &[u8], left: &[String]) -> Result<Revocation, EngineError> {
     let me = engine.identity().ok_or(EngineError::NoIdentity)?;
     let channel = engine.channel(group_id)?;
     let members = engine.members(group_id)?;
     let mut revoked = vec![];
     let mut unknown = vec![];
     let mut self_revoked = false;
+    let self_left = left.contains(&me.account_id);
     let mut elector: Option<Leaf> = None;
     for leaf in members {
         let mine = leaf.account_id == me.account_id && leaf.instance_id == me.instance_id;
-        if engine.directory.list(&leaf.account_id).is_none() {
+        if left.contains(&leaf.account_id) {
+            // The account left the conversation (the server's `member_left`): every leaf of it goes. Taking out on the
+            // server's word only takes out; it never brings anyone in.
+            if !mine {
+                revoked.push(leaf);
+            }
+        } else if engine.directory.list(&leaf.account_id).is_none() {
             unknown.push(leaf.account_id.clone());
         } else if !engine.directory.verifies(&leaf) {
             if mine {
@@ -568,6 +577,7 @@ fn revoked_leaves(engine: &Engine, group_id: &[u8]) -> Result<Revocation, Engine
         revoked,
         unknown,
         self_revoked,
+        self_left,
         elector,
     })
 }
@@ -576,7 +586,8 @@ fn revoked_leaves(engine: &Engine, group_id: &[u8]) -> Result<Revocation, Engine
 /// Devices leaves the log, and one member commits the Remove, which re-keys the group so the removed device reads nothing
 /// after it. Run it when a verified list changes (`ktAcceptLookup` answering `change.removed`), on the server's
 /// `instance_revoked` control event, and before sealing when `seal` answered `unverified` and the lookup still does not
-/// list a leaf.
+/// list a leaf. `left` names accounts that left the conversation (the server's `member_left`): every leaf of theirs is
+/// removed in the same commit, whatever the log says (it only takes out, never brings in; they come back by `addDevices`).
 ///
 /// Which member commits is decided the same way on every device, so the group gets one commit and not one per member:
 /// the **elector** is the lowest-index leaf that stays and is in a verified list (in a channel, an admin's leaf). A
@@ -587,6 +598,7 @@ fn revoked_leaves(engine: &Engine, group_id: &[u8]) -> Result<Revocation, Engine
 /// again, nothing about them is decided before):
 /// - `{status: "clean"}`: no leaf to remove;
 /// - `{status: "selfRevoked"}`: this device's own account's list does not hold it: it was removed, and it stops;
+/// - `{status: "selfLeft"}`: this device's own account is among `left`: it left the conversation, and commits nothing;
 /// - `{status: "waiting", removing, elector}`: another device commits it;
 /// - `{status: "commit", removing, event}`: the commit to post (`POST /v1/conversations/:id/events`), pending until
 ///   the server answers (`mergePending`, or `clearPending` on `epoch_conflict`).
@@ -594,15 +606,19 @@ pub fn remove_revoked(
     engine: &mut Engine,
     group_id: &[u8],
     force: bool,
+    left: &[String],
     key: Option<&str>,
 ) -> Result<Value, EngineError> {
     let me = engine.identity().ok_or(EngineError::NoIdentity)?;
-    let found = revoked_leaves(engine, group_id)?;
+    let found = revoked_leaves(engine, group_id, left)?;
     let removing: Vec<Value> = found
         .revoked
         .iter()
         .map(|l| json!({ "instanceId": l.instance_id, "accountId": l.account_id }))
         .collect();
+    if found.self_left {
+        return Ok(json!({ "status": "selfLeft", "unverified": found.unknown }));
+    }
     if found.self_revoked {
         return Ok(json!({ "status": "selfRevoked", "unverified": found.unknown }));
     }
