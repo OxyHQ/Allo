@@ -10,7 +10,8 @@ runs `bun run lint` in the `lint` job. `.git-blame-ignore-revs` lists the mass-f
 those two has its own script (`typecheck:backend`, `test:sdk`, `test:app`, ...), which is what each CI job calls. CI
 (`.github/workflows/ci.yml`) runs on every PR: backend typecheck plus `bun test` against a real Postgres service container, the
 SDK packages' typecheck and tests, and the app (`packages/frontend`, Bloom): `bloom check --platform web,android`, `bloom test` and
-the production web build, against Bloom's `main` and oxy's `main` laid out beside the checkout. `app-android.yml` compiles the
+the production web build, against the Bloom commit `packages/frontend/bloom.pin` names and oxy's `main`, laid out beside
+the checkout. The SDK jobs still typecheck and test the legacy `@allo/core` and `@allo/react` until they are deleted. `app-android.yml` compiles the
 app's Android Kotlin; `engine.yml` tests the engine and AlloSDK's Bloom package. Running the backend suite locally needs a Postgres
 server and nothing else: the `*.realdb.test.ts` suites each create their own throwaway, fully-migrated database on it.
 `packages/backend/README.md` has the commands.

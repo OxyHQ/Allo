@@ -1,88 +1,95 @@
 ---
 title: Allo
-description: End-to-end encrypted, device-first chat app for iOS, Android, and Web.
+description: End-to-end encrypted messaging from Oxy, on the web and Android.
 order: 0
 ---
 
 # Allo
 
-A cross-platform chat app built with Expo, React Native, and a Node.js /
-Express backend. Every conversation, direct or group, is one MLS group
-(RFC 9420); every installation is its own cryptographic instance; the server
-stores and relays ciphertext and never holds a key that opens it.
+Oxy's end-to-end encrypted messenger: chats on every device you sign in to, and channels. Every chat is an MLS group
+(RFC 9420) of the people's devices; every app installation is its own device, published in a Key Transparency log; the
+server stores and relays ciphertext and never holds a key that opens it.
 
-<Badge variant="success">App</Badge> <Badge>iOS / Android / Web</Badge>
+<Badge variant="success">App</Badge> <Badge>Web / Android</Badge>
 
 ## What it is
 
-Allo is the Oxy ecosystem's encrypted messenger, and the messaging platform
-other Oxy apps will consume. The frontend is an Expo Router app that targets
-iOS, Android, and Web from one codebase and gets everything chat from the
-`@allo/react` hooks over the headless `@allo/core` SDK. The backend is an
-Express service over Postgres that brokers instances, key packages,
-conversations, encrypted events, delivery, sync and media, plus Socket.IO for
-nudges.
+- **The app** (`packages/frontend`) is 100% Bloom, for the web (allo.you) and Android (`you.allo.app`): a thin host
+  over AlloSDK's screens (`packages/sdk/bloom`), the same chat screens Mention shows. iOS is later.
+- **The engine** (`packages/engine`, `allo-engine`) is Rust on OpenMLS and holds every key. The web runs it as wasm,
+  Android as a `.so`; iOS has a C ABI build.
+- **The backend** (`packages/backend`) is Express and Socket.IO over Postgres: the device registry, the Key Transparency
+  directory (`allo-kt`), conversations, ciphertext events, delivery and sync, channels, and the account-side routes
+  (privacy settings, blocks, reports).
 
-Identity is delegated to the Oxy platform: users sign in with their Oxy
-account through `@oxy.so/services`, the backend trusts the resulting token,
-and there is no separate user database in Allo. What the server holds per
-account is its instances and their public keys, conversation membership,
-ciphertext events, delivery state, blobs, and a small settings document.
+Identity is Oxy's: people sign in with their Oxy account, the backend trusts the resulting token, and Allo has no user
+table. What the server holds per account is its devices and their public keys, conversation membership, ciphertext
+events, delivery state, channels and a settings document.
 
-For account management UI see [MyAccount](/developers/docs/accounts). For the
-underlying RN SDK see [@oxy.so/services](/developers/docs/services).
-
-## Architecture
+## How it fits together
 
 ```
-   Allo frontend (Expo / RN / web)
-     @allo/react  ->  @allo/core  ---- REST /v1, signed per instance ---->  Allo backend
-                        |            <--- Socket.IO /v1: nudges, typing ---  (Express + Postgres)
-                        v                                                        |
-     encrypted local store (SQLite / IndexedDB)                                   v
-     secret store (Keychain / Keystore / IndexedDB)                    Postgres: ciphertext events,
-       instance key, storage key                                       instances, deliveries, blobs
-                                                                       + Oxy API (auth, profiles)
+   Allo app / Mention (Bloom)
+     AlloSDK screens  ->  AlloChat  ---- HTTPS /v1, signed by the device ---->  Allo backend (Express + Postgres)
+                            |       <--- Socket.IO /v1: nudges -----------          |
+                            v                                                       +-- allo-kt: the Key Transparency log
+     MlsEngine -> allo-engine (Rust, OpenMLS)                                       +-- Oxy: sessions, profiles, files
+     sealed state in SecretVault (Keystore / Keychain / IndexedDB)
 ```
 
-The split is strict: a message is plaintext only inside the sending and
-receiving instances. Group names, read receipts, reactions and typing are
-encrypted application messages too.
+A message is plaintext only on the devices of the conversation's people. Photos, videos and files are sealed on the
+device and stored as private, encrypted Oxy files.
 
-Inside `packages/`:
+## The ideas a newcomer needs
 
-| Package | Role |
-| --- | --- |
-| `shared-types` (`@allo/shared-types`) | The v1 wire contract as zod schemas and types. Built first. |
-| `core` (`@allo/core`) | The headless SDK: MLS through `CryptoEngine`, the instance model, encrypted storage, sync, outbox, conversations, messages, media. No React. |
-| `react` (`@allo/react`) | `AlloProvider` and hooks over the client. Plain React. |
-| `frontend` (`@allo/frontend`) | The Expo app. Consumes `@allo/react` for chat and carries no engine code. |
-| `backend` (`@allo/backend`) | Express + drizzle + Socket.IO. A modular monolith over Postgres. |
+### One installation, one device
 
-Build order: `shared-types`, then `core`, then `react` (all three by
-`postinstall`), then `frontend` and `backend`.
+Signing in is enough: the app registers itself as a device of the person's chats (`POST /v1/devices`, the Oxy session
+plus the app's proof) and is active at once. There is no approval step, no PIN and no recovery phrase. The person's
+devices are listed in Settings → Devices, where any of them can be removed; nothing about devices is said in the chats.
 
-## Threat model
+### The log is the root of trust
 
-The full model, with assets, actors, what MLS gives, what the instance model
-gives, what the server can still see and what is not defended, is
-[Threat model](./platform/threat-model). In short:
+Every device of every account is published in a Key Transparency log whose epochs are signed by Allo's log key. A
+device encrypts only to devices it has verified in the log, and admits a device into a conversation only on the same
+check. So the server cannot add a reader to anyone's conversation without publishing that device.
 
-- **What the server sees:** who talks to whom, when, how much, which
-  installations hold a leaf, ciphertext sizes, blob sizes, presence, push
-  tokens.
-- **What the server cannot see:** any message, name, receipt, reaction or
-  media file. It never holds a key.
-- **What a stolen Oxy token cannot do:** act inside a conversation, because
-  every such request is signed by the instance's private key, and a new
-  instance it registers is pending until an existing device approves it.
-- **Recovery:** there is no server-side reset. A new instance sees a
-  conversation from the epoch it joined; history transfer and backup are not
-  built yet, so losing every instance loses history.
+### One conversation, one MLS group
+
+A 1:1 chat is one MLS group holding every verified device of both people, and there is one per pair. A device that is
+not in it yet joins by an external commit from the GroupInfo the server stores, so nobody else has to be online. When a
+device is removed, the conversation's elector commits its Remove, which re-keys the group. A message to someone with no
+device yet waits on the sender's device and is delivered when their first device appears.
+
+### Nudge, then pull
+
+The server writes one delivery row per event and recipient device in the event's transaction, then nudges connected
+devices over the socket. A device pulls `GET /v1/sync` from its saved cursor, opens each event through the engine, and
+acks. A push says only "New message"; the sync cursor is the truth.
+
+### Channels
+
+A standard channel is public and not end to end: one Oxy account publishes, anyone follows and reacts, and allo.you
+serves its pages. A private channel is an MLS group: followers ask, an admin approves, and only admins post.
+
+### Not built yet
+
+History on a new device, a backup, group chats, secret chats, calls and status updates in the app, push previews and
+the iOS app. The [encryption page](./encryption) lists them with their ADR sections.
+
+## Threat model in short
+
+The full model is the [threat model](./platform/threat-model).
+
+- **What the server sees:** who talks to whom, when, how much, every account's devices, ciphertext sizes, push tokens,
+  and everything in a standard channel.
+- **What it cannot see:** any chat message, private channel post or attachment. It never holds a key.
+- **What a stolen Oxy session can do:** register a device and read new messages from then on, never older ones. That
+  device is published in the log and listed in Settings → Devices, where the person removes it.
+- **Losing every device:** the account is not lost (sign in on a new device), but the history held on the old devices
+  is: there is no transfer or backup yet.
 
 ## Install
-
-Clone the repo and install with bun:
 
 ```sh
 git clone https://github.com/OxyHQ/Allo.git
@@ -90,51 +97,22 @@ cd Allo
 bun install
 ```
 
-`bun install` resolves the workspaces, then `postinstall` builds
-`@allo/shared-types`, `@allo/core` and `@allo/react` so the other packages can
-type-check immediately.
-
 ### Prerequisites
 
-- Node.js 20.19+ and Bun 1.3+
-- PostgreSQL (local or hosted): the connection string goes into `packages/backend/.env`. `packages/backend/docker-compose.postgres.yml` brings up a local one.
-- For iOS: macOS + Xcode. For Android: Android Studio.
+- Bun (the version in `package.json`'s `packageManager`) and Node 20.19+.
+- PostgreSQL: `packages/backend/docker-compose.postgres.yml` brings up a local one. The connection string goes in
+  `packages/backend/.env` as `DATABASE_URL`; the server refuses to boot without it.
+- For the app: the `bloom` compiler, with the OxyHQ/Bloom and OxyHQ/oxy checkouts beside this one, and the engine's
+  wasm (`packages/engine/scripts/build-wasm.sh`, which needs Rust).
+- For the Key Transparency directory and its backend tests: `allo-kt` built from `packages/engine/kt`, on `PATH` or named
+  by `ALLO_KT_BIN`.
 
-### Environment
-
-`packages/backend/.env`:
-
-```env
-# REQUIRED: the server refuses to boot without it.
-DATABASE_URL=postgres://allo:allo@127.0.0.1:5440/allo_dev
-# Read by @oxy.so/core, not by this package. Defaults to https://api.oxy.so.
-OXY_API_URL=https://api.oxy.so
-# 4140 is Allo's slot in the Oxy per-app port map; ECS injects PORT=8080.
-PORT=4140
-NODE_ENV=development
-```
-
-The full list (Redis for the Socket.IO adapter, the blob size cap, the push
-providers, CrowdSource) is in the
-[backend README](https://github.com/OxyHQ/Allo/blob/main/packages/backend/README.md#environment-configuration).
-There is no `FRONTEND_URL` and no `JWT_SECRET`; the CORS allowlist is a
-literal in `src/app.ts` plus whatever `createOxyCors` admits automatically.
-
-`packages/frontend/.env` is optional. `config.ts` hardcodes production and
-defaults development to `localhost:4140`, so a local run needs nothing set:
-
-```env
-API_URL=http://localhost:4140/api
-API_URL_SOCKET=ws://localhost:4140
-EXPO_PUBLIC_OXY_CLIENT_ID=your_oxy_client_id
-```
-
-See the [frontend README](https://github.com/OxyHQ/Allo/blob/main/packages/frontend/README.md#environment-setup)
-for the full list.
+The backend's full environment is in its
+[README](https://github.com/OxyHQ/Allo/blob/main/packages/backend/README.md#environment-configuration).
 
 ## Quick start
 
-Apply the schema once before the first run: a fresh database has no tables.
+Apply the schema once before the first run:
 
 ```sh
 cd packages/backend
@@ -142,97 +120,33 @@ docker compose -f docker-compose.postgres.yml up -d   # if you have no Postgres
 bun run db:migrate -- --target-database=allo_dev --phase=all
 ```
 
-`--target-database` is mandatory and is checked against the database
-`DATABASE_URL` actually points at, so a connection string left over from
-another project cannot be migrated by accident. `--phase=all` is right for a
-local database; the deploy runs `pre` and `post` around the rollout instead.
+`--target-database` is checked against the database `DATABASE_URL` points at, so a connection string left over from
+another project cannot be migrated by accident.
 
 ```sh
-# Start everything (frontend + backend)
-bun run dev
-
-# Or one at a time
-bun run dev:backend
-bun run dev:frontend
+bun run dev:backend                                     # the backend, on 4140
+packages/engine/scripts/build-wasm.sh                   # the engine for the web, once
+cd packages/frontend && bloom dev web --port 8140       # the web app
 ```
-
-Then in the Expo CLI, press `w` for web, `i` for iOS simulator, or `a` for
-Android emulator.
-
-## Core concepts
-
-The vocabulary (Conversation, AppSpace, ClientInstance, enrollment, history
-versus live state, media, push, storage rules, the connector boundary) is
-[Concepts](./platform/concepts). The three ideas a newcomer needs:
-
-### Instances, not devices
-
-Every installation registers as a client instance with its own Ed25519 key.
-The first instance on an account is active at once; every later one is
-pending until an existing active instance approves it by signing a
-server-issued challenge whose fingerprint the user compares on both screens.
-There is no primary phone: a laptop is approved by a phone, or a phone by a
-laptop. Revoking an instance refuses its signature, cuts its sockets, and has
-a remaining instance commit its removal from every group.
-
-### One conversation, one MLS group
-
-A DM or a group is one MLS group whose leaves are the members' active
-instances. Adding a member means claiming a key package for each of their
-instances and committing an Add; the server stores the commit and the
-welcome, advances the epoch, and fans the ciphertext out to every leaf. The
-SDK adds an account's own new instances to its conversations by itself, and
-removes revoked ones. Sending a message is encrypting an application message
-to the group and posting it with an idempotency key; the durable outbox
-retries until the server accepts it, and a stale epoch makes the client
-re-sync and re-encrypt.
-
-### Nudge, then pull
-
-The server writes one delivery row per event and recipient instance in the
-same transaction as the event, then nudges connected instances over the
-socket. A client pulls `GET /v1/sync` from its persisted cursor, decrypts each
-delivery through the engine, persists the result and the cursor in one
-batch, and acks. A push notification says only "New message" and is a nudge
-for an instance with no socket; the sync cursor is the truth.
-
-### Routing
-
-Frontend routing follows Expo Router conventions:
-
-```
-app/
-  _layout.tsx
-  (auth)/
-    index.tsx            # sign-in
-  (chat)/
-    _layout.tsx          # two-pane at >=768px, plus a details column at >=1024px
-    index.tsx            # conversation list
-    new.tsx              # start a conversation
-    c/[id].tsx           # individual conversation
-    [username].tsx       # /@handle profile
-    settings/...
-  calls.tsx              # calls screen (mock data)
-```
-
-Mobile gets a single-pane stack. Tablet gets list + thread. Desktop adds a
-contact-details column. All three come out of the single `(chat)/_layout.tsx`.
 
 ## Documentation map
 
 The system as built:
 
-- [Architecture](./architecture): package graph, backend module map, data model, realtime, deploy
-- [Encryption](./encryption): what runs, and the gaps
-- [API](./api): the backend's HTTP and Socket.IO surface, in brief
-- [Cryptography](./platform/crypto): MLS through `CryptoEngine`, the envelope, media, the instance model, storage at rest, what is not built
-- [SDK](./platform/sdk): `@allo/core` and `@allo/react`, and how an app integrates
-- [API v1](./platform/api-v1): every route, payload and socket event
-
-The decisions and the plan:
-
-- [ADR 0001](./adr/0001-clean-break-platform): why the platform is a clean break, and what it replaced
-- [ADR 0003](./adr/0003-e2e-every-app-key-transparency) (accepted): every chat end to end in every first-party app, a device per app, Key Transparency, history from your own devices, secret chats
+- [Architecture](./architecture): packages, the device, the backend's module map and data model, realtime, deploy
+- [Encryption](./encryption): what runs, and what is not built
 - [Threat model](./platform/threat-model)
-- [Concepts](./platform/concepts)
-- [Roadmap](./platform/roadmap): phases, and what is not built
+- [The app](./allo-bloom-app.md): routes, phases and deploy
+- [API v1](./platform/api-v1): the routes, payloads and socket events
+
+The decisions:
+
+- [ADR 0001](./adr/0001-clean-break-platform): the platform as a clean break from the old chat transport
+- [ADR 0002](./adr/0002-calls-status-presence): calls, status updates and presence (backend only so far)
+- [ADR 0003](./adr/0003-e2e-every-app-key-transparency): every chat end to end in every first-party app, a device per
+  app, Key Transparency; its decision log is the newest truth
+- [ADR 0004](./adr/0004-channels): channels
+- [ADR 0005](./adr/0005-encrypted-attachments): encrypted attachments on Oxy files
+
+`docs/platform/sdk.md`, `concepts.md` and `roadmap.md` describe the retired TypeScript SDK and its plan; they are not
+how Allo works today.

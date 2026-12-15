@@ -32,7 +32,7 @@ Backend tests need a local Postgres and nothing else; see
 - Agent rules by area: [`docs/agent-rules/`](docs/agent-rules/), one file per topic (see Docs below).
 - Product and API docs: [`docs/index.mdx`](docs/index.mdx), [`docs/architecture.mdx`](docs/architecture.mdx), [`docs/platform/`](docs/platform/), ADRs in [`docs/adr/`](docs/adr/).
 - The app: [`docs/allo-bloom-app.md`](docs/allo-bloom-app.md) (plan and phases), [`frontend-architecture.md`](docs/agent-rules/frontend-architecture.md). Schema decisions: [`packages/backend/src/db/schema/CONVENTIONS.md`](packages/backend/src/db/schema/CONVENTIONS.md).
-- Packages: `packages/{frontend,backend,engine,shared-types,core,react,contracts,sdk}`; workspace ids are `@allo/<name>`. The app is `packages/frontend` (Bloom, `bloom.json`); AlloSDK's screens are `packages/sdk/bloom`.
+- Packages: `packages/{frontend,backend,engine,shared-types,core,react,contracts,sdk}`; workspace ids are `@allo/<name>`. `core` and `react` (and `spikes/mls`) are the retired app's legacy TypeScript stack, used by no app and being deleted. The app is `packages/frontend` (Bloom, `bloom.json`); AlloSDK's screens are `packages/sdk/bloom`.
 
 ## Conventions that differ from defaults
 
@@ -83,4 +83,4 @@ Moved-out rules, read before changing the area:
 - [`the-allo-platform.md`](docs/agent-rules/the-allo-platform.md), [`key-features.md`](docs/agent-rules/key-features.md), [`dependency-gotchas.md`](docs/agent-rules/dependency-gotchas.md).
 - Oxy-wide: [lint-and-format](https://github.com/OxyHQ/oxy/blob/main/docs/engineering/lint-and-format.md), [build-and-runtime-traps](https://github.com/OxyHQ/oxy/blob/main/docs/engineering/build-and-runtime-traps.md), [gate-writing](https://github.com/OxyHQ/oxy/blob/main/docs/engineering/gate-writing.md), [Bloom app conventions](https://github.com/OxyHQ/Bloom/blob/main/docs/app-conventions.mdx).
 
-Owner: OxyHQ (CODEOWNERS). Last reviewed: 2026-12-11.
+Owner: OxyHQ (CODEOWNERS). Last reviewed: 2026-12-16.
