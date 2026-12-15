@@ -8,15 +8,28 @@ import OxyAccountSheet
 import Routes
 import Session
 import SettingsDialog
-import ShellKit
 import Sidebar
 
 /// Allo's mark in the logo's box.
 let SIDEBAR_MARK = 26.0
 
-/// Whether the person folded the docked sidebar to its rail, one model the shell's column and the sidebar both read; it starts from
-/// what `MenuState` kept between launches, and the layout keeps it there.
-public let alloSidebarState = SidebarState(collapsed: MenuState.shared.collapsed)
+/// What the shell keeps between launches: whether the docked sidebar is folded to its rail.
+let shellStore = KeyValueStore(name: "allo.shell")
+
+/// The menu's one state (BloomUI's `SidebarState`), which the shell, the sidebar and the root screens' menu button read: whether the
+/// docked sidebar is folded to its rail (kept between launches, `alloKeepSidebarFold`) and whether the narrow window's drawer is open.
+public let alloSidebarState = SidebarState(collapsed: shellStore.bool("sidebar.collapsed") ?? false)
+
+/// Keeps the docked sidebar's fold for the next launch.
+public func alloKeepSidebarFold(_ folded: Bool) {
+  shellStore.setBool(folded, for: "sidebar.collapsed")
+}
+
+/// The round button that leads a root screen's top toolbar and opens the menu's drawer: BloomUI's `SidebarMenuButton`, not drawn where
+/// the sidebar is docked beside the page.
+public func alloMenuButton() -> View {
+  SidebarMenuButton(state: alloSidebarState, label: String(localized: "navigation.menu", defaultValue: "Navigation menu"))
+}
 
 /// The column the shell gives the docked sidebar: 260 open, what its rail needs folded.
 public func alloSidebarWidth(_ collapsed: Bool) -> Double {
@@ -61,17 +74,16 @@ struct SidebarGlyph: View {
 /// The menu, in the form the shell asks for: docked (beside the page from 768, folding to its rail) or the reveal drawer's.
 public struct AlloSidebar: View {
   public let form: SidebarForm
-  private let menu = MenuState.shared
   private let session = Session.shared
   @Environment(\.pathname) private var pathname
 
   func go(_ route: Route) {
-    menu.hide()
+    alloSidebarState.hide()
     push(route)
   }
 
   func settings() {
-    menu.hide()
+    alloSidebarState.hide()
     alloSettings.open()
   }
 
@@ -97,9 +109,9 @@ public struct AlloSidebar: View {
         wordmark: "Allo",
       ),
       footer: { collapsed in
-        ProfileButton(account: session.account, expanded: !collapsed, onBeforeAddAccount: { menu.hide() })
+        ProfileButton(account: session.account, expanded: !collapsed, onBeforeAddAccount: { alloSidebarState.hide() })
       },
-      onClose: { menu.hide() },
+      onClose: { alloSidebarState.hide() },
       messages: SidebarMessages(
         sidebar: "Allo",
         collapse: String(localized: "navigation.collapse", defaultValue: "Collapse menu"),

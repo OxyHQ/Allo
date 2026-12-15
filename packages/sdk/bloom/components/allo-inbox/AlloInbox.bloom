@@ -635,19 +635,9 @@ struct AlloMessageRow: View {
         content: {
           ThreadBubble(
             mine: mine,
-            plain: false,
             continues: continues,
-            followsAuthor: false,
-            selecting: false,
-            touch: false,
             highlighted: highlighted,
-            quoteSender: "",
-            quotePreview: "",
-            reactions: [],
             content: { AlloMessageWords(chat: chat, message: message, playing: playing, onOpen: { open() }) },
-            actions: none,
-            selectionControl: { Text("") },
-            onPressQuote: {},
             onPressBubble: { press() },
             // Words alone (no attachment): one to three emoji are drawn large with no bubble (BloomUI's `JumboEmoji`).
             words: message.attachment == none ? message.text : "",

@@ -16,10 +16,9 @@ import Session
 import SettingsDialog
 import SettingsPages
 import Shell
-import ShellKit
+import Sidebar
 
 struct RootLayout: View {
-  private let menu = MenuState.shared
   private let session = Session.shared
   /// The docked sidebar's fold, which the shell's column and the sidebar both read.
   private let sidebarState = alloSidebarState
@@ -38,7 +37,7 @@ struct RootLayout: View {
             labels: { closeNavigation: String(localized: "navigation.close", defaultValue: "Close menu") },
           },
         )
-        .navOpen(Binding(get: menu.open, set: { on in if on { menu.show() } else { menu.hide() } }))
+        .navOpen(Binding(get: sidebarState.open, set: { on in if on { sidebarState.show() } else { sidebarState.hide() } }))
         // The settings: a dialog over the page on the web, opened by `alloSettings`; nothing on Android, where they are the stack's screens.
         SettingsDialog(
           state: alloSettings,
@@ -74,7 +73,7 @@ struct RootLayout: View {
     // The folded sidebar is kept between launches.
     .onChange(of: sidebarState.collapsed) {
       _, folded in
-      menu.setCollapsed(folded)
+      alloKeepSidebarFold(folded)
     }
     // The account's own colour is the one every Oxy app wears; the theme is set here once and every screen inherits it.
     .colorPreset(session.colorPreset)
