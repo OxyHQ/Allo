@@ -1,7 +1,8 @@
 // The two privacy settings Allo enforces, and nothing else (the Expo app's privacy page): whether the person shows their online
 // status (one switch: off, nobody sees them and they see nobody; Allo's presence honours it) and who they blocked (a block stops new
-// direct messages and conversation invitations both ways). Both live on Allo's API as the person (`/api/profile/settings/me`,
-// `PUT /api/profile/settings`, `/api/profile/blocks`); the blocked people's names and pictures come from Oxy.
+// direct messages and conversation invitations both ways). Both live on Allo's API as the person: the online status is one of
+// the account's privacy settings, which AlloSDK's `AlloChat` reads once for every screen (`privacySettings`), and the blocks are
+// `/api/profile/blocks`; the blocked people's names and pictures come from Oxy.
 
 /// The person's blocked accounts, by id, with their name and picture once Oxy said them.
 public struct BlockedPerson: Equatable, Identifiable {
@@ -19,17 +20,17 @@ public enum PrivacyPhase: Equatable {
   case failed
 }
 
-/// What the privacy page needs of the app: Allo's API and Oxy's, as the person.
+/// What the privacy page needs of the app: the person's online status as their device's chats read it (none when it could not be
+/// read or saved), Allo's API for the blocks and Oxy's, as the person.
 public struct PrivacyHost {
+  /// Whether the person shows their online status (AlloSDK's `AlloChat.privacySettings`, read once).
+  public let onlineStatus: () async -> Bool?
+  /// Saves it: the setting as Allo kept it.
+  public let setOnlineStatus: (Bool) async -> Bool?
   /// One request to Allo's API as the person: the reply's JSON body, throwing when it failed.
   public let allo: (HTTPMethod, String, JSONValue?) async throws -> JSONValue?
   /// A GET on Oxy's API as the person.
   public let oxy: (String) async throws -> JSONValue?
-}
-
-/// `showOnlineStatus` of `GET /api/profile/settings/me`'s `{ data }`, true when the answer does not say.
-public func privacyOnlineStatus(_ body: JSONValue?) -> Bool {
-  body?["data"]?["privacy"]?["showOnlineStatus"]?.bool ?? true
 }
 
 /// The ids of `GET /api/profile/blocks`'s `{ data: { blockedUsers } }`.
@@ -59,26 +60,24 @@ public final class PrivacyStore {
   /// Reads the person's settings.
   public func load() async {
     if phase == PrivacyPhase.idle { phase = PrivacyPhase.loading }
-    do {
-      showOnlineStatus = privacyOnlineStatus(try await host.allo(.get, "/api/profile/settings/me", none))
-      phase = PrivacyPhase.ready
-    } catch {
+    guard let shown = await host.onlineStatus() else {
       phase = PrivacyPhase.failed
+      return
     }
+    showOnlineStatus = shown
+    phase = PrivacyPhase.ready
   }
 
   /// Saves the online-status switch; the switch goes back when it could not be saved. True when saved.
   public func setOnlineStatus(_ on: Bool) async -> Bool {
     let before = showOnlineStatus
     showOnlineStatus = on
-    do {
-      let body = jsonObject(["privacy": jsonObject(["showOnlineStatus": Bool.encode(on)])])
-      showOnlineStatus = privacyOnlineStatus(try await host.allo(.put, "/api/profile/settings", body))
-      return true
-    } catch {
+    guard let kept = await host.setOnlineStatus(on) else {
       showOnlineStatus = before
       return false
     }
+    showOnlineStatus = kept
+    return true
   }
 
   /// Reads who the person blocked, then each one's name from Oxy (a person Oxy cannot say stays by id).

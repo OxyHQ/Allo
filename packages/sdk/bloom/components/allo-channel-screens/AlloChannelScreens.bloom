@@ -9,11 +9,7 @@
 // Search, ListItem, Avatar, Card, Button, Menu, Image, TextEditor, EmptyState, the skeleton), laid out in flow.
 
 import AlloChannels
-
-/// A row's picture.
-let ALLO_CHANNEL_ROW_AVATAR: Double = 44.0
-/// Skeleton rows while a list is read.
-let ALLO_CHANNEL_SKELETON_ROWS = 5
+import SettingsDialog
 
 /// "1.2K followers".
 public func alloFollowerLine(_ count: Int) -> String {
@@ -67,29 +63,6 @@ func alloChannelsToolbar(_ title: String, root: Bool, leading: View?, trailing: 
     return TopToolbar(title).navigationBarBackButtonHidden(root).toolbar(end)
   }
   return TopToolbar(title).navigationBarBackButtonHidden(root)
-}
-
-/// Skeleton rows of a channel list.
-struct AlloChannelListSkeleton: View {
-  var body: some View {
-    SkeletonGroup {
-      VStack(alignment: .leading, spacing: .md) {
-        for i in 0..<ALLO_CHANNEL_SKELETON_ROWS {
-          HStack(alignment: .center, spacing: .sm) {
-            Skeleton("circle").frame(width: ALLO_CHANNEL_ROW_AVATAR, height: ALLO_CHANNEL_ROW_AVATAR)
-            VStack(alignment: .leading, spacing: .xs) {
-              Skeleton("text").frame(width: "1/2")
-              Skeleton("text").frame(width: "1/3")
-            }
-            .frame(width: .full)
-          }
-          .id("\(i)")
-        }
-      }
-      .padding(.horizontal, .md)
-      .padding(.vertical, .sm)
-    }
-  }
 }
 
 /// One channel in a list: its picture, name, follower count, and the reader's follow when `follow` is on.
@@ -168,7 +141,7 @@ public struct AlloChannelsScreen: View {
   func empty() -> View {
     VStack(alignment: .leading, spacing: .none) {
       if channels.discoverPhase == AlloChannelsPhase.loading || channels.discoverPhase == AlloChannelsPhase.idle {
-        AlloChannelListSkeleton()
+        ListSkeleton()
       } else if channels.discoverPhase == AlloChannelsPhase.failed {
         EmptyState(String(localized: "allo.channels.loadFailed", defaultValue: "Couldn't load channels"))
         .style(.compact)
@@ -422,7 +395,7 @@ public struct AlloChannelRequestsList: View {
   func empty() -> View {
     VStack(alignment: .leading, spacing: .none) {
       if requestsPhase() == AlloChannelsPhase.loading || requestsPhase() == AlloChannelsPhase.idle {
-        AlloChannelListSkeleton()
+        ListSkeleton()
       } else if requestsPhase() == AlloChannelsPhase.failed {
         EmptyState(String(localized: "allo.channels.requests.failed", defaultValue: "Couldn't load the requests"))
         .style(.compact)

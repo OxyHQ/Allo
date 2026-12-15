@@ -5,9 +5,7 @@
 // `GroupedSection` rows, `Badge`, `Button`, the skeleton while the list is read, `EmptyState` when it cannot be.
 
 import AlloChat
-
-/// A skeleton row's picture.
-let ALLO_DEVICE_SKELETON_ROWS = 3
+import SettingsDialog
 
 /// What a device's row says under its name: its app and platform, and when it was last seen (or that it waits to join).
 public func alloDeviceLine(_ device: AlloDevice) -> String {
@@ -35,26 +33,6 @@ public func alloPlatformName(_ platform: String) -> String {
   if platform == "ios" { return "iOS" }
   if platform == "web" { return String(localized: "allo.devices.web", defaultValue: "Web") }
   return platform
-}
-
-/// The list's skeleton: a few rows of a title line over a shorter one.
-struct AlloDevicesSkeleton: View {
-  var body: some View {
-    SkeletonGroup {
-      VStack(alignment: .leading, spacing: .lg) {
-        for i in 0..<ALLO_DEVICE_SKELETON_ROWS {
-          VStack(alignment: .leading, spacing: .xs) {
-            Skeleton("text").frame(width: "1/2")
-            Skeleton("text").frame(width: "1/3")
-          }
-          .frame(width: .full)
-          .id("\(i)")
-        }
-      }
-      .padding(.all, .lg)
-      .frame(width: .full)
-    }
-  }
 }
 
 /// One device's row: its name, its line, and "This device" or Remove.
@@ -162,7 +140,7 @@ public struct AlloDevicesList: View {
         .style(.compact)
         .action(Button(String.common(.retry)).testID("allo-devices-retry").onPress { Task { await load() } })
       } else {
-        AlloDevicesSkeleton()
+        ListSkeleton()
       }
       Text(
         String(

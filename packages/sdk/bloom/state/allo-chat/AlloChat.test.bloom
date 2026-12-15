@@ -115,6 +115,9 @@ final class FakeAllo {
   var refuses: [String] = []
   /// "Who can message you", by account (`/api/profile/settings`), and the Requests count `/api/chat-privacy/requests` says.
   var whoCanMessage: [String: String] = [:]
+  /// Whether each account shows its online status, and how many times the settings were read.
+  var online: [String: Bool] = [:]
+  var settingsReads = 0
   var waitingCount = 0
   /// Each device's push token, as `PUT /v1/devices/me/push` gave it (`provider:token`), gone after its `DELETE`.
   var pushTokens: [String: String] = [:]
@@ -220,9 +223,15 @@ final class FakeAllo {
         if ["everyone", "following", "nobody"].contains(value) {
           self.whoCanMessage[account] = value
         }
+        if let shown = request.body?["privacy"]?["showOnlineStatus"]?.bool {
+          self.online[account] = shown
+        }
+      } else {
+        self.settingsReads += 1
       }
       let setting = self.whoCanMessage[account] ?? "everyone"
-      return reply(200, jsonObject(["data": jsonObject(["privacy": jsonObject(["whoCanMessage": String.encode(setting)])])]))
+      let privacy = jsonObject(["whoCanMessage": String.encode(setting), "showOnlineStatus": Bool.encode(self.online[account] ?? true)])
+      return reply(200, jsonObject(["data": jsonObject(["privacy": privacy])]))
     }
     if path == "/v1/devices/me/push" && request.method == "PUT" {
       if me.isEmpty {
@@ -1282,11 +1291,15 @@ func chatSettingsReads() async -> [String] {
   out.append((await mention.whoCanMessage())?.rawValue ?? "-")
   out.append((await mention.setWhoCanMessage(AlloWhoCanMessage.following))?.rawValue ?? "-")
   out.append((await mention.whoCanMessage())?.rawValue ?? "-")
+  // The privacy settings are read once for every screen, and a save keeps them current.
+  out.append("\(await mention.setShowOnlineStatus(false) ?? true) \((await mention.privacySettings())?.showOnlineStatus ?? true) \(server.settingsReads)")
+  let _ = await mention.privacySettings(reload: true)
+  out.append("\(server.settingsReads)")
   return out
 }
 
-test("the chat settings, a person's acceptance and the Requests count are read with the session alone") {
-  #expect(await chatSettingsReads() == ["true 3", "true true", "everyone", "following", "following"])
+test("the chat settings, a person's acceptance and the Requests count are read with the session alone; the privacy settings once") {
+  #expect(await chatSettingsReads() == ["true 3", "true true", "everyone", "following", "following", "false false 1", "2"])
 }
 
 test("a summary says the other person and whether it is a request to the reader") {
@@ -1368,4 +1381,60 @@ test("a private channel's seats: joined owners and admins are its admins, joined
   let summary = JSON.parse("{\"members\":[{\"accountId\":\"zoe\",\"role\":\"member\",\"state\":\"joined\"},{\"accountId\":\"ana\",\"role\":\"owner\",\"state\":\"joined\"},{\"accountId\":\"bea\",\"role\":\"admin\",\"state\":\"removed\"},{\"accountId\":\"cid\",\"role\":\"member\",\"state\":\"left\"},{\"accountId\":\"dan\",\"role\":\"admin\",\"state\":\"joined\"},{\"accountId\":\"eva\",\"role\":\"member\",\"state\":\"joined\"}]}")
   #expect(alloChannelSeats(summary) == AlloChannelSeats(admins: ["ana", "dan"], members: ["eva", "zoe"]))
   #expect(alloChannelSeats(none) == AlloChannelSeats(admins: [], members: []))
+}
+
+// MARK: One listener on the socket
+
+@MainActor
+func socketHolders() async -> [String] {
+  let socket = AlloChatSocket()
+  var log: [String] = []
+  let subscribe = { (who: String) -> (() -> Void) in
+    log.append("+" + who)
+    return { log.append("-" + who) }
+  }
+  // The root and a second ask for Ana's device: one subscription, ended by the last to let go (and each lets go once).
+  let first = socket.hold(account: "ana", subscribe: { subscribe("ana") })
+  let second = socket.hold(account: "ana", subscribe: { subscribe("ana") })
+  first()
+  first()
+  log.append("\(socket.account):\(socket.holders)")
+  second()
+  log.append("\(socket.account):\(socket.holders)")
+  // Another account's device takes the socket: Ana's handlers go first, and her late release changes nothing.
+  let ana = socket.hold(account: "ana", subscribe: { subscribe("ana") })
+  let _ = socket.hold(account: "bob", subscribe: { subscribe("bob") })
+  ana()
+  log.append("\(socket.account):\(socket.holders)")
+  return log
+}
+
+test("one listener on Allo's socket: the same device's holders share it, another account's replaces it, never two at once") {
+  #expect(await socketHolders() == ["+ana", "ana:1", "-ana", ":0", "+ana", "-ana", "+bob", "bob:1"])
+}
+
+@MainActor
+func accountSwitchMidSend() async -> [String] {
+  let files = FakeOxyFiles()
+  files.files["f-1"] = "data:,ana"
+  var front = "ana"
+  let host = alloAttachmentsFor(files.host(), inFront: { front == "ana" })
+  var out: [String] = [await host.url("f-1") ?? "none"]
+  // Another account comes to the front: Ana's device reads, uploads and deletes nothing as them.
+  front = "bob"
+  out.append(await host.url("f-1") ?? "none")
+  await host.delete("f-1")
+  var refused = "sent"
+  do {
+    let _ = try await host.upload(PickedDocument(url: URL.parse("data:text/plain;base64,QUJD")!, name: "abc.txt", size: 3, mimeType: "text/plain"), { _ in })
+  } catch {
+    refused = "refused"
+  }
+  out.append(refused)
+  out.append("\(files.deleted.count) \(files.count)")
+  return out
+}
+
+test("an account's attachments act only while it is in front: an account switch mid-send moves no file between accounts") {
+  #expect(await accountSwitchMidSend() == ["data:,ana", "none", "refused", "0 0"])
 }

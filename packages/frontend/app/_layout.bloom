@@ -6,6 +6,7 @@
 
 import AlloApp
 import AlloChat
+import AlloInbox
 import AlloLinks
 import AlloPush
 import Navigation
@@ -47,6 +48,8 @@ struct RootLayout: View {
           pageTitle: { id in alloSettingsExtraTitle(id) },
           labels: alloSettingsLabels(),
         )
+        // Allo's socket, once for the session: the signed-in account's device listens from when it has started, on every screen.
+        AlloChatListener(chat: session.signedIn ? AlloApp.shared.chat() : none)
       }
     }
     // The cold boot of the Oxy session: the app's own credential, else the device's. It never signs in by itself.
