@@ -209,6 +209,8 @@ public struct AlloConversation: Codable, Equatable, Identifiable {
   public var channelId: String = ""
   /// A message request to this account (someone it does not follow wrote): in the Requests until accepted, with no push.
   public var request: Bool = false
+  /// The other person left it (deleted the request, or the chat): the next message brings them back first (`bringBack`).
+  public var peerLeft: Bool = false
 }
 
 /// The other person of a direct conversation, and whether it is a message request to the reader.
@@ -1049,6 +1051,7 @@ public final class AlloChat {
       }
       let _ = try await self.lookUp(self.host.accountId)
       let conversation = try await self.conversationReady(with: person)
+      try await self.bringBack(conversation)
       try await self.post(text, in: conversation)
       return AlloSendOutcome.sent
     } catch let failure as AlloStepError {
@@ -1159,6 +1162,7 @@ public final class AlloChat {
       }
       let _ = try await self.lookUp(self.host.accountId)
       let conversation = try await self.conversationReady(with: person)
+      try await self.bringBack(conversation)
       for message in queued {
         try await self.post(message.text, in: conversation)
         self.record.messages = self.record.messages.filter { $0.id != message.id }
@@ -1252,6 +1256,73 @@ public final class AlloChat {
     let key = event["idempotencyKey"]?.string ?? ""
     let answer = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversation.id))/events", body: event)
     return answer["event"]?["id"]?.string ?? key
+  }
+
+  /// A 1:1 conversation whose other person has no device in its group (they deleted it, or left it) brings them back before
+  /// this device seals into it, so they read what it sends: Allo makes them a member again (their chat settings decide where
+  /// it lands: their Requests, or `not_accepted`, thrown), and this device adds their verified devices (`addDevices`, a
+  /// member commit with its Welcome). Nothing when they are in it, or when the log lists no device of theirs.
+  func bringBack(_ conversation: AlloConversation) async throws {
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    if conversation.peer.isEmpty || !conversation.channelId.isEmpty {
+      return
+    }
+    let left = self.record.conversations.first(where: { $0.id == conversation.id })?.peerLeft ?? false
+    let theirLeaves = try await engine.members(conversation.groupId).filter { $0.accountId == conversation.peer }
+    if !theirLeaves.isEmpty && !left {
+      return
+    }
+    if !theirLeaves.isEmpty {
+      // They left, and the elector has not taken their leaves out yet (offline): this device does, before anything else.
+      if !(try await self.removeRevoked(conversation, force: true, left: [conversation.peer])) {
+        throw AlloStepError(code: "peer_left")
+      }
+    }
+    // Create-or-converge: the pair's one conversation, with whoever of them left it a member again.
+    let answer = try await self.signed("POST", "/v1/conversations", body: jsonObject([
+      "kind": String.encode("dm"),
+      "mlsGroupId": String.encode(alloStandardBase64(base64URLEncoded(SecureRandom.bytes(32)))),
+      "memberAccountIds": Array.encode([conversation.peer], { String.encode($0) }),
+      "idempotencyKey": String.encode("back:" + base64URLEncoded(SecureRandom.bytes(12))),
+    ]))
+    if answer["conversation"]?["id"]?.string != conversation.id {
+      self.log.error("Allo answered another conversation than \(conversation.id) for its own pair")
+      throw AlloStepError(code: "invalid_answer")
+    }
+    guard let theirs = try await self.lookUp(conversation.peer), !theirs.list.devices.isEmpty else {
+      // No device of theirs is in the log: they are a member again, and read what comes once a device joins.
+      self.markPeerLeft(conversation.id, false)
+      return
+    }
+    let claim = try await self.signed("POST", "/v1/key-packages/claim", body: jsonObject(["instanceIds": Array.encode(theirs.list.devices.map { $0.id }, { String.encode($0) })]))
+    let added = try await engine.addDevices(conversation.groupId, claimed: claim["keyPackages"] ?? Array.encode([JSONValue](), { $0 }))
+    guard let event = added.event else {
+      return
+    }
+    try await self.save()
+    do {
+      let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversation.id))/events", body: event)
+    } catch let failure as AlloStepError {
+      try await engine.clearPending(conversation.groupId)
+      throw failure
+    }
+    let _ = try await engine.mergePending(conversation.groupId)
+    self.markPeerLeft(conversation.id, false)
+    try await self.save()
+  }
+
+  /// Records whether the other person of `conversationId` left it.
+  func markPeerLeft(_ conversationId: String, _ left: Bool) {
+    self.record.conversations = self.record.conversations.map { c in
+      if c.id != conversationId {
+        return c
+      }
+      var next = c
+      next.peerLeft = left
+      return next
+    }
   }
 
   /// The conversation with `person` this device can seal into: held, else the server's (joined by external commit), else
@@ -1477,6 +1548,7 @@ public final class AlloChat {
           return await self.queue(text, to: conversation.peer)
         }
       }
+      try await self.bringBack(conversation)
       try await self.post(text, in: conversation)
       return AlloSendOutcome.sent
     } catch let failure as AlloStepError {
@@ -1998,6 +2070,9 @@ public final class AlloChat {
         // nothing sealed after reaches them; they come back with `addDevices` when they write again.
         let account = opened.control?["accountId"]?.string ?? ""
         if !account.isEmpty && account != self.host.accountId {
+          if account == held.peer {
+            self.markPeerLeft(held.id, true)
+          }
           do {
             let _ = try await self.removeRevoked(held, force: false, left: [account])
           } catch {

@@ -840,7 +840,9 @@ Mention can only send in place once it is a device that encrypts, so the milesto
 - A DM is the pair's for good: whoever left it (a request or a chat deleted) is a member again when either person
   creates or converges on it, the caller in their chats and the other person where their chat settings put a new chat
   (their Requests, or `not_accepted`). The one who deleted it writes again in the same conversation (their device joins
-  by external commit). The other direction (the one who asked writes again) needs their device to add the peer's
-  devices before sealing: the engine's `addDevices` ([E2E]), wired in AlloSDK when it lands.
+  by external commit). The other direction (the one who asked writes again): when the other person left (`member_left`,
+  whose leaves the elector takes out), the writing device converges (they come back, as a request if their settings
+  say so), takes out any leaf of theirs still there, and adds their verified devices (`addDevices`, a member commit with
+  its Welcome) before it seals (`AlloChat.bringBack`).
 - `reply(_:in:)` seals into the conversation it names, never another one with the same person.
 

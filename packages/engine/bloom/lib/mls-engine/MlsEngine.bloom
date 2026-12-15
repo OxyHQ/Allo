@@ -296,6 +296,13 @@ public struct MlsRemoval: Equatable {
   public let unverified: [String]
 }
 
+/// What `addDevices` adds to a group: `event`, the member commit to post (none when nothing is added; pending until
+/// `mergePending`, or `clearPending` when the server refuses it), and the claimed instances it `refused`.
+public struct MlsAddition: Equatable {
+  public let event: JSONValue?
+  public let refused: [String]
+}
+
 /// An external join ready to post: `event` is the body of `POST /v1/conversations/:id/events`.
 public struct MlsJoin: Equatable {
   public let groupId: String
@@ -607,6 +614,22 @@ public struct MlsEngine: Equatable {
       status: ok["status"]?.string ?? "",
       event: ok["event"],
       unverified: (ok["unverified"]?.array ?? []).compactMap { $0.string },
+    )
+  }
+
+  /// Adds to the group the claimed devices it admits and lacks (verified in the log, of an account the group admits, no leaf
+  /// yet), in one member commit with its Welcome: a peer back in a direct conversation, an approved account's first device.
+  /// `claimed` is the answer's `keyPackages` of `POST /v1/key-packages/claim`; look the accounts up first.
+  public func addDevices(_ groupId: String, claimed: JSONValue, key: String? = none) async throws -> MlsAddition {
+    var fields: [String: JSONValue] = ["groupId": String.encode(groupId), "claimed": claimed]
+    if let k = key {
+      fields["key"] = String.encode(k)
+    }
+    let ok = try await self.json("addDevices", fields)
+    let event = ok["event"]
+    return MlsAddition(
+      event: event == JSONValue.null ? none : event,
+      refused: (ok["refused"]?.array ?? []).compactMap { $0.string },
     )
   }
 
