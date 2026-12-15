@@ -30,9 +30,10 @@ Estado: en uso, revisado el 2026-12-16. Sustituyó a la app Expo de `packages/fr
 | --- | --- |
 | `/` | Chats: `AlloInboxScreen` (raíz, con el menú): las conversaciones y los canales que sigues o administras en una sola lista, por última actividad, con no leídos y silencio |
 | `/c/<id>` | Una conversación: `AlloConversationScreen` |
+| `/c/<id>/<messageId>` | Enlace a un mensaje (y donde abre la notificación de un mensaje nuevo): la conversación con ese mensaje resaltado y la lista llevada hasta él (`focus`, `\.scrollTo` de Bloom) |
 | `/channels` | Descubrir canales: `AlloChannelsScreen` (raíz: buscar y seguir), crear con `AlloChannelCreateForm`. Los canales que sigues o administras son filas de los chats (`/`), como en Telegram |
 | `/ch/<handle>` | Un canal: la conversación (`AlloConversationView`) en su modo canal, como los canales de WhatsApp; su nombre abre la info (ajustes y solicitudes para sus administradores); para buscadores y lectores sin JavaScript, la página del servidor |
-| `/ch/<handle>/<postId>` | Enlace a una publicación (y donde abre su notificación): la conversación del canal con esa publicación resaltada |
+| `/ch/<handle>/<postId>` | Enlace a una publicación (y donde abre su notificación): la conversación del canal con esa publicación resaltada y la lista llevada hasta ella |
 | `/plus` | Allo Plus: el muro de pago de OxyServices (`PlusScreen`) |
 | `/settings`, `/settings/<page>` | Ajustes: General (cuenta, idioma, cerrar sesión), Chats (calidad de subida de fotos y vídeos; Original es de Plus), Plus, Dispositivos, Privacidad (estado en línea, Bloqueados, Quién puede escribirte) |
 
@@ -46,7 +47,7 @@ Estado: en uso, revisado el 2026-12-16. Sustituyó a la app Expo de `packages/fr
    sistema una vez y da su token a Allo (`AlloChat.registerPush`, `PUT /v1/devices/me/push`, firmado por el dispositivo; al cerrar sesión lo retira, `AlloApp.signOut`), otra vez
    con cada token nuevo y con cada cuenta (`state/allo-push`). Llegan el «New message» genérico de los chats y las publicaciones
    nuevas de los canales (ADR 0004 §3, activadas por defecto; cada canal se apaga con «Silenciar notificaciones»). Tocar una abre
-   su publicación (`/ch/<handle>/<postId>`) o su conversación (`/c/<id>`). Sin página de ajustes propia: el interruptor es el de
+   su publicación (`/ch/<handle>/<postId>`) o su conversación en ese mensaje (`/c/<id>/<messageId>`, el `eventId` del aviso). Sin página de ajustes propia: el interruptor es el de
    cada canal. La web y iOS aún no tienen token.
 3. **Chats secretos** (solo móvil, ligados al dispositivo, con temporizador): un tipo de conversación del motor con solo este
    dispositivo y los del otro, y la caducidad de los mensajes. Diseñados en ADR 0003 §6, sin construir; tocan MLS y las claves

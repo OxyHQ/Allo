@@ -575,12 +575,14 @@ struct AlloThreadRow: View {
   let line: AlloThreadLine
   let messages: [AlloMessage]
   let me: String
+  /// The message a link or a notification opened the conversation at: highlighted.
+  var focus: String = ""
 
   var body: some View {
     if line.index < 0 {
       ChatTranscript(label: line.day)
     } else {
-      AlloMessageRow(chat: chat, message: messages[line.index], mine: messages[line.index].sender == me, continues: line.continues, endsRun: line.endsRun, afterSeparator: line.afterSeparator)
+      AlloMessageRow(chat: chat, message: messages[line.index], mine: messages[line.index].sender == me, continues: line.continues, endsRun: line.endsRun, afterSeparator: line.afterSeparator, highlighted: !focus.isEmpty && messages[line.index].id == focus)
     }
   }
 }
@@ -598,6 +600,8 @@ struct AlloMessageRow: View {
   let continues: Bool
   let endsRun: Bool
   let afterSeparator: Bool
+  /// The message a link opened the conversation at.
+  var highlighted: Bool = false
 
   @State private var viewing: Bool = false
   @State private var playing: Bool = false
@@ -636,7 +640,7 @@ struct AlloMessageRow: View {
             followsAuthor: false,
             selecting: false,
             touch: false,
-            highlighted: false,
+            highlighted: highlighted,
             quoteSender: "",
             quotePreview: "",
             reactions: [],
@@ -928,7 +932,8 @@ public struct AlloConversationView: View {
   var onProfile: ((AlloRecipient) -> Void)? = none
   var block: ((String) async -> Bool)? = none
   var onClosed: (() -> Void)? = none
-  /// A channel: the post a link or a notification opened it at (highlighted), sign-in for a reader who is out, and the channel
+  /// The message (a chat's event id) or the post (a channel's) a link or a notification opened it at: highlighted, and the thread
+  /// taken to it once its row is there (Bloom's `\.scrollTo`). A channel also: sign-in for a reader who is out, and the channel
   /// deleted from its settings (the host leaves the screen).
   var focus: String = ""
   var onSignIn: () -> Void = {}
@@ -943,7 +948,7 @@ public struct AlloConversationView: View {
   func content() -> View {
     switch mode {
     case .chat(let chat, let people, let conversationId):
-      return AlloChatConversation(chat: chat, people: people, conversationId: conversationId, onProfile: onProfile, block: block, onClosed: onClosed, draft: draft)
+      return AlloChatConversation(chat: chat, people: people, conversationId: conversationId, onProfile: onProfile, block: block, onClosed: onClosed, draft: draft, focus: focus)
     case .channel(let channels, let handle):
       return AlloChannelConversation(channels: channels, handle: handle, focus: focus, onSignIn: onSignIn, onDeleted: onDeleted)
     }
@@ -960,9 +965,11 @@ public struct AlloConversationScreen: View {
   var onClosed: (() -> Void)? = none
   /// Words a link brought (Allo's `/c/<id>?text=`, `alloDirectMessageLinks`): a draft in the messaging bar, never sent by itself.
   var draft: String = ""
+  /// The message a link or a notification opened it at (its event id), none for the conversation's end.
+  var focus: String = ""
 
   public var body: some View {
-    AlloConversationView(mode: AlloConversationMode.chat(chat, people, conversationId), onProfile: onProfile, block: block, onClosed: onClosed, draft: draft)
+    AlloConversationView(mode: AlloConversationMode.chat(chat, people, conversationId), onProfile: onProfile, block: block, onClosed: onClosed, draft: draft, focus: focus)
   }
 }
 
@@ -982,6 +989,8 @@ struct AlloChatConversation: View {
   var onClosed: (() -> Void)? = none
   /// Words a link brought, waiting in the messaging bar as a draft.
   var draft: String = ""
+  /// The message a link or a notification opened it at (its event id), none for the conversation's end.
+  var focus: String = ""
 
   @State private var names = AlloInboxPeople()
   /// The id read as a person (`names.load`), once the read answered.
@@ -1008,6 +1017,7 @@ struct AlloChatConversation: View {
         block: block,
         onClosed: onClosed,
         draft: draft,
+        focus: focus,
       )
     } else {
       AlloConversationWaiting(
@@ -1105,6 +1115,13 @@ struct AlloConversationLive: View {
   var onClosed: (() -> Void)? = none
   /// Words a link brought, waiting in the messaging bar as a draft.
   var draft: String = ""
+  /// The message a link or a notification opened the conversation at (its event id): highlighted, and the thread taken to it.
+  var focus: String = ""
+
+  /// Takes the screen's list to a row (Bloom's `\.scrollTo`).
+  @Environment(\.scrollTo) private var scrollTo
+  /// The message the list was taken to; once there, messages arriving later do not pull the reader back.
+  @State private var reached: String = ""
 
   func bar() -> View {
     if request {
@@ -1123,7 +1140,7 @@ struct AlloConversationLive: View {
       thread: {
         AlloThread(
           lines: alloThreadLines(messages, me: me, today: String(localized: "allo.thread.today", defaultValue: "Today"), yesterday: String(localized: "allo.thread.yesterday", defaultValue: "Yesterday")),
-          row: { line in AlloThreadRow(chat: chat, line: line, messages: messages, me: me) },
+          row: { line in AlloThreadRow(chat: chat, line: line, messages: messages, me: me, focus: focus) },
         )
       },
     )
@@ -1134,6 +1151,11 @@ struct AlloConversationLive: View {
       await Task.cancellation
     }
     .task(id: "\(conversationId)|\(chat.thread(conversationId).count)") { if !request { chat.markRead(conversationId) } }
+    // A link or a notification opened it at one message: the thread is taken to it once its row is there (asked again as the
+    // messages arrive; once reached, never again).
+    .task(id: "\(focus)|\(chat.thread(conversationId).count)") {
+      if alloScrollsTo(focus, reached: reached) && scrollTo(focus) { reached = focus }
+    }
     .task(id: person) { await names.load(people, [person]) }
   }
 }

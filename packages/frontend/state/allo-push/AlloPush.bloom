@@ -12,6 +12,8 @@ public enum AlloPushTarget: Equatable {
   case channelPost(handle: String, postId: String)
   /// A conversation: `/c/<id>`.
   case conversation(id: String)
+  /// A message of a conversation: `/c/<id>/<messageId>`, the thread taken to it.
+  case message(conversationId: String, messageId: String)
   /// Nothing to open: the app as it is.
   case nothing
 }
@@ -25,6 +27,10 @@ public func alloPushTarget(_ data: [String: String]) -> AlloPushTarget {
     return AlloPushTarget.channelPost(handle: handle, postId: postId)
   }
   let conversation = data["conversationId"] ?? ""
+  let event = data["eventId"] ?? ""
+  if !conversation.isEmpty && !event.isEmpty {
+    return AlloPushTarget.message(conversationId: conversation, messageId: event)
+  }
   if !conversation.isEmpty {
     return AlloPushTarget.conversation(id: conversation)
   }

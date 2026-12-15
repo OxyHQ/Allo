@@ -10,12 +10,14 @@ import Shell
 struct ConversationScreen: View {
   let id: String
   let text: String?
+  /// The message a link opened it at (`/c/<id>/<messageId>`), none for the conversation's end.
+  var focus: String = ""
 
   var body: some View {
     SessionGate(
       title: String(localized: "tabs.chats", defaultValue: "Chats"),
       description: String(localized: "auth.description", defaultValue: "Sign in with your Oxy account. Your chats are end-to-end encrypted on every device you use."),
-      content: ConversationThread(id: id, draft: alloLinkDraft(text)),
+      content: ConversationThread(id: id, draft: alloLinkDraft(text), focus: focus),
     )
   }
 }
@@ -32,6 +34,8 @@ func alloBlock(_ person: String) async -> Bool {
 private struct ConversationThread: View {
   let id: String
   let draft: String
+  /// The message a link or a notification opened it at (its event id), none for the conversation's end.
+  var focus: String = ""
 
   var body: some View {
     if let chat = AlloApp.shared.chat() {
@@ -42,6 +46,7 @@ private struct ConversationThread: View {
         block: { person in await alloBlock(person) },
         onClosed: { dismiss() },
         draft: draft,
+        focus: focus,
       )
     }
   }
