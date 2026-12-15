@@ -495,3 +495,8 @@ func privateInChats() async -> [String] {
 test("a private channel in the chats: its unread and newest post are the device's, and opening it reads it there, not on the API") {
   #expect(await privateInChats() == ["club v9 2 sealed", "0", "c2", "GET /v1/channels?followed=1&limit=50"])
 }
+
+test("a channel can belong to the accounts the reader operates, never twice to the reader, named by their name else their handle") {
+  let payload = JSON.parse("{\"accounts\":[{\"accountId\":\"me\",\"account\":{\"username\":\"me\"}},{\"accountId\":\"news\",\"kind\":\"organization\",\"account\":{\"username\":\"oxynews\",\"name\":{\"displayName\":\"Oxy News\"}}},{\"accountId\":\"bare\",\"account\":{\"username\":\"bare\"}}]}")
+  #expect(alloOperatedOwners(payload, reader: "me").map { "\($0.id):\($0.name):\($0.handle)" } == ["news:Oxy News:oxynews", "bare:bare:bare"])
+}

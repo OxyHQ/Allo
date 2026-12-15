@@ -162,3 +162,14 @@ test("one list, as Telegram's: chats and channels together, the latest activity 
   #expect(alloInboxMerged(chats, channels).map { $0.id } == ["channel-c1", "v1", "channel-c2", "v2"])
   #expect(alloInboxMerged(chats, []).map { $0.id } == ["v1", "v2"])
 }
+
+test("a host that only reads channels gives no admin the composer, Edit, Delete or the channel's settings; Allo's does") {
+  var admin = AlloChannel(id: "c1", handle: "news")
+  admin.viewer.admin = true
+  #expect(alloChannelComposes(admin, administers: true))
+  #expect(!alloChannelComposes(admin, administers: false))
+  var deleted = admin
+  deleted.state = "deleted"
+  #expect(!alloChannelComposes(deleted, administers: true))
+  #expect(AlloChannelsHost.http(readerId: "me", authorization: { none }).administers)
+}

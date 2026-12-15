@@ -1,7 +1,9 @@
 # ADR 0004: Channels: one account publishes, people follow and react
 
 Status: Accepted (feature approved by the owner, 2026-12-11; live in production since migration `0015_channels`).
-Revised 2026-12-14 (the owner): Mention keeps nothing of channels, channel posts notify followers by default, and the
+Revised 2026-12-15 (the owner): a channel the reader follows or runs is a row of Mention's chats too, opened in the
+conversation's channel mode to read; Mention still has no Channels section, Discover, creation or posting.
+Revised 2026-12-14 (the owner): Mention keeps nothing of channels of its own, channel posts notify followers by default, and the
 admin screens below are approved. Extends ADR 0003 (private channels are MLS groups of its engine) and is bound by
 `docs/platform/threat-model.md`.
 
@@ -20,8 +22,10 @@ admin screens below are approved. Extends ADR 0003 (private channels are MLS gro
 6. **Notificaciones**: cada publicación nueva avisa a los seguidores, activado por defecto; cada seguidor las apaga
    por canal ("Silenciar notificaciones"). Una importación con su fecha antigua no avisa a nadie.
 7. Las pantallas viven una sola vez en **AlloSDK** (la lista, el canal, el compositor, los ajustes del canal, las
-   solicitudes de un canal privado y la página de una publicación) y la app de Allo las aloja. **Mention no tiene nada
-   de canales** (decisión del dueño, 2026-12-14): ni `/channels` ni pantallas de Allo dentro.
+   solicitudes de un canal privado y la página de una publicación) y la app de Allo las aloja. **En Mention, los canales
+   son filas de su lista de chats** (con Allo detrás, decisión del dueño, 2026-12-15): los que sigues o diriges salen
+   junto a tus conversaciones y se abren en la misma pantalla de conversación, en modo canal, para leer, seguir,
+   reaccionar y silenciar. Mention **no** tiene sección de Canales, ni Descubrir, ni crear, ni publicar: eso es de Allo.
 8. **Mudanza del canal de Mention** (`@notasdenate`, 99 publicaciones): cada publicación pasa, en orden y con su fecha,
    a un canal estándar de Allo (aprobada el 2026-12-14, desde el CI de Mention). Borrarlas de Mention necesita otro "sí"
    tuyo después de revisar el canal en Allo; entonces sus enlaces `/p/<id>` dan 404, sin redirecciones. `@notasdenate`
@@ -222,9 +226,14 @@ every verified device of its admins (role `admin`) and of each approved follower
   ADR 0003 3.1, so approving needs no device call), as `AlloChannelSettingsForm` and `AlloChannelRequestsList`, pages
   of the channel's info sheet.
 - **Hosts** own navigation and theme. The Allo app is the host: `/channels` (a root destination), `/ch/<handle>`,
-  `/ch/<handle>/<postId>` (both the channel's conversation), and the admin sheets from the channel's info. **Mention hosts nothing of
-  channels** (owner, 2026-12-14): its `/channels` wrappers are removed and its addresses answer 404. No app-specific
-  branch inside the SDK; the screens load lazily.
+  `/ch/<handle>/<postId>` (both the channel's conversation), and the admin sheets from the channel's info. **Mention's chats
+  are a host too** (owner, 2026-12-15): its Allo-powered chat list (`AlloInboxScreen` with the reader's `AlloChannels`)
+  shows the channels the reader follows or runs as rows, and one opens at `/chat/ch/<handle>` in the conversation's channel
+  mode, to read, follow, react and turn notifications on or off. It hosts no Channels section, Discover, creation or
+  posting: its `AlloChannelsHost` says `administers: false` (no composer, Edit, Delete, settings or requests for anyone),
+  gives no `privateMaker` and no `media`, and its old `/channels` addresses still answer 404. A private channel reads from
+  Mention's own device (`alloPrivateChannelFeed`), as a chat does. No app-specific branch inside the SDK; the screens
+  load lazily.
 - **Built** (2026-12-11): the screens and the logic, 17 `bloom test` cases over a fake host. The create form
   (`AlloChannelCreateForm`, from the list's toolbar): the owner (the reader or an account they operate), name, handle
   checked as typed (`handle_taken` said on the field), about, picture, standard or private; private is offered only
@@ -297,7 +306,7 @@ the Allo channel.
 | 4 | Private = an MLS `channel` group, server + engine enforce who sends what | Reuses ADR 0003 whole; the server cannot read the kind, the engine can |
 | 5 | 2,000 followers for private | Tree size and joins on a phone (5) |
 | 6 | No server-side link unfurling | No SSRF surface; pages carry their own Open Graph |
-| 7 | Screens once in AlloSDK, the Allo app hosts them; Mention keeps nothing of channels | The owner's SDK rules; channels belong to Allo (2026-12-14) |
+| 7 | Screens once in AlloSDK, the Allo app hosts them; Mention's chats show the reader's channels to read, nothing to run them | The owner's SDK rules; channels belong to Allo (2026-12-14), and a channel is a chat wherever the chats are (2026-12-15) |
 | 8 | Mention's channel moves (not copies), a clean cut with no redirects | The owner chose "move" and prefers clean cuts; old links 404 |
 | 9 | Push of new posts on by default, `muted` turns it off per channel | WhatsApp's channels notify; one switch, no second flag (2026-12-14) |
 

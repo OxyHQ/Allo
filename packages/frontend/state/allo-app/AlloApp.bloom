@@ -62,18 +62,6 @@ func alloAttachmentsHost(_ session: Session) -> AlloAttachmentsHost {
   )
 }
 
-/// The accounts the reader operates, as Oxy's `GET /accounts` lists them (the reader excluded): who a channel can belong to.
-public func operatedOwners(_ payload: JSONValue?, reader: String) -> [AlloChannelOwner] {
-  (payload?["accounts"]?.array ?? []).compactMap { node in
-    guard let id = node["accountId"]?.string else { return none }
-    if id == reader { return none }
-    let row = node["account"] ?? JSONValue.null
-    let handle = row["username"]?.string ?? ""
-    let name = row["name"]?["displayName"]?.string ?? ""
-    return AlloChannelOwner(id: id, name: name.isEmpty ? handle : name, handle: handle)
-  }
-}
-
 @MainActor
 public final class AlloApp {
   public static let shared = AlloApp()
@@ -129,7 +117,7 @@ public final class AlloApp {
         let handle = me?.username ?? ""
         let you = AlloChannelOwner(id: reader, name: (me.flatMap { accountDisplayName($0) }) ?? (handle.isEmpty ? reader : handle), handle: handle)
         let payload = try? authPayload(await session.account.send(.get, "/accounts"))
-        return [you] + operatedOwners(payload, reader: reader)
+        return [you] + alloOperatedOwners(payload, reader: reader)
       }
       // Who asked to follow a private channel: their Oxy profile, read as the reader (`GET /users/:id`).
       host.person = { id in

@@ -5,6 +5,7 @@
 // admins its settings and a private channel's follow requests, the sheets of `AlloChannelScreens`).
 //
 // Only the bar differs, and only by who reads: the channel's owner and the admins it added get the messaging bar's composer to publish
+// in a host that runs channels (Allo; Mention only reads them, `AlloChannelsHost.administers`)
 // (`AlloChannels.publish`, which the server checks again: `POST /v1/channels/:id/posts` takes an admin only); everyone else gets the
 // channel's state there, Following with its notifications or Follow, and never a composer. A standard channel has no conversation in
 // the engine: its posts come from Allo's API (`/v1/channels/:id/posts`, `/public/…` signed out), and this mode hands them to the thread
@@ -42,9 +43,11 @@ public func alloChannelNextReaction(_ post: AlloChannelPost, _ emoji: String) ->
   post.myReaction == emoji ? none : emoji
 }
 
-/// Whether the reader gets the composer: the channel's owner and its admins, while it is live. Never a follower.
-public func alloChannelComposes(_ channel: AlloChannel) -> Bool {
-  channel.viewer.admin && channel.state == "live"
+/// Whether the reader gets the composer, and with it Edit, Delete and the channel's settings and requests: the channel's owner and
+/// its admins, while it is live, in a host that runs channels (`AlloChannelsHost.administers`; Mention only reads them). Never a
+/// follower.
+public func alloChannelComposes(_ channel: AlloChannel, administers: Bool = true) -> Bool {
+  administers && channel.viewer.admin && channel.state == "live"
 }
 
 /// A channel's address on the web (its page at allo.you), and a post's.
@@ -285,7 +288,7 @@ struct AlloChannelPostRow: View {
       if !channel.isPrivate {
         Item(String.common(.share)).icon(.share).onPress { alloShareChannel(channel, postId: post.id) }
       }
-      if alloChannelComposes(channel) && !channel.isPrivate {
+      if alloChannelComposes(channel, administers: channels.host.administers) && !channel.isPrivate {
         Item(String.common(.edit)).icon(.pencil).onPress { onEdit(post) }
         Item(String.common(.delete)).icon(.deleteBin).destructive().onPress { Task { let _ = await channels.delete(channel, post) } }
       }
@@ -399,7 +402,7 @@ struct AlloChannelBar: View {
   @State private var picking: Bool = false
 
   func submit() {
-    if busy || !alloChannelComposes(channel) { return }
+    if busy || !alloChannelComposes(channel, administers: channels.host.administers) { return }
     if draft.trimmed().isEmpty && media.isEmpty { return }
     busy = true
     failed = false
@@ -547,7 +550,7 @@ struct AlloChannelBar: View {
 
   var body: some View {
     VStack(alignment: .center, spacing: .none) {
-      if alloChannelComposes(channel) {
+      if alloChannelComposes(channel, administers: channels.host.administers) {
         composer()
       } else if channel.state == "live" {
         state()
@@ -599,7 +602,7 @@ struct AlloChannelInfo: View {
             .prefix(Icon(channel.viewer.muted ? .notification : .notificationOff))
             .onPress { Task { let _ = await channels.setMuted(channel, !channel.viewer.muted) } }
           }
-          if alloChannelComposes(channel) {
+          if alloChannelComposes(channel, administers: channels.host.administers) {
             ListItem(String(localized: "allo.channels.settings.title", defaultValue: "Channel settings"))
             .prefix(Icon(.settings))
             .testID("allo-channel-settings")
@@ -639,9 +642,9 @@ struct AlloChannelInfo: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: .none) {
-      if page == "settings" && alloChannelComposes(channel) {
+      if page == "settings" && alloChannelComposes(channel, administers: channels.host.administers) {
         AlloChannelSettingsForm(channels: channels, channel: channel, onDone: { onPage("info") }, onDeleted: onDeleted)
-      } else if page == "requests" && alloChannelComposes(channel) {
+      } else if page == "requests" && alloChannelComposes(channel, administers: channels.host.administers) {
         AlloChannelRequestsList(channels: channels, channel: channel)
       } else {
         overview()
