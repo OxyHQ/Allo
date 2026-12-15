@@ -19,7 +19,7 @@
 //! | `joinWelcome` | `welcome` | the group id |
 //! | `joinExternal` | `groupInfo`, `resync` | `{groupId, commit, groupInfo, epoch}` |
 //! | `encrypt` | `groupId`, `plaintext` (base64) or `text` (UTF-8) | base64 |
-//! | `process` | `groupId`, `message`, optional `trusted` (`{accountId: [{id, signingPublicKey}]}`) | `{kind, epoch, plaintext?, text?, sender?, removedSelf?}` |
+//! | `process` | `groupId`, `message`, optional `trusted` (`{accountId: [{id, signingPublicKey}]}`) | `{kind, epoch, plaintext?, text?, sender?}`, or a commit's `messaging::commit_json` |
 //! | `deleteGroup` | `groupId` | `null` |
 //! | `members` | `groupId` | `[{leafIndex, accountId, instanceId, signaturePublicKey}]` |
 //! | `epoch` / `ownLeafIndex` / `isActive` | `groupId` | number / number / bool |
@@ -45,7 +45,8 @@
 //! | `setAppData` / `appData` | `data` (text) / | `null` / the text: the host's own record, sealed with the state |
 //! | `prepareChannel` | `channelId`, `admins` (account ids, this one among them), `claimed`, optional `conversationKey`, `commitKey` | `{groupId, request, groupInfo, refused}` (ADR 0004, 5) |
 //! | `channelAdmins` | `groupId`, `admins`, optional `key` | the commit event to post (an admin's) |
-//! | `channelInfo` | `groupId` | `{channelId, admins, admin, dropped}` or `null` |
+//! | `channelInfo` | `groupId` | `{channelId, admins, members, admin, dropped}` or `null` (`members: null` in a channel from before the list) |
+//! | `channelMembers` | `groupId`, `members` (approved followers' accounts), optional `key` | the commit event to post (an admin's): approved accounts' devices may join, a dropped account's leaves are removed |
 //! | `restoreSealed` | `storageKey`, `sealed` | `null`: this session's engine is now the sealed one (`decrypt` when it does not open) |
 //! | `fileKey` | | a fresh 32-byte file key (base64), for one attachment (ADR 0005) |
 //! | `fileSeal` | `key`, `index`, `last`, `plaintext` (one chunk, at most 8 MiB) | the sealed chunk (base64): `plaintext + 16` bytes |
@@ -312,9 +313,21 @@ impl Session {
                         "text": std::str::from_utf8(&plaintext).ok(),
                         "sender": sender.as_ref().map(leaf_json),
                     }),
-                    Processed::Commit { epoch, removed_self } => {
-                        json!({ "kind": "commit", "epoch": epoch, "removedSelf": removed_self })
-                    }
+                    Processed::Commit {
+                        epoch,
+                        removed_self,
+                        added,
+                        removed,
+                        accounts_added,
+                        accounts_removed,
+                    } => messaging::commit_json(
+                        epoch,
+                        removed_self,
+                        &added,
+                        &removed,
+                        &accounts_added,
+                        &accounts_removed,
+                    ),
                     Processed::Proposal { epoch } => json!({ "kind": "proposal", "epoch": epoch }),
                     Processed::Dropped { epoch, sender } => json!({
                         "kind": "dropped",
@@ -464,6 +477,12 @@ impl Session {
                 req.get("key").and_then(Value::as_str),
             ),
             "channelInfo" => messaging::channel_info(e, &bytes(req, "groupId")?),
+            "channelMembers" => messaging::channel_members_commit(
+                e,
+                &bytes(req, "groupId")?,
+                &strings(req, "members")?,
+                req.get("key").and_then(Value::as_str),
+            ),
             "joinGroup" => messaging::join_group(e, &bytes(req, "groupInfo")?, req.get("key").and_then(Value::as_str)),
             "removeRevoked" => messaging::remove_revoked(
                 e,

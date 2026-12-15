@@ -218,7 +218,13 @@ async fn a_followers_removed_device_is_removed_by_an_admin_and_never_by_a_follow
         json!({ "op": "prepareChannel", "channelId": "ch-1", "admins": ["alice"], "claimed": [] }),
     );
     let group = prepared["groupId"].clone();
-    let mut info = prepared["groupInfo"].clone();
+    // Bob is an approved follower: the admin's commit writes him into the channel's members.
+    let approve = ok(
+        &mut admin.session,
+        json!({ "op": "channelMembers", "groupId": group, "members": ["bob"] }),
+    );
+    ok(&mut admin.session, json!({ "op": "mergePending", "groupId": group }));
+    let mut info = approve["commit"]["groupInfo"].clone();
     // Both of Bob's devices follow (approved), joining one after the other by external commit.
     let joined = ok(&mut follower.session, json!({ "op": "joinGroup", "groupInfo": info }));
     ok(&mut follower.session, json!({ "op": "mergePending", "groupId": group }));

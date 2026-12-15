@@ -59,11 +59,31 @@ async fn a_private_channel_lets_only_its_admins_post_and_its_followers_react() {
     let info = ok(&mut carol.session, json!({ "op": "channelInfo", "groupId": group }));
     assert_eq!(
         info,
-        json!({ "channelId": "ch-1", "admins": ["alice", "carol"], "admin": true, "dropped": 0 })
+        json!({ "channelId": "ch-1", "admins": ["alice", "carol"], "members": [], "admin": true, "dropped": 0 })
     );
 
-    // Approved, Bob's device joins by external commit; every admin device admits it from the log.
+    // Not approved yet, Bob's device does not even try to join.
     let group_info = ok(&mut a1.session, json!({ "op": "groupInfo", "groupId": group }));
+    let early = call(&mut bob.session, json!({ "op": "joinGroup", "groupInfo": group_info }));
+    assert_eq!(early["error"]["code"], "join_refused");
+
+    // An admin approves him: a commit writing him into the channel's members, which every device takes.
+    let approve = ok(
+        &mut a1.session,
+        json!({ "op": "channelMembers", "groupId": group, "members": ["bob"], "key": "approve-bob" }),
+    );
+    assert_eq!(approve["commit"]["removedLeaves"], json!([]));
+    ok(&mut a1.session, json!({ "op": "mergePending", "groupId": group }));
+    let approval = event("mls_commit", &a1, &approve["payload"]);
+    for d in [&mut a2, &mut carol] {
+        ok(
+            &mut d.session,
+            json!({ "op": "open", "groupId": group, "event": approval }),
+        );
+    }
+    let group_info = approve["commit"]["groupInfo"].clone();
+
+    // Approved, Bob's device joins by external commit; every admin device admits it from the log.
     let joined = ok(&mut bob.session, json!({ "op": "joinGroup", "groupInfo": group_info }));
     assert_eq!(joined["event"]["commit"]["kind"], "external");
     ok(&mut bob.session, json!({ "op": "mergePending", "groupId": group }));

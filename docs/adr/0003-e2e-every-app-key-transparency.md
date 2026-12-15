@@ -115,7 +115,9 @@ migration, no re-key, no compatibility code.
   receipt (the epoch it lands in).
 - The device is **active at once**: it can fetch key packages, open and create conversations, and send. It joins each
   existing conversation of the account by external commit; every member admits the joiner only if it is in the
-  account's verified device list (the engine's admission rule).
+  account's verified device list and its account is one the conversation admits (the engine's admission rule): the
+  group's context names them, a direct conversation's two accounts for good and a private channel's admins and approved
+  members, so no server can bring another account's device in. Every commit names the leaves and accounts it changes.
 - Senders put every device of every member in the group (MLS leaves), so each message is readable by exactly the
   devices the log lists.
 - A device is one installation of one app: it carries its app (`client_application_id`, verified), platform, a device
