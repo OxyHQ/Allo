@@ -98,7 +98,7 @@ struct GeneralPage: View {
       )
       if sure {
         alloSettings.close()
-        await session.signOut()
+        await AlloApp.shared.signOut()
       }
     }
   }

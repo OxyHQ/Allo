@@ -181,4 +181,13 @@ public final class AlloApp {
     self.privacyStores[account] = made
     return made
   }
+
+  /// Signs the person out of this device: first its chats' device takes back its push token (`unregisterPush`, while the
+  /// Oxy session still signs the request), so the phone rings for nobody, then the session ends.
+  public func signOut() async {
+    if let chat = self.chat() {
+      let _ = await chat.unregisterPush()
+    }
+    await Session.shared.signOut()
+  }
 }

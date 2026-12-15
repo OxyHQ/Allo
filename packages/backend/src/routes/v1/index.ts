@@ -15,6 +15,7 @@ import { createManagedTeamRoutes } from './managedTeams';
 import { Router, type RequestHandler } from 'express';
 import { createInstanceRoutes } from './instances';
 import { createDeviceRoutes } from './devices';
+import { createDevicePushRoutes } from './devicePush';
 import { createKtRoutes } from './kt';
 import { createPendingChatRoutes } from './pendingChats';
 import type { DeviceServiceDeps } from '../../services/platform/deviceService';
@@ -51,6 +52,7 @@ export function createV1Router(deps: V1RouterDeps): Router {
   router.use(createManagedTeamRoutes(deps));
   router.use(createInstanceRoutes(deps));
   router.use(createDeviceRoutes(deps.devices ?? {}));
+  router.use(createDevicePushRoutes(deps));
   router.use(createKtRoutes());
   router.use(createPendingChatRoutes(deps));
   router.use(createKeyPackageRoutes(deps));

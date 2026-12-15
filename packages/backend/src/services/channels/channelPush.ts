@@ -25,21 +25,15 @@ import {
   findPushTargets,
   listActiveInstancesForAccounts,
 } from '../../db/platform/instanceRepository';
-import type { PushPlatform } from '../../config/push';
 import { getRealtime, type Realtime } from '../../runtime/realtime';
 import { logger } from '../../utils/logger';
-import type { PushDevice, PushNotification } from '../push/delivery';
+import { pushDeviceFor, type PushDevice, type PushNotification } from '../push/delivery';
 import { sendPush, type PushDispatchResult } from '../push/dispatch';
 
 /** Devices per send: FCM's `sendEach` takes up to 500 messages. */
 export const CHANNEL_PUSH_BATCH = 500;
 /** How much of a post's words a push shows. */
 export const CHANNEL_PUSH_BODY_MAX = 140;
-
-const PLATFORM_BY_PROVIDER: Record<'fcm' | 'apns', PushPlatform> = {
-  fcm: 'android',
-  apns: 'ios',
-};
 
 export type ChannelPushSender = (
   devices: readonly PushDevice[],
@@ -119,7 +113,7 @@ export async function announceChannelPost(
       if (await realtime.isInstanceConnected(target.instanceId)) continue;
       reachable.push({
         instanceId: target.instanceId,
-        device: { platform: PLATFORM_BY_PROVIDER[target.pushProvider], token: target.pushToken },
+        device: pushDeviceFor(target.pushProvider, target.pushToken),
       });
     }
     const notification = channelPostNotification(channel, post);

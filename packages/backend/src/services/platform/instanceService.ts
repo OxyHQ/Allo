@@ -333,7 +333,9 @@ export async function setInstancePushToken(
   request: SetPushTokenRequest,
   deps: InstanceServiceDeps = {},
 ): Promise<void> {
-  await setPushToken(instanceId, request.provider, request.token, deps.db ?? getDb());
+  await (deps.db ?? getDb()).transaction((tx) =>
+    setPushToken(instanceId, request.provider, request.token, tx),
+  );
 }
 
 export async function clearInstancePushToken(

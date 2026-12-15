@@ -90,7 +90,7 @@ final class FakeAllo {
   /// "Who can message you", by account (`/api/profile/settings`), and the Requests count `/api/chat-privacy/requests` says.
   var whoCanMessage: [String: String] = [:]
   var waitingCount = 0
-  /// Each device's push token, as `PUT /v1/instances/me/push` gave it (`provider:token`).
+  /// Each device's push token, as `PUT /v1/devices/me/push` gave it (`provider:token`), gone after its `DELETE`.
   var pushTokens: [String: String] = [:]
 
   init() {
@@ -163,11 +163,18 @@ final class FakeAllo {
       let setting = self.whoCanMessage[account] ?? "everyone"
       return reply(200, jsonObject(["data": jsonObject(["privacy": jsonObject(["whoCanMessage": String.encode(setting)])])]))
     }
-    if path == "/v1/instances/me/push" && request.method == "PUT" {
+    if path == "/v1/devices/me/push" && request.method == "PUT" {
       if me.isEmpty {
         return fail(401, "instance_required")
       }
       self.pushTokens[me] = "\(request.body?["provider"]?.string ?? ""):\(request.body?["token"]?.string ?? "")"
+      return AlloReply(status: 204, text: "")
+    }
+    if path == "/v1/devices/me/push" && request.method == "DELETE" {
+      if me.isEmpty {
+        return fail(401, "instance_required")
+      }
+      self.pushTokens.removeValue(forKey: me)
       return AlloReply(status: 204, text: "")
     }
     if path == "/v1/devices" {
@@ -1063,4 +1070,38 @@ func pushRegistration() async -> [String] {
 
 test("a device gives Allo its push token once it can chat; never one that takes no notifications, never for a service Allo does not use") {
   #expect(await pushRegistration() == ["true false false", "fcm:tok-1", "-", "registered 1"])
+}
+
+@MainActor
+func pushOnSignOut() async -> [String] {
+  let server = FakeAllo()
+  let allo = chat(server, "bob", "b-allo", store: "test.chat.push.signout.bob")
+  let before = await allo.unregisterPush()
+  let given = await allo.registerPush(service: "fcm", token: "tok-1")
+  let held = server.pushTokens["b-allo"] ?? "-"
+  let taken = await allo.unregisterPush()
+  return ["\(before) \(given) \(taken)", held, server.pushTokens["b-allo"] ?? "-"]
+}
+
+test("signing out takes the device's push token back from Allo: the phone rings for nobody") {
+  #expect(await pushOnSignOut() == ["true true true", "fcm:tok-1", "-"])
+}
+
+@MainActor
+func pushTakenBackWhenNotNotified() async -> [String] {
+  let server = FakeAllo()
+  var host = AlloChatHost(accountId: "alice", apiURL: "https://allo.test", platform: "android", deviceName: "Mention en Pixel", authorization: { "Bearer token-alice" }, appAssertion: { "assertion-a-mention" })
+  let first = AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.push.quiet.alice"), fixedKey: seed("a-mention"))
+  let given = await first.registerPush(service: "fcm", token: "tok-1")
+  let held = server.pushTokens["a-mention"] ?? "-"
+  // Allo is installed beside it now: the same device takes no notifications, and takes back the token it gave.
+  host.notify = false
+  let quiet = AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: "test.chat.push.quiet.alice"), fixedKey: seed("a-mention"))
+  let _ = await quiet.start()
+  let again = await quiet.registerPush(service: "fcm", token: "tok-1")
+  return ["\(given) \(again)", held, server.pushTokens["a-mention"] ?? "-"]
+}
+
+test("a device that stops taking notifications takes back the token it gave before") {
+  #expect(await pushTakenBackWhenNotNotified() == ["true false", "fcm:tok-1", "-"])
 }

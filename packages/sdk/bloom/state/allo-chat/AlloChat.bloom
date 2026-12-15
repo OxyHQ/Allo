@@ -403,6 +403,7 @@ public final class AlloChat {
   @ObservationIgnored var starting: Task<Bool>? = none
   @ObservationIgnored var syncing = false
   @ObservationIgnored var delivering = false
+  @ObservationIgnored let pushLog = Logger(subsystem: "allo", category: "push")
   @ObservationIgnored var syncAgain = false
   @ObservationIgnored var trustedEpoch = 0
   /// The generation of the state this device holds in memory: another tab's save changes the stored one.
@@ -874,12 +875,19 @@ public final class AlloChat {
     }
   }
 
-  /// Gives Allo this device's push token (`PUT /v1/instances/me/push`, signed by the device), so its chats' generic "New
+  /// Gives Allo this device's push token (`PUT /v1/devices/me/push`, signed by the device), so its chats' generic "New
   /// message" and its channels' posts reach it while the app is closed (ADR 0003 5.2, ADR 0004 §3). Only a device that takes
   /// the person's notifications (`notify`), only once it can chat, and only for a service Allo delivers through (`fcm`,
-  /// `apns`). False when it was not given.
+  /// `apns`). A device that does not take them takes back a token it gave before (`unregisterPush`). False when it was not
+  /// given.
   public func registerPush(service: String, token: String) async -> Bool {
-    if !self.host.notify || token.isEmpty || (service != "fcm" && service != "apns") {
+    if !self.host.notify {
+      if self.phase == AlloChatPhase.ready {
+        let _ = await self.unregisterPush()
+      }
+      return false
+    }
+    if token.isEmpty || (service != "fcm" && service != "apns") {
       return false
     }
     if !(await self.start()) {
@@ -888,11 +896,28 @@ public final class AlloChat {
     do {
       let _ = try await self.signed(
         "PUT",
-        "/v1/instances/me/push",
+        "/v1/devices/me/push",
         body: jsonObject(["provider": JSONValue.encode(service), "token": JSONValue.encode(token)]),
       )
       return true
     } catch {
+      self.pushLog.error("Allo did not take this device's push token: \(error.localizedDescription)")
+      return false
+    }
+  }
+
+  /// Takes this device's push token back from Allo (`DELETE /v1/devices/me/push`, signed by the device): what a host calls
+  /// when the person signs out, BEFORE the Oxy session ends (the request carries it), so a phone nobody is signed in on
+  /// rings for nobody. Nothing to do for an installation that is not a device yet. False when Allo could not be told.
+  public func unregisterPush() async -> Bool {
+    if self.phase != AlloChatPhase.ready {
+      return true
+    }
+    do {
+      let _ = try await self.signed("DELETE", "/v1/devices/me/push")
+      return true
+    } catch {
+      self.pushLog.error("Allo did not take back this device's push token: \(error.localizedDescription)")
       return false
     }
   }
