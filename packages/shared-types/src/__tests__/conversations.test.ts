@@ -188,12 +188,11 @@ describe('createConversationRequestSchema', () => {
 });
 
 describe('dmKeyFor', () => {
-  it('is order-independent and prefixed by the app', () => {
-    expect(dmKeyFor('allo', 'bbb', 'aaa')).toBe('allo:aaa:bbb');
-    expect(dmKeyFor('allo', 'aaa', 'bbb')).toBe(dmKeyFor('allo', 'bbb', 'aaa'));
-    expect(dmKeyFor('mention', 'aaa', 'bbb')).not.toBe(dmKeyFor('allo', 'aaa', 'bbb'));
+  it('is order-independent and names no app: one DM per pair of people', () => {
+    expect(dmKeyFor('bbb', 'aaa')).toBe('dm:aaa:bbb');
+    expect(dmKeyFor('aaa', 'bbb')).toBe(dmKeyFor('bbb', 'aaa'));
   });
   it('refuses a self-dm', () => {
-    expect(() => dmKeyFor('allo', 'aaa', 'aaa')).toThrow(RangeError);
+    expect(() => dmKeyFor('aaa', 'aaa')).toThrow(RangeError);
   });
 });

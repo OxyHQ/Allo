@@ -27,7 +27,7 @@ export type LeafState = (typeof LEAF_STATES)[number];
 export type MemberInbox = (typeof MEMBER_INBOXES)[number];
 
 /**
- * `dm_key` is `dmKeyFor(appId, a, b)` from `@allo/shared-types` and unique, so
+ * `dm_key` is `dmKeyFor(a, b)` from `@allo/shared-types` (no app: one DM per pair) and unique, so
  * two clients creating the same DM at once converge on one row: the loser's
  * insert is a unique violation the route turns into `created: false`. The
  * CHECK makes the key mandatory for a `dm`, because a DM without one is a DM

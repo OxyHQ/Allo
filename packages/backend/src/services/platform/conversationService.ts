@@ -30,8 +30,10 @@ import {
   listConversationsByIds,
   listLeaves,
   listLeavesForConversations,
+  listMembers,
   listMembersForConversations,
   lockConversation,
+  rejoinLeftMember,
   markLeafRemoved,
   replaceConversationGroup,
   setMemberInbox,
@@ -184,9 +186,7 @@ export async function createConversation(
     if (operation.finalized) throw validationFailed('A finalized operation cannot create a group');
   }
   const dmKey =
-    request.kind === 'dm'
-      ? dmKeyFor(caller.appId, caller.accountId, request.memberAccountIds[0])
-      : null;
+    request.kind === 'dm' ? dmKeyFor(caller.accountId, request.memberAccountIds[0]) : null;
 
   const existingByGroup = await findConversationByMlsGroupId(request.mlsGroupId, db);
   if (existingByGroup) {
@@ -206,8 +206,7 @@ export async function createConversation(
   if (dmKey !== null) {
     const existingDm = await findConversationByDmKey(dmKey, db);
     if (existingDm) {
-      const [conversation] = await summariesFor([existingDm.id], caller.instanceId, db);
-      return { conversation, created: false, nudges: [] };
+      return convergeDm(caller, existingDm.id, request.memberAccountIds[0], db, deps.acceptance);
     }
     recipientInbox = await requireChatAcceptance(
       caller,
@@ -302,8 +301,7 @@ export async function createConversation(
     if (dmKey !== null && isUniqueViolation(error, 'conversations_dm_key_key')) {
       const existing = await findConversationByDmKey(dmKey, db);
       if (!existing) throw error;
-      const [conversation] = await summariesFor([existing.id], caller.instanceId, db);
-      return { conversation, created: false, nudges: [] };
+      return convergeDm(caller, existing.id, request.memberAccountIds[0], db, deps.acceptance);
     }
     if (isUniqueViolation(error, 'conversations_mls_group_id_key')) {
       throw new AlloHttpError(
@@ -316,6 +314,36 @@ export async function createConversation(
 
   const [conversation] = await summariesFor([createdId], caller.instanceId, db);
   return { conversation, created: true, nudges };
+}
+
+/**
+ * A DM that exists already, as the pair's one conversation (never a second). Whoever of the two left it (a request
+ * deleted, a chat deleted) is a member again: the caller in their chats, the other person where their chat settings put
+ * a new chat (their Requests, or refused as `not_accepted`). The caller's device then joins by external commit, which
+ * its `joined` row admits.
+ */
+async function convergeDm(
+  caller: Caller,
+  conversationId: string,
+  peer: string,
+  db: AlloDatabase,
+  acceptance: ChatAcceptanceReads | undefined,
+): Promise<CreateConversationResult> {
+  const members = await listMembers(conversationId, db);
+  const mineLeft = members.some((m) => m.accountId === caller.accountId && m.state === 'left');
+  const theirsLeft = members.some((m) => m.accountId === peer && m.state === 'left');
+  if (mineLeft || theirsLeft) {
+    const peerInbox = theirsLeft ? await requireChatAcceptance(caller, peer, acceptance) : null;
+    await db.transaction(async (tx) => {
+      if (mineLeft) await rejoinLeftMember(conversationId, caller.accountId, 'accepted', tx);
+      if (peerInbox) {
+        await assertContactAllowed(tx, caller.accountId, [peer]);
+        await rejoinLeftMember(conversationId, peer, peerInbox, tx);
+      }
+    });
+  }
+  const [conversation] = await summariesFor([conversationId], caller.instanceId, db);
+  return { conversation, created: false, nudges: [] };
 }
 
 /**

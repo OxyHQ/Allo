@@ -4,7 +4,10 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { asc, eq } from 'drizzle-orm';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { asc, eq, sql } from 'drizzle-orm';
+import { insertConversation } from '../../db/platform/conversationRepository';
 import {
   conversationResponseSchema,
   createConversationResponseSchema,
@@ -116,6 +119,71 @@ describe('POST /v1/conversations', () => {
     ]);
     expect([fromA.status, fromB.status].sort()).toEqual([200, 201]);
     expect(fromA.body.conversation.id).toBe(fromB.body.conversation.id);
+  });
+
+  it('keeps ONE DM per pair across apps: Mention and Allo creating it at once converge on one row keyed by the pair', async () => {
+    const a = await TestInstance.register(h.app, accountId('a'), { appId: 'mention' });
+    const b = await TestInstance.register(h.app, accountId('b'), { appId: 'allo' });
+    await Promise.all([a.signed('get', '/v1/conversations'), b.signed('get', '/v1/conversations')]);
+    const body = (other: string, n: number) => ({
+      kind: 'dm',
+      mlsGroupId: mlsGroupId(),
+      memberAccountIds: [other],
+      idempotencyKey: `cross-${other}-${n}`,
+    });
+    const answers = await Promise.all([
+      a.signed('post', '/v1/conversations', body(b.accountId, 1)),
+      b.signed('post', '/v1/conversations', body(a.accountId, 1)),
+      a.signed('post', '/v1/conversations', body(b.accountId, 2)),
+      b.signed('post', '/v1/conversations', body(a.accountId, 2)),
+    ]);
+    expect(answers.map((r) => r.status).sort()).toEqual([200, 200, 200, 201]);
+    expect(new Set(answers.map((r) => r.body.conversation.id)).size).toBe(1);
+    const [row] = await h.db
+      .select()
+      .from(schema.conversations)
+      .where(eq(schema.conversations.id, answers[0].body.conversation.id));
+    expect(row.dmKey).toBe(`dm:${[a.accountId, b.accountId].sort().join(':')}`);
+  });
+
+  it('0021 rewrites a DM key that named the app to the pair, and allows one DM per pair while both shapes live', async () => {
+    const drizzleDir = join(__dirname, '..', '..', '..', 'drizzle');
+    const statements = (file: string) =>
+      readFileSync(join(drizzleDir, file), 'utf8')
+        .split('--> statement-breakpoint')
+        .map((chunk) => chunk.trim())
+        .filter((chunk) =>
+          chunk.split('\n').some((line) => line.trim() && !line.trim().startsWith('--')),
+        );
+    const x = accountId('x');
+    const y = accountId('y');
+    const old = `mention:${[x, y].sort().join(':')}`;
+    const insert = (dmKey: string) =>
+      h.db.transaction((tx) =>
+        insertConversation(
+          {
+            kind: 'dm',
+            appId: 'mention',
+            dmKey,
+            mlsGroupId: mlsGroupId(),
+            createdByAccountId: x,
+            createdByInstanceId: 'legacy-instance',
+          },
+          tx,
+        ),
+      );
+    const legacy = await insert(old);
+    for (const statement of statements('0021_dm_key_pair.sql'))
+      await h.db.execute(sql.raw(statement));
+    const [rewritten] = await h.db
+      .select()
+      .from(schema.conversations)
+      .where(eq(schema.conversations.id, legacy.id));
+    expect(rewritten.dmKey).toBe(`dm:${[x, y].sort().join(':')}`);
+    // An old task still writing the app's shape during the rollout cannot make a second DM of the pair.
+    await expect(insert(`allo:${[x, y].sort().join(':')}`)).rejects.toThrow();
+    for (const statement of statements('0022_dm_key_pair_index_drop.sql'))
+      await h.db.execute(sql.raw(statement));
   });
 
   it('creates a group with the other members and refuses listing the creator or a self-DM', async () => {

@@ -148,6 +148,20 @@
       "when": 1797282820412,
       "tag": "0020_channel_follow_read",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797370252282,
+      "tag": "0021_dm_key_pair",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797370252733,
+      "tag": "0022_dm_key_pair_index_drop",
+      "breakpoints": true
     }
   ]
 }

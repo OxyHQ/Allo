@@ -1455,7 +1455,7 @@ export class FakeAlloServer implements SocketHost {
       if (req.kind === 'dm') {
         const other = req.memberAccountIds[0];
         if (other === me.accountId) throw new HttpError(400, 'validation_failed', 'self dm');
-        const key = dmKeyFor(me.appId, me.accountId, other);
+        const key = dmKeyFor(me.accountId, other);
         const existing = [...this.conversations.values()].find((c) => c.dmKey === key);
         if (existing)
           return {
@@ -1474,7 +1474,7 @@ export class FakeAlloServer implements SocketHost {
         id: uuidV7(this.now()),
         kind: req.kind,
         appId: me.appId,
-        dmKey: req.kind === 'dm' ? dmKeyFor(me.appId, me.accountId, req.memberAccountIds[0]) : null,
+        dmKey: req.kind === 'dm' ? dmKeyFor(me.accountId, req.memberAccountIds[0]) : null,
         mlsGroupId: req.mlsGroupId,
         epoch: 0,
         lastSeq: 0,

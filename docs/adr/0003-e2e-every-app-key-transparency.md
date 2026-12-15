@@ -831,3 +831,16 @@ Mention can only send in place once it is a device that encrypts, so the milesto
   device reads it as "not before" and commits the MLS Remove once its verified list lacks the device.
 - The one-time repair ran: 0 ghosts by the 15-minute window, 4 `superseded` devices (one each on 4 accounts), revoked
   with the owner's approval; 0 duplicate 1:1 conversations.
+
+### 2026-12-15: one 1:1 conversation per pair, for good
+
+- `dm_key` names no app: `dm:<a>:<b>` (the two account ids in order), so Allo and Mention share one chat per pair.
+  Migration 0021 (pre) rewrites the old `<app>:<a>:<b>` keys and holds a unique index on the pair while old and new
+  tasks overlap; 0022 (post) drops that index. Production counted 0 duplicate pairs, so nothing is merged.
+- A DM is the pair's for good: whoever left it (a request or a chat deleted) is a member again when either person
+  creates or converges on it, the caller in their chats and the other person where their chat settings put a new chat
+  (their Requests, or `not_accepted`). The one who deleted it writes again in the same conversation (their device joins
+  by external commit). The other direction (the one who asked writes again) needs their device to add the peer's
+  devices before sealing: the engine's `addDevices` ([E2E]), wired in AlloSDK when it lands.
+- `reply(_:in:)` seals into the conversation it names, never another one with the same person.
+

@@ -46,6 +46,8 @@ final class FakeConversation {
   var leaves: [String: String] = [:]
   /// Members for whom it is a message request (`inbox: "request"`).
   var requests: [String] = []
+  /// Accounts that left it (a request deleted): a DM is the pair's for good, so either writing again brings them back.
+  var left: [String] = []
 
   init(id: String, groupId: String, members: [String]) {
     self.id = id
@@ -77,6 +79,8 @@ final class FakeAllo {
   var registrations = 0
   /// The status a registration answers: 201, or 200 for a retry whose earlier answer was lost (the same device).
   var registerStatus = 201
+  /// False: the server keeps a second 1:1 conversation for a pair (as one keyed by app did) and lists none.
+  var onePerPair = true
   /// The devices registrations named as the ones they replace (`replaces`).
   var replaced: [String] = []
   /// What each registration named its app by: the assertion, or an Android device's client id.
@@ -257,6 +261,9 @@ final class FakeAllo {
       return AlloReply(status: 204, text: "")
     }
     if path == "/v1/conversations" && request.method == "GET" {
+      if !self.onePerPair {
+        return reply(200, jsonObject(["conversations": values([])]))
+      }
       return reply(200, jsonObject(["conversations": values(self.conversations.filter { $0.members.contains(account) }.map { $0.summary() })]))
     }
     if path == "/v1/conversations" && request.method == "POST" && request.body?["kind"]?.string == "channel" {
@@ -274,7 +281,15 @@ final class FakeAllo {
     }
     if path == "/v1/conversations" && request.method == "POST" {
       let peer = request.body?["memberAccountIds"]?[0]?.string ?? ""
-      if let held = self.conversations.first(where: { $0.members.contains(peer) && $0.members.contains(account) }) {
+      if self.onePerPair, let held = self.conversations.first(where: { c in c.kind == "dm" && (c.members + c.left).contains(peer) && (c.members + c.left).contains(account) }) {
+        // The backend's rule: whoever left comes back, the caller in their chats, the other person as a request.
+        for back in held.left {
+          held.members.append(back)
+          if back != account && self.requestsFor.contains(back) {
+            held.requests.append(back)
+          }
+        }
+        held.left = []
         return reply(200, jsonObject(["conversation": held.summary(), "created": Bool.encode(false)]))
       }
       if self.refuses.contains(peer) {
@@ -307,6 +322,9 @@ final class FakeAllo {
         return reply(200, jsonObject(["conversation": conversation.summary()]))
       }
       if path == base + "/leave" {
+        if conversation.members.contains(account) {
+          conversation.left.append(account)
+        }
         conversation.members = conversation.members.filter { $0 != account }
         conversation.requests = conversation.requests.filter { $0 != account }
         conversation.leaves = conversation.leaves.filter { $0.value != account }
@@ -564,6 +582,58 @@ func retriedRegistration() async -> [String] {
 
 test("a registration answered 200 (a retry of one whose answer was lost) is this device, ready") {
   #expect(await retriedRegistration() == ["true a-mention true 1"])
+}
+
+@MainActor
+func replyInTheConversation() async -> [String] {
+  let server = FakeAllo()
+  // Two 1:1 conversations of one pair, as the per-app key left them: a reply goes where it was written, never to the other.
+  server.onePerPair = false
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.replyin.bob")
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.replyin.mention")
+  let _ = await bob.start()
+  let _ = await mention.start()
+  let _ = await mention.send("desde Mention", to: "bob")
+  let allo = chat(server, "alice", "a-allo", store: "test.chat.replyin.allo")
+  let _ = await allo.start()
+  let _ = await allo.send("desde Allo", to: "bob")
+  await bob.sync()
+  let first = bob.conversations.first(where: { c in bob.thread(c.id).contains(where: { $0.text == "desde Mention" }) })?.id ?? "-"
+  let second = bob.conversations.first(where: { c in bob.thread(c.id).contains(where: { $0.text == "desde Allo" }) })?.id ?? "-"
+  var out: [String] = ["\(bob.conversations.count) \(first != second)"]
+  out.append(outcomeName(await bob.reply("respuesta", in: second)))
+  out.append(bob.thread(second).map { $0.text }.joined("|") + " / " + bob.thread(first).map { $0.text }.joined("|"))
+  return out
+}
+
+test("a reply goes into the conversation it was written in, even when the person has another one") {
+  #expect(await replyInTheConversation() == ["2 true", "sent", "desde Allo|respuesta / desde Mention"])
+}
+
+@MainActor
+func deletedRequestComesBack() async -> [String] {
+  let server = FakeAllo()
+  server.requestsFor = ["bob"]
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.comesback.alice")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.comesback.bob")
+  let _ = await bob.start()
+  let _ = await mention.start()
+  let _ = await mention.send("hola", to: "bob")
+  await bob.sync()
+  let id = bob.requests.first?.id ?? ""
+  let _ = await bob.deleteRequest(id)
+  // Bob changes his mind and writes to Alice: the same conversation, never a second one, and Alice reads it.
+  let outcome = await bob.send("perdona, sí", to: "alice")
+  await mention.sync()
+  return [
+    outcomeName(outcome),
+    "\(server.conversations.count) \(bob.conversations.map { $0.id }.joined(",") == id)",
+    mention.thread(mention.conversations.first?.id ?? "").map { $0.text }.joined("|"),
+  ]
+}
+
+test("a deleted request comes back: the one who deleted it writes again in the same conversation") {
+  #expect(await deletedRequestComesBack() == ["sent", "1 true", "hola|perdona, sí"])
 }
 
 /// Every line a `Logger` wrote while a test ran.
