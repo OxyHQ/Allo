@@ -70,7 +70,12 @@ public func alloPrivateChannelFeed(_ chat: AlloChat) -> AlloPrivateChannelFeed {
     load: { channel in
       if !(await chat.start()) { return }
       if await chat.channelConversation(id: channel.conversationId ?? "") == none, let id = channel.conversationId, channel.viewer.following || channel.viewer.admin {
-        let _ = try? await chat.joinChannel(conversationId: id)
+        do {
+          let _ = try await chat.joinChannel(conversationId: id)
+        } catch {
+          // The feed shows what this device already holds; the next load tries again.
+          Logger(subsystem: "allo", category: "channels").error("a private channel this person follows could not be joined on this device: \(error.localizedDescription)")
+        }
       }
       await chat.sync()
     },

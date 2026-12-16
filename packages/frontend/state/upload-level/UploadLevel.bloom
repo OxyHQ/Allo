@@ -20,7 +20,8 @@ public func alloPlusGranted(_ body: JSONValue?, viewer: String?) -> Bool {
 }
 
 /// Whether the person signed in has Allo Plus, read from Allo's server once per account (again after a purchase, with `refresh`).
-/// False until read, signed out, and when the server cannot say.
+/// False until read, signed out, and when the server cannot say; a read that failed is logged and not remembered, so the next
+/// `load` asks again instead of keeping "no Plus" for the rest of the session.
 @Observable
 @MainActor
 public final class AlloPlus {
@@ -28,6 +29,7 @@ public final class AlloPlus {
 
   public private(set) var entitled = false
   var owner: String? = none
+  @ObservationIgnored let log = Logger(subsystem: "allo", category: "plus")
 
   public init() {}
 
@@ -40,11 +42,15 @@ public final class AlloPlus {
     }
     if !refresh && owner == me { return }
     if owner != me { entitled = false }
-    let body = try? await session.alloClient().send(.get, "/api/plus").json()
-    // An answer for an account that is no longer the one signed in changes nothing.
-    if session.accountId == me {
-      entitled = alloPlusGranted(body, viewer: me)
-      owner = me
+    do {
+      let body = try await session.alloClient().send(.get, "/api/plus").json()
+      // An answer for an account that is no longer the one signed in changes nothing.
+      if session.accountId == me {
+        entitled = alloPlusGranted(body, viewer: me)
+        owner = me
+      }
+    } catch {
+      log.error("Allo Plus could not be read; asking again on the next load: \(error.localizedDescription)")
     }
   }
 }

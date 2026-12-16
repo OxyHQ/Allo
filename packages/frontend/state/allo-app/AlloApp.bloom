@@ -29,6 +29,9 @@ func alloChannelMedium(_ file: OxyFile) -> AlloChannelMedia {
   return AlloChannelMedia(kind: kind, url: url, mime: file.contentType)
 }
 
+/// What the app's hosts could not do and went on without (an orphaned sealed file, the accounts a person operates).
+let alloAppLog = Logger(subsystem: "allo", category: "app")
+
 /// A chat attachment's picker options: any file, several at once (each is sealed on the device before it is uploaded).
 let ALLO_ATTACHMENT_PICK = OxyFilePickOptions(multiSelect: true, maxSelection: 10)
 
@@ -58,7 +61,12 @@ func alloAttachmentsHost(_ session: Session, account: String) -> AlloAttachments
     },
     url: { id in await oxyFileURL(session.account, id) },
     delete: { id in
-      let _ = try? await session.account.send(.delete, "/assets/\(percentEncoded(id))")
+      do {
+        let _ = try await session.account.send(.delete, "/assets/\(percentEncoded(id))")
+      } catch {
+        // The sealed copy stays in the person's Oxy files, unreadable without the conversation's keys.
+        alloAppLog.error("a sealed attachment that was not sent could not be deleted from Oxy: \(error.localizedDescription)")
+      }
     },
   )
   return alloAttachmentsFor(host, inFront: { session.accountId == account })
@@ -120,8 +128,13 @@ public final class AlloApp {
         let me = await session.account.user
         let handle = me?.username ?? ""
         let you = AlloChannelOwner(id: reader, name: (me.flatMap { accountDisplayName($0) }) ?? (handle.isEmpty ? reader : handle), handle: handle)
-        let payload = try? authPayload(await session.account.send(.get, "/accounts"))
-        return [you] + alloOperatedOwners(payload, reader: reader)
+        do {
+          let payload = try authPayload(await session.account.send(.get, "/accounts"))
+          return [you] + alloOperatedOwners(payload, reader: reader)
+        } catch {
+          alloAppLog.error("the accounts this person operates could not be read; a channel can only be theirs: \(error.localizedDescription)")
+          return [you]
+        }
       }
       // Who asked to follow a private channel: their Oxy profile, read as the reader (`GET /users/:id`).
       host.person = { id in
