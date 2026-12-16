@@ -83,7 +83,9 @@ dependencies = [
 name = "allo-engine"
 version = "0.1.0"
 dependencies = [
+ "akd",
  "akd_core",
+ "allo-engine",
  "allo-kt",
  "base64",
  "ed25519-dalek",

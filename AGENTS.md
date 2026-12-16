@@ -21,7 +21,7 @@ bun run build               # all packages
 bun run lint:fix            # Biome safe fixes
 bun run doctor:oxy          # Oxy dependency checks (also `i18n:check`)
 cd packages/frontend && bloom check && bloom test       # the app; `bloom dev web --port 8140` serves it
-cd packages/sdk/bloom && bloom check && bloom test      # AlloSDK's Bloom package (needs the engine's wasm: packages/engine/scripts/build-wasm.sh)
+cd packages/sdk/bloom && bloom check && bloom test      # AlloSDK's Bloom package (needs the engine's test wasm: packages/engine/scripts/build-wasm.sh --test-log)
 ```
 
 Backend tests need a local Postgres and nothing else; see

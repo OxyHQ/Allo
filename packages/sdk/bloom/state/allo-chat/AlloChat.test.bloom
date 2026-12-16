@@ -2,9 +2,12 @@ import AlloChat
 import AlloShare
 import MlsEngine
 
-/// `chat` with a test's fixed signing key (`AlloChat.fixedKey`, internal: no host can set it).
+/// `chat` with a test's fixed signing key (`AlloChat.fixedKey`, internal: no host can set it), running against the
+/// fixture's Key Transparency log (`AlloChat.testKtLog`; the tests' engine is built with `test-log`).
 func fixedChat(_ chat: AlloChat, _ key: (String, String)) -> AlloChat {
   chat.fixedKey = key
+  let log = fixture()["epoch"]
+  chat.testKtLog = (log?["vrfPublicKey"]?.string ?? "", log?["signingPublicKey"]?.string ?? "")
   return chat
 }
 
@@ -95,6 +98,10 @@ final class FakeAllo {
   var deliveries: [String: [JSONValue]] = [:]
   var seq = 0
   var later = false
+  /// `GET /v1/kt/audit` calls answered (a device catching up to a newer epoch).
+  var audits = 0
+  /// True: the audit answers carry another range's proof (a log that rewrote its past).
+  var tamperAudit = false
   /// Alice removed her Mention device: the log's third stage (`revokedEpoch`, `revokedLookup`).
   var revokedStage = false
   var removed: [String] = []
@@ -202,6 +209,26 @@ final class FakeAllo {
           return reply(200, source["revokedEpoch"] ?? JSONValue.null)
         }
         return reply(200, (self.later ? source["laterEpoch"] : source["epoch"]) ?? JSONValue.null)
+      }
+      if path == "/v1/kt/audit" {
+        self.audits += 1
+        let range = "\(request.query["from"] ?? "")-\(request.query["to"] ?? "")"
+        guard let answer = source["audit"]?[range]?.object else {
+          return fail(400, "validation_failed")
+        }
+        var found = answer
+        if self.tamperAudit {
+          let other = (source["audit"]?.object ?? [:]).keys.sorted().first { $0 != range } ?? range
+          found["proof"] = source["audit"]?[other]?["proof"] ?? JSONValue.null
+        }
+        return reply(200, jsonObject(found))
+      }
+      if path.hasPrefix("/v1/kt/history/") {
+        let account = path.replacingOccurrences(of: "/v1/kt/history/", with: "")
+        guard self.revokedStage, let found = source["revokedHistory"]?[account] else {
+          return fail(404, "not_found")
+        }
+        return reply(200, found)
       }
       let account = path.replacingOccurrences(of: "/v1/kt/lookup/", with: "")
       if self.hidden.contains(account) {
@@ -1043,10 +1070,53 @@ test("a removed device is taken out of its conversations by the elector, and wha
     "true true true",
     "sent",
     "a-allo,a-mention,b-allo",
-    "a-allo,b-allo 1",
+    // The elector's Remove is one commit (epoch 1 to 2): every device trusts the log from its start, so it acts on
+    // `instance_revoked` (before, a device that had not sent yet held no trusted epoch and the Remove never came).
+    "a-allo,b-allo 2",
     "sent",
     "before|after",
     "",
+  ])
+}
+
+@MainActor
+func ownHistory(tampered: Bool) async -> [String] {
+  let server = FakeAllo()
+  let allo = chat(server, "alice", "a-allo", store: "test.chat.history.allo.\(tampered)")
+  var out: [String] = ["\(await allo.start()) \(allo.ownDeviceHistory.count) \(server.audits)"]
+  // Alice adds a device and removes her Mention one: two epochs later the log's history still shows Mention's.
+  server.tamperAudit = tampered
+  server.revokedStage = true
+  await allo.checkOwnHistory()
+  var seen: [String] = []
+  for version in allo.ownDeviceHistory {
+    for device in version.devices {
+      if !seen.contains(device.id) {
+        seen.append(device.id)
+      }
+    }
+  }
+  let ever = seen.sorted().joined(",")
+  let newest = (allo.ownDeviceHistory.first?.devices.map { $0.id } ?? []).joined(",")
+  out.append("\(allo.ownDeviceHistory.count) \(server.audits) \(ever) \(newest)")
+  out.append(allo.ktProblem == none ? "verified" : "problem")
+  return out
+}
+
+test("the device checks its own account's history, reaching the newer epoch only through the log's append-only proof") {
+  // Started at the log's first stage (no history published to it yet); then two epochs later, audited from 2 to 4 in one call.
+  #expect(await ownHistory(tampered: false) == [
+    "true 0 0",
+    "3 1 a-allo,a-mention,a-new a-allo,a-new",
+    "verified",
+  ])
+}
+
+test("an audit that does not verify stops the device from trusting the newer epoch, and says so") {
+  #expect(await ownHistory(tampered: true) == [
+    "true 0 0",
+    "0 1  ",
+    "problem",
   ])
 }
 

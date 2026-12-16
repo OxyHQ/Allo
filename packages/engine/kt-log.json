@@ -1,0 +1,6 @@
+{
+  "about": "Allo's Key Transparency log: the two public keys every engine trusts (src/kt_log.rs). Derived from the log's seeds inside the production task by the kt-public-keys workflow, which also checks production serves them; never edited by hand.",
+  "source": "https://github.com/OxyHQ/Allo/actions/runs/49878732519",
+  "vrfPublicKey": "GTTtIlxOfcnX9Gtqv29peSVioPtUqf/Fe036pYk+NPw=",
+  "signingPublicKey": "xmpbFXKwvNUUvPeHU6ISFdxGSSK2ANsooX/h+k+D6PI="
+}

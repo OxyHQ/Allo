@@ -310,6 +310,9 @@ pub enum EngineError {
     /// by a non-admin or one that drops it, a non-admin sealing anything but a reaction; a commit bringing in an account the
     /// group does not admit, or changing a direct conversation's accounts. The group is untouched.
     Forbidden(String),
+    /// A Key Transparency answer at an epoch past the newest this engine trusts: verify the append-only proof from
+    /// `head` to `wanted` (`ktAudit`, the answer of `GET /v1/kt/audit?from=head&to=wanted`) and try again.
+    KtBehind { head: u64, wanted: u64 },
 }
 
 impl EngineError {
@@ -324,6 +327,7 @@ impl EngineError {
             EngineError::InvalidState(_) => "invalid_state",
             EngineError::Unverified(_) => "unverified",
             EngineError::Forbidden(_) => "forbidden",
+            EngineError::KtBehind { .. } => "kt_behind",
         }
     }
 }
@@ -343,6 +347,12 @@ impl std::fmt::Display for EngineError {
             EngineError::Decrypt(why) => write!(f, "{why}"),
             EngineError::InvalidState(why) => write!(f, "{why}"),
             EngineError::Forbidden(why) => write!(f, "channel: {why}"),
+            EngineError::KtBehind { head, wanted } => {
+                write!(
+                    f,
+                    "key transparency: epoch {wanted} is past the trusted {head}; audit from {head} first"
+                )
+            }
             EngineError::Unverified(accounts) => {
                 write!(
                     f,

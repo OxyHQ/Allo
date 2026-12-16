@@ -67,7 +67,8 @@ chats:
 - **State.** The engine's state, the verified device lists and the device's record of its chats are sealed under a
   storage key and kept in Bloom's `SecretVault` (`allo.<accountId>`), one web tab writing at a time. A state that no
   longer opens registers again with `replaces`, which revokes the device it was.
-- **Trust.** Before it encrypts to an account, it reads `GET /v1/kt/epoch` (the first epoch pins the log's keys) and the
+- **Trust.** Before it encrypts to an account, it reads `GET /v1/kt/epoch` (its keys must be Allo's, compiled into the engine; a newer epoch is
+  reached through `GET /v1/kt/audit`'s append-only proof) and the
   account's lookup proof (`GET /v1/kt/lookup/:account`); the engine keeps the device list only if the proof verifies.
 - **Conversations.** A 1:1 conversation is an MLS group with every verified device of both people, created when there
   is none (`POST /v1/conversations`) and joined by external commit from the stored GroupInfo when this device is not in

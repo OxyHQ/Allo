@@ -52,8 +52,13 @@ December 2026 lost web state silently became new devices, leaving ghosts beside 
 **The Key Transparency log is the root of trust.** Every registration and revocation is appended to
 `device_directory_updates` in the transaction that makes it; `allo-kt` (Meta's `akd`) publishes the queued changes as
 epochs whose root hash is signed by Allo's log key (`services/kt/`, the `ktPublisher` worker every 5 s, sooner after a
-device change). The engine pins the log's keys on the first epoch it trusts (`ktTrustEpoch`) and keeps an account's
-device list only from a lookup proof at a signed epoch (`ktAcceptLookup`), never rolled back. It encrypts only to
+device change). The engine trusts only Allo's log: its two public keys are compiled in from `packages/engine/kt-log.json`, which comes
+from the `kt-public-keys` workflow (derived from the seeds inside the production task, never read from the server). It
+trusts a newer epoch only through the append-only proof from the one it holds (`ktTrustEpoch` answers `kt_behind`, then
+`ktAudit`), refuses two roots for one epoch, and keeps an account's device list only from a lookup proof at an epoch it
+trusts (`ktAcceptLookup`), never rolled back. Every device checks its own account's history proof at start and on
+`kt.epoch` (`ktAcceptHistory`). Only a test build (`test-log`) can name another log (`ktUseLog`); every app's build
+script refuses such an artifact. It encrypts only to
 devices that list holds and admits a joiner only if the list holds it. Never seal to, add or admit a device on the
 server's word. Why: the server cannot give someone a reader without publishing it in the log.
 

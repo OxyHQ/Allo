@@ -83,3 +83,68 @@ pub fn verify_history(
     .map_err(|e| bad(&format!("the history proof does not verify ({e:?})")))?;
     Ok(results.into_iter().map(|r| (r.epoch, r.version, r.value.0)).collect())
 }
+
+/// Verifies the append-only (audit) proof over consecutive root hashes: `hashes[0]` at the proof's first epoch, each
+/// next one the epoch after, the last at its last. Every epoch in between only adds to the one before (`akd`'s auditor,
+/// run here with no parallelism and no runtime: the in-memory tree never waits).
+pub fn verify_audit(hashes: &[Vec<u8>], proof: &[u8]) -> Result<(), EngineError> {
+    use akd::append_only_zks::{AzksParallelismConfig, InsertMode};
+    use akd::storage::{manager::StorageManager, memory::AsyncInMemoryDatabase};
+    use akd::{AppendOnlyProof, Azks, AzksValue, Digest};
+    use akd_core::configuration::Configuration;
+
+    let decoded =
+        akd_core::proto::specs::types::AppendOnlyProof::parse_from_bytes(proof).map_err(|_| bad("audit proof"))?;
+    let proof = AppendOnlyProof::try_from(&decoded).map_err(|_| bad("audit proof"))?;
+    let digests = hashes.iter().map(|h| root(h)).collect::<Result<Vec<Digest>, _>>()?;
+    if proof.epochs.len() + 1 != digests.len() || proof.epochs.len() != proof.proofs.len() {
+        return Err(bad("the audit proof does not cover these epochs"));
+    }
+    async fn rebuilds(nodes: Vec<akd_core::AzksElement>, expected: Digest, latest: Option<u64>) -> Result<(), String> {
+        let manager = StorageManager::new_no_cache(AsyncInMemoryDatabase::new_with_remove_child_nodes_on_insertion());
+        let mut azks = Azks::new::<Config, _>(&manager).await.map_err(|e| format!("{e:?}"))?;
+        if let Some(epoch) = latest {
+            azks.latest_epoch = epoch;
+        }
+        azks.batch_insert_nodes::<Config, _>(&manager, nodes, InsertMode::Auditor, AzksParallelismConfig::disabled())
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        let computed: Digest = azks
+            .get_root_hash::<Config, _>(&manager)
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        if computed == expected {
+            Ok(())
+        } else {
+            Err("a root hash does not rebuild".into())
+        }
+    }
+    for (i, single) in proof.proofs.iter().enumerate() {
+        let end_epoch = proof.epochs[i] + 1;
+        block_on(rebuilds(single.unchanged_nodes.clone(), digests[i], None))
+            .map_err(|e| bad(&format!("the audit proof does not verify ({e})")))?;
+        let mut with_inserted = single.unchanged_nodes.clone();
+        with_inserted.extend(single.inserted.iter().map(|x| {
+            let mut y = *x;
+            y.value = AzksValue(Config::hash_leaf_with_commitment(x.value, end_epoch).0);
+            y
+        }));
+        block_on(rebuilds(with_inserted, digests[i + 1], Some(end_epoch - 1)))
+            .map_err(|e| bad(&format!("the audit proof does not verify ({e})")))?;
+    }
+    Ok(())
+}
+
+/// Runs a future that never waits on anything outside itself (the auditor's in-memory tree) to completion. It is never
+/// woken, so a future that did wait would stall: after a bound it is given up as an error instead.
+fn block_on<F: std::future::Future<Output = Result<(), String>>>(future: F) -> Result<(), String> {
+    let mut future = std::pin::pin!(future);
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    for _ in 0..1_000_000 {
+        if let std::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
+            return out;
+        }
+        std::hint::spin_loop();
+    }
+    Err("the audit never finished".into())
+}

@@ -91,11 +91,6 @@ jobs:
         run: |
           bloom check
           bloom test
-      - name: AlloSDK (check and test)
-        working-directory: Allo/packages/sdk/bloom
-        run: |
-          bloom check
-          bloom test
       - name: The probe app packs the engine for the web and Android
         working-directory: Allo/packages/engine/probe
         run: |
@@ -107,6 +102,16 @@ jobs:
           printf 'probe' > ../bloom/modules/AlloEngine/android/jniLibs/arm64-v8a/liballo_engine.so
           bloom build android --generate
           test -f .bloom/native/android/app/src/main/jniLibs/arm64-v8a/liballo_engine.so
+      # AlloSDK's tests run AlloChat against a real allo-kt's answers under test seeds (KtFixture.test.bloom), so they take
+      # the engine built with `test-log` (`ktUseLog`); every app's build refuses it. Last in this job, after the probe.
+      - name: The engine for the tests (test-log)
+        working-directory: Allo/packages/engine
+        run: ./scripts/build-wasm.sh --test-log
+      - name: AlloSDK (check and test)
+        working-directory: Allo/packages/sdk/bloom
+        run: |
+          bloom check
+          bloom test
 
   android:
     name: Android .so (three ABIs)

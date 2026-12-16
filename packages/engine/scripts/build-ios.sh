@@ -9,6 +9,11 @@ target="${CARGO_TARGET_DIR:-$here/target}"
 cd "$here"
 for triple in aarch64-apple-ios aarch64-apple-ios-sim; do
   cargo rustc --lib --release --target "$triple" --features capi --crate-type staticlib
+  # An app's engine trusts only Allo's Key Transparency log: a build that can take another (`test-log`) never ships.
+  if grep -q ktUseLog "$target/$triple/release/liballo_engine.a"; then
+    echo "liballo_engine.a ($triple) can take another Key Transparency log (test-log): refusing it" >&2
+    exit 1
+  fi
 done
 rm -rf ios-libs && mkdir -p ios-libs
 xcodebuild -create-xcframework \

@@ -25,16 +25,16 @@
 //! | `epoch` / `ownLeafIndex` / `isActive` | `groupId` | number / number / bool |
 //! | `groups` | | `[base64]` |
 //! | `exportState` | | base64 |
-//! | `ktVerifyEpoch` | `signingPublicKey`, `epoch`, `rootHash`, `signature` | `true` |
-//! | `ktVerifyLookup` | `vrfPublicKey`, `epoch`, `rootHash`, `account`, `proof` | `{version, devices}` |
-//! | `ktVerifyHistory` | the same | `[{epoch, version, devices}]` |
 //! | `prepareDevice` | | `{signingPublicKey, transferPublicKey}`: the device's keys before `POST /v1/devices` names it |
 //! | `transferKey` | | the X25519 transfer public key (base64) |
 //! | `signRequest` | `method`, `target` (path and query), `timestampMs`, optional `body` (the exact text) | the three `X-Allo-*` headers |
 //! | `signSocket` | `timestampMs` | `{instanceId, timestamp, signature}` (`SocketAuth`) |
 //! | `keyPackageUpload` | `count` (1 to 50) | the body of `PUT /v1/key-packages` |
-//! | `ktTrustEpoch` | the answer of `GET /v1/kt/epoch` | the newest trusted epoch (the first pins the log's keys) |
+//! | `ktTrustEpoch` | the answer of `GET /v1/kt/epoch` | the newest trusted epoch; its keys must be Allo's (`kt-log.json`); a newer epoch is `kt_behind` until audited |
+//! | `ktAudit` | the answer of `GET /v1/kt/audit?from=<head>&to=…` (`proof`, `epochs`) | the newest trusted epoch, moved along the append-only proof |
 //! | `ktAcceptLookup` | `account` and the answer of `GET /v1/kt/lookup/:account` | `{list: {epoch, version, devices}, change: {first, added, removed}}` |
+//! | `ktAcceptHistory` | `account` and the answer of `GET /v1/kt/history/:account` | `[{epoch, version, devices}]`, newest first: every version of the list (self-monitoring) |
+//! | `ktUseLog` | `vrfPublicKey`, `signingPublicKey` | `null`; tests only (built with `test-log`): run against a test's own log |
 //! | `verifiedDevices` | `account` | `{epoch, version, devices}` or `null` |
 //! | `prepareDirect` | `peer`, `claimed` (the claim's `keyPackages`), optional `conversationKey`, `commitKey` | `{groupId, request, groupInfo, refused}` |
 //! | `joinGroup` | `groupInfo` (base64), optional `key` | `{groupId, event}` |
@@ -54,6 +54,7 @@
 //! | `fileOpen` | `key`, `index`, `last`, `ciphertext` (one sealed chunk) | the chunk's plaintext (base64), or `decrypt` |
 //!
 //! `unverified` errors carry `accounts`: the accounts whose devices to look up in Key Transparency before trying again.
+//! `kt_behind` errors carry `head` and `wanted`: audit from `head` to `wanted` (`ktAudit`) and try again.
 //!
 //! A new engine with a saved state is [`Session::from_state`] (the hosts' `importState`).
 
@@ -121,16 +122,6 @@ fn strings(req: &Map<String, Value>, name: &str) -> Result<Vec<String>, EngineEr
                 .ok_or_else(|| bad(&format!("`{name}` holds a value that is not a string")))
         })
         .collect()
-}
-
-/// A directory value: the account's device list as `allo-kt` writes it (a JSON array).
-fn device_list(value: &[u8]) -> Result<Value, EngineError> {
-    match serde_json::from_slice::<Value>(value) {
-        Ok(Value::Array(items)) => Ok(Value::Array(items)),
-        _ => Err(EngineError::Decrypt(
-            "key transparency: the device list is not a JSON array".into(),
-        )),
-    }
 }
 
 fn number(req: &Map<String, Value>, name: &str) -> Result<u64, EngineError> {
@@ -210,6 +201,11 @@ impl Session {
             Err(EngineError::Unverified(accounts)) => {
                 let e = EngineError::Unverified(accounts.clone());
                 json!({ "error": { "code": e.code(), "message": e.to_string(), "accounts": accounts } }).to_string()
+            }
+            Err(EngineError::KtBehind { head, wanted }) => {
+                let e = EngineError::KtBehind { head, wanted };
+                json!({ "error": { "code": e.code(), "message": e.to_string(), "head": head, "wanted": wanted } })
+                    .to_string()
             }
             Err(e) => json!({ "error": { "code": e.code(), "message": e.to_string() } }).to_string(),
         }
@@ -359,48 +355,6 @@ impl Session {
                 *e = Engine::import_sealed(&bytes(req, "storageKey")?, &bytes(req, "sealed")?)?;
                 Ok(Value::Null)
             }
-            "ktVerifyEpoch" => {
-                let epoch = field(req, "epoch")?
-                    .as_u64()
-                    .ok_or_else(|| bad("`epoch` is not a number"))?;
-                crate::kt::verify_epoch(
-                    &bytes(req, "signingPublicKey")?,
-                    epoch,
-                    &bytes(req, "rootHash")?,
-                    &bytes(req, "signature")?,
-                )?;
-                Ok(json!(true))
-            }
-            "ktVerifyLookup" => {
-                let epoch = field(req, "epoch")?
-                    .as_u64()
-                    .ok_or_else(|| bad("`epoch` is not a number"))?;
-                let (value, version) = crate::kt::verify_lookup(
-                    &bytes(req, "vrfPublicKey")?,
-                    epoch,
-                    &bytes(req, "rootHash")?,
-                    text(req, "account")?,
-                    &bytes(req, "proof")?,
-                )?;
-                Ok(json!({ "version": version, "devices": device_list(&value)? }))
-            }
-            "ktVerifyHistory" => {
-                let epoch = field(req, "epoch")?
-                    .as_u64()
-                    .ok_or_else(|| bad("`epoch` is not a number"))?;
-                let versions = crate::kt::verify_history(
-                    &bytes(req, "vrfPublicKey")?,
-                    epoch,
-                    &bytes(req, "rootHash")?,
-                    text(req, "account")?,
-                    &bytes(req, "proof")?,
-                )?;
-                let mut out = Vec::with_capacity(versions.len());
-                for (epoch, version, value) in versions {
-                    out.push(json!({ "epoch": epoch, "version": version, "devices": device_list(&value)? }));
-                }
-                Ok(Value::Array(out))
-            }
             "prepareDevice" => {
                 let (sign, transfer) = e.prepare_device()?;
                 Ok(json!({ "signingPublicKey": B64.encode(sign), "transferPublicKey": B64.encode(transfer) }))
@@ -427,6 +381,35 @@ impl Session {
                     &bytes(req, "signature")?,
                 )?;
                 Ok(json!(head))
+            }
+            "ktAudit" => {
+                let epochs = match req.get("epochs") {
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .map(|v| {
+                            let o = v.as_object().ok_or_else(|| bad("`epochs` holds signed epochs"))?;
+                            Ok((number(o, "epoch")?, bytes(o, "rootHash")?, bytes(o, "signature")?))
+                        })
+                        .collect::<Result<Vec<_>, EngineError>>()?,
+                    _ => return Err(bad("`epochs` is a list")),
+                };
+                Ok(json!(e.directory.audit(&epochs, &bytes(req, "proof")?)?))
+            }
+            "ktAcceptHistory" => {
+                let versions = e.directory.accept_history(
+                    text(req, "account")?,
+                    number(req, "epoch")?,
+                    &bytes(req, "rootHash")?,
+                    &bytes(req, "signature")?,
+                    &bytes(req, "proof")?,
+                )?;
+                Ok(Value::Array(versions.iter().map(Directory::list_json).collect()))
+            }
+            #[cfg(feature = "test-log")]
+            "ktUseLog" => {
+                e.directory
+                    .use_log(&bytes(req, "vrfPublicKey")?, &bytes(req, "signingPublicKey")?)?;
+                Ok(Value::Null)
             }
             "ktAcceptLookup" => {
                 let (list, change) = e.directory.accept_lookup(
