@@ -27,6 +27,8 @@
 //! | `exportState` | | base64: the state in the clear; tests and the bench only (built with `cleartext-state`) |
 //! | `prepareDevice` | | `{signingPublicKey, transferPublicKey}`: the device's keys before `POST /v1/devices` names it |
 //! | `transferKey` | | the X25519 transfer public key (base64) |
+//! | `historySeal` | `instanceId`, `text` | base64: `text` sealed (HPKE) to that device's transfer key, which this account's verified list holds; another account's device or this one is `forbidden` |
+//! | `historyOpen` | `sealed` | the text another device of this account sealed to this one, or `decrypt` |
 //! | `signRequest` | `method`, `target` (path and query), `timestampMs`, optional `body` (the exact text) | the three `X-Allo-*` headers |
 //! | `signSocket` | `timestampMs` | `{instanceId, timestamp, signature}` (`SocketAuth`) |
 //! | `keyPackageUpload` | `count` (1 to 50) | the body of `PUT /v1/key-packages` |
@@ -362,6 +364,15 @@ impl Session {
                 Ok(json!({ "signingPublicKey": B64.encode(sign), "transferPublicKey": B64.encode(transfer) }))
             }
             "transferKey" => Ok(b64(&e.transfer_public_key()?)),
+            "historySeal" => Ok(b64(
+                &e.history_seal(text(req, "instanceId")?, text(req, "text")?.as_bytes())?
+            )),
+            "historyOpen" => {
+                let opened = e.history_open(&bytes(req, "sealed")?)?;
+                Ok(Value::String(
+                    String::from_utf8(opened).map_err(|_| bad("history is UTF-8 text"))?,
+                ))
+            }
             "signRequest" => {
                 let body = req.get("body").and_then(Value::as_str).unwrap_or("");
                 messaging::sign_request(

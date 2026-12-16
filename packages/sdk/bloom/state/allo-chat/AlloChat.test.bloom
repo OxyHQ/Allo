@@ -102,6 +102,8 @@ final class FakeAllo {
   var audits = 0
   /// True: the audit answers carry another range's proof (a log that rewrote its past).
   var tamperAudit = false
+  /// App messages delivered to one device only (`to`).
+  var targeted = 0
   /// Devices that never get the commits posted while they are listed (a delivery lost).
   var dropCommitsTo: [String] = []
   /// Alice removed her Mention device: the log's third stage (`revokedEpoch`, `revokedLookup`).
@@ -485,6 +487,13 @@ final class FakeAllo {
           for to in (request.body?["commit"]?["welcome"]?["recipients"]?.array ?? []).compactMap({ $0.string }) {
             self.deliver(to, conversation, "mls_welcome", me, welcome)
           }
+        } else if let target = request.body?["to"]?.string {
+          // An app message for one device (`to`): another active leaf of the sender's own account, and only it.
+          if conversation.leaves[target] != account || target == me {
+            return fail(403, "forbidden")
+          }
+          self.deliver(target, conversation, kind, me, payload)
+          self.targeted += 1
         } else {
           for to in others {
             self.deliver(to, conversation, kind, me, payload)
@@ -1197,13 +1206,49 @@ func newDeviceJoinsAll() async -> [String] {
   return out
 }
 
-test("a new device of the account joins every chat of it at its first start, and reads what comes after") {
+@MainActor
+func historyOnNewDevice() async -> [String] {
+  let server = FakeAllo()
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.history.mention")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.history.bob")
+  var out: [String] = ["\(await mention.start()) \(await bob.start())"]
+  out.append(outcomeName(await mention.send("uno", to: "bob")))
+  await bob.sync()
+  out.append(outcomeName(await bob.reply("dos", in: server.conversations[0].id)))
+  await mention.sync()
+  let conversation = server.conversations[0]
+  // Alice's new device joins; her Mention device (the account's elector in the group) sends it what came before, to it alone.
+  server.later = true
+  let fresh = chat(server, "alice", "a-new", store: "test.chat.history.new")
+  out.append("\(await fresh.start())")
+  await mention.sync()
+  await bob.sync()
+  await fresh.sync()
+  // The fake server stamps every event with the same time, so the order within it is not what is checked.
+  out.append("\(server.targeted) \(fresh.thread(conversation.id).map { $0.text }.sorted().joined("|"))")
+  out.append(bob.thread(conversation.id).map { $0.text }.joined("|"))
+  return out
+}
+
+test("a new device gets the chat's history from the account's other device, sealed to it alone, with no prompt") {
+  #expect(await historyOnNewDevice() == [
+    "true true",
+    "sent",
+    "sent",
+    "true",
+    "1 dos|uno",
+    "uno|dos",
+  ])
+}
+
+test("a new device of the account joins every chat of it at its first start, gets what came before and reads what comes after") {
   #expect(await newDeviceJoinsAll() == [
     "true true",
     "sent",
     "true a-mention,a-new,b-allo",
     "sent",
-    "after",
+    // What came before arrives as history from the Mention device; what came after, as itself.
+    "before|after",
     "before|after",
   ])
 }

@@ -38,6 +38,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
@@ -45,7 +46,7 @@ use openmls_rust_crypto::OpenMlsRustCrypto;
 use openmls_traits::crypto::OpenMlsCrypto;
 use openmls_traits::random::OpenMlsRand;
 use openmls_traits::signatures::Signer;
-use openmls_traits::types::{AeadType, HashType, HpkeAeadType, HpkeConfig, HpkeKdfType, HpkeKemType};
+use openmls_traits::types::{AeadType, HashType, HpkeAeadType, HpkeCiphertext, HpkeConfig, HpkeKdfType, HpkeKemType};
 
 use crate::directory::Directory;
 
@@ -479,6 +480,9 @@ struct Identity {
     signer: SignatureKeyPair,
 }
 
+/// The HPKE `info` of history sealed to a transfer key.
+const HISTORY_INFO: &[u8] = b"allo-history-v1";
+
 /// The X25519 transfer key's HPKE configuration (history, ADR 0003 section 4).
 const TRANSFER_HPKE: HpkeConfig = HpkeConfig(
     HpkeKemType::DhKem25519,
@@ -609,6 +613,71 @@ impl Engine {
         self.transfer_public(seed)
     }
 
+    /// History for a new device of this account (ADR 0003, 4): `data` sealed (HPKE, base mode) to the transfer key the
+    /// verified Key Transparency list of this engine's own account holds for `instance`, bound to it (`account:instance` as
+    /// the associated data). Refused for another account's device, for this device, and for a device the list does not
+    /// hold. Out: the KEM output's length (2 bytes, big-endian), the KEM output, the ciphertext.
+    pub fn history_seal(&self, instance: &str, data: &[u8]) -> Result<Vec<u8>, EngineError> {
+        let me = self.me()?;
+        if instance == me.instance_id {
+            return Err(EngineError::Forbidden(
+                "history goes to another device of this account".into(),
+            ));
+        }
+        let key = self
+            .directory
+            .list(&me.account_id)
+            .and_then(|l| l.devices.iter().find(|d| d.id == instance))
+            .map(|d| d.transfer.clone())
+            .ok_or_else(|| EngineError::Unverified(vec![me.account_id.clone()]))?;
+        let key = B64
+            .decode(key)
+            .map_err(|_| EngineError::Decrypt("a transfer key is not base64".into()))?;
+        let aad = format!("{}:{}", me.account_id, instance);
+        let sealed = self
+            .provider
+            .crypto()
+            .hpke_seal(TRANSFER_HPKE, &key, HISTORY_INFO, aad.as_bytes(), data)
+            .map_err(invalid("history seal"))?;
+        let kem = sealed.kem_output.as_slice();
+        let mut out = Vec::with_capacity(2 + kem.len() + sealed.ciphertext.as_slice().len());
+        out.extend_from_slice(&(kem.len() as u16).to_be_bytes());
+        out.extend_from_slice(kem);
+        out.extend_from_slice(sealed.ciphertext.as_slice());
+        Ok(out)
+    }
+
+    /// Opens history another device of this account sealed to this device's transfer key ([`Engine::history_seal`]).
+    pub fn history_open(&self, sealed: &[u8]) -> Result<Vec<u8>, EngineError> {
+        let me = self.me()?;
+        let seed = self
+            .transfer_seed
+            .as_ref()
+            .ok_or_else(|| EngineError::InvalidState("no transfer key".into()))?;
+        let bad = || EngineError::Decrypt("history that does not open".into());
+        if sealed.len() < 2 {
+            return Err(bad());
+        }
+        let n = u16::from_be_bytes([sealed[0], sealed[1]]) as usize;
+        if sealed.len() < 2 + n {
+            return Err(bad());
+        }
+        let input = HpkeCiphertext {
+            kem_output: sealed[2..2 + n].to_vec().into(),
+            ciphertext: sealed[2 + n..].to_vec().into(),
+        };
+        let pair = self
+            .provider
+            .crypto()
+            .derive_hpke_keypair(TRANSFER_HPKE, seed)
+            .map_err(invalid("transfer key"))?;
+        let aad = format!("{}:{}", me.account_id, me.instance_id);
+        self.provider
+            .crypto()
+            .hpke_open(TRANSFER_HPKE, &input, &pair.private, HISTORY_INFO, aad.as_bytes())
+            .map_err(|_| bad())
+    }
+
     /// `n` random bytes from the crypto provider.
     pub fn random(&self, n: usize) -> Result<Vec<u8>, EngineError> {
         self.provider.rand().random_vec(n).map_err(invalid("random"))
@@ -645,9 +714,14 @@ impl Engine {
                 if private.len() != 32 || public.len() != 32 {
                     return Err(EngineError::InvalidState("an Ed25519 key is 32 bytes".into()));
                 }
+                // A given key (a test's fixed device): its transfer key follows from it too, so a test's Key Transparency
+                // answers, made ahead, can list it.
+                let mut material = b"allo-transfer-seed-v1".to_vec();
+                material.extend_from_slice(&private);
+                let seed = self.sha256(&material)?;
                 (
                     SignatureKeyPair::from_raw(SignatureScheme::ED25519, private, public),
-                    self.random(32)?,
+                    seed,
                 )
             }
             None => match self.prepared.take() {

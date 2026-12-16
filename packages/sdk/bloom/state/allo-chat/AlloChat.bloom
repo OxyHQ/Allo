@@ -49,6 +49,10 @@ public let ALLO_KEY_PACKAGE_LOW = 8
 /// Messages kept per conversation on this device.
 public let ALLO_MESSAGES_KEPT = 200
 
+/// The most bytes of messages (JSON) one history part carries: sealed, then sealed again in MLS and base64, it stays well
+/// under the server's 1 MiB event payload.
+let ALLO_HISTORY_CHUNK = 256 * 1024
+
 /// What the host gives: the account, where Allo's API is, the session as functions, and what this device is called.
 public struct AlloChatHost {
   public let accountId: String
@@ -386,6 +390,11 @@ struct AlloChatRecord: Codable, Equatable {
   /// Each conversation's receive queue: deliveries read from the stream that wait for an epoch this device has not reached
   /// (a commit not read yet), kept sealed with the state, in order. One conversation waiting never holds up another.
   var waiting: [AlloWaiting] = []
+}
+
+/// One part of a conversation's history for a new device of the account, newest first (sealed to that device).
+struct AlloHistoryPart: Codable, Equatable {
+  let messages: [AlloMessage]
 }
 
 /// What reading one delivery came to (`AlloChat.receive`).
@@ -2214,7 +2223,7 @@ public final class AlloChat {
 
   /// One delivery: `read` (opened, or skipped for good), `waits` (from an epoch this device has not reached: its commit
   /// comes first), or `broken` (a commit this device could not apply: its group state no longer follows; it resyncs).
-  func receive(_ delivery: JSONValue) async -> AlloReceived {
+  func receive(_ delivery: JSONValue, retried: Bool = false) async -> AlloReceived {
     guard let engine = self.engine else {
       return AlloReceived.waits
     }
@@ -2256,9 +2265,20 @@ public final class AlloChat {
           if message["t"]?.string == "reaction" {
             self.rememberReaction(conversationId, message, from: sender)
           }
+          if message["t"]?.string == "history", sender == self.host.accountId, message["to"]?.string == self.deviceId {
+            await self.importHistory(conversationId, sealed: message["sealed"]?.string ?? "")
+          }
           if let attachment = alloAttachmentOf(message) {
             let at = Date.parse(iso8601: event["createdAt"]?.string ?? "")?.millisecondsSince1970 ?? Date.now.millisecondsSince1970
             self.remember(AlloMessage(id: event["id"]?.string ?? "", conversationId: conversationId, sender: sender, text: alloAttachmentCaption(message), at: at, attachment: attachment), unread: sender != self.host.accountId)
+          }
+        }
+      }
+      if opened.kind == "commit", let held = conversation, held.channelId.isEmpty {
+        // Another device of this account came into the chat: its elector sends it what came before (ADR 0003, 4).
+        for leaf in opened.added ?? [] {
+          if leaf.accountId == self.host.accountId && leaf.instanceId != (self.deviceId ?? "") {
+            await self.sendHistory(held, to: leaf.instanceId)
           }
         }
       }
@@ -2316,7 +2336,10 @@ public final class AlloChat {
         let sender = event["senderAccountId"]?.string ?? ""
         if !sender.isEmpty {
           let _ = try? await self.lookUp(sender)
-          let _ = try? await engine.open(conversation?.groupId, event: event)
+        }
+        // Read again, the whole way (its membership changes, a new device of this account to send history to), once.
+        if !retried {
+          return await self.receive(delivery, retried: true)
         }
       }
       return AlloReceived.read
@@ -2346,6 +2369,83 @@ public final class AlloChat {
       } catch {
         self.log.warning("\(id) was not joined yet: \(error.localizedDescription)")
       }
+    }
+  }
+
+  // MARK: History on a new device (ADR 0003, 4)
+
+  /// Sends `conversation`'s messages this device holds to `instance`, a new device of this account that just joined it:
+  /// newest first, in chunks, each sealed to the instance's verified transfer key inside an MLS message that the server
+  /// delivers to that instance alone (`to`). Only the account's elector in the group sends (its lowest leaf other than the
+  /// new one), so the history goes once. Best effort: a failure is logged, and the new device still reads from its join on.
+  func sendHistory(_ conversation: AlloConversation, to instance: String) async {
+    guard let engine = self.engine, let me = self.deviceId else {
+      return
+    }
+    do {
+      let own = (try await engine.members(conversation.groupId)).filter { $0.accountId == self.host.accountId && $0.instanceId != instance }
+      let elector = own.min { $0.leafIndex < $1.leafIndex }
+      if elector?.instanceId != me {
+        return
+      }
+      let held = self.record.messages.filter { $0.conversationId == conversation.id && !$0.pending }.reversed()
+      var chunk: [AlloMessage] = []
+      var size = 0
+      var chunks: [[AlloMessage]] = []
+      for message in held {
+        let length = JSON.encode(AlloMessage.self, message).count
+        if !chunk.isEmpty && size + length > ALLO_HISTORY_CHUNK {
+          chunks.append(chunk)
+          chunk = []
+          size = 0
+        }
+        chunk.append(message)
+        size += length
+      }
+      if !chunk.isEmpty {
+        chunks.append(chunk)
+      }
+      for part in chunks {
+        let text = JSON.encode(AlloHistoryPart.self, AlloHistoryPart(messages: part))
+        var sealed = ""
+        do {
+          sealed = try await engine.historySeal(instanceId: instance, text: text)
+        } catch let failure as MlsEngineError {
+          if failure.code != "unverified" {
+            throw failure
+          }
+          let _ = try await self.lookUp(self.host.accountId)
+          sealed = try await engine.historySeal(instanceId: instance, text: text)
+        }
+        let body = jsonObject(["t": String.encode("history"), "to": String.encode(instance), "sealed": String.encode(sealed)])
+        var event = (try await engine.seal(conversation.groupId, text: JSON.stringify(body))).object ?? [:]
+        event["to"] = String.encode(instance)
+        try await self.save()
+        let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversation.id))/events", body: jsonObject(event))
+      }
+      self.log.info("\(conversation.id): history sent to a new device of this account (\(chunks.count) parts)")
+    } catch {
+      self.log.warning("\(conversation.id): the history for a new device was not sent: \(error.localizedDescription)")
+    }
+  }
+
+  /// Takes history another device of this account sealed to this one: each message once (by its event id), in time order.
+  func importHistory(_ conversationId: String, sealed: String) async {
+    guard let engine = self.engine else {
+      return
+    }
+    do {
+      let text = try await engine.historyOpen(sealed)
+      let messages = (try JSON.decode(AlloHistoryPart.self, from: text)).messages
+      for message in messages.reversed() {
+        if message.conversationId == conversationId {
+          self.remember(message, unread: false)
+        }
+      }
+      self.record.messages = self.record.messages.sorted { $0.at < $1.at }
+      self.publish()
+    } catch {
+      self.log.warning("\(conversationId): history from another device did not open: \(error.localizedDescription)")
     }
   }
 
