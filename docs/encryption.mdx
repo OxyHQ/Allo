@@ -33,9 +33,11 @@ published in the log like any other.
 
 **Key Transparency.** Each account's device list (each device's id, app, platform, signing key and transfer key) is a
 versioned value in an auditable key directory, `allo-kt` (Meta's `akd`, the design WhatsApp runs). Every registration
-and revocation is published in an epoch whose root hash is signed by Allo's log key. The engine pins the log's keys on
-the first epoch it trusts and accepts an account's device list only from a lookup proof at a signed epoch, never rolled
-back. It encrypts only to devices that list holds, so the server cannot add a reader to anyone's conversation without
+and revocation is published in an epoch whose root hash is signed by Allo's log key. The engine trusts only Allo's log, whose
+two public keys are compiled into it (`kt-log.json`, derived from the log's seeds out of band, never taken from the
+server); it moves to a newer epoch only through the log's append-only proof from the one it trusts, refuses two roots for
+one epoch, accepts an account's device list only from a lookup proof at an epoch it trusts, never rolled back, and checks
+its own account's history at every start and epoch. It encrypts only to devices that list holds, so the server cannot add a reader to anyone's conversation without
 publishing that device in the log.
 
 **Who gets into a group.** The members decide, not the server. A 1:1 conversation is a group of every verified device

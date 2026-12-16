@@ -846,3 +846,19 @@ Mention can only send in place once it is a device that encrypts, so the milesto
   its Welcome) before it seals (`AlloChat.bringBack`).
 - `reply(_:in:)` seals into the conversation it names, never another one with the same person.
 
+
+### 2026-12-16: the log is compiled in, audited and self-monitored
+
+- **The log's keys are Allo's, compiled in** (`packages/engine/kt-log.json`): an engine refuses any other log from its
+  very first answer, so no server can hand a new device its own log. The keys come out of band: the `kt-public-keys`
+  workflow runs `allo-kt keys` as a one-shot of the live task (the seeds never leave it) and checks that production
+  serves the same keys at `GET /public/kt/epoch`. Only a test build (`test-log`) can name another log; the build scripts
+  refuse to ship one.
+- **Append-only, verified on the device**: the engine keeps the root of the newest epoch it trusts and reaches a newer one
+  only through the append-only proof (`GET /v1/kt/audit`, which now returns every signed root it chains); two roots for
+  one epoch are a split view and refused.
+- **Self-monitoring wired**: every device verifies its own account's history proof at start and on `kt.epoch`
+  (`AlloChat.ownDeviceHistory`, `ktProblem`). A side effect: every device now trusts an epoch from its start, so a device
+  that had not sent anything yet also commits a removed device's Remove when it is the elector.
+- **The server**: production refuses to boot without the log's keys or with an `allo-kt` that does not rebuild its roots,
+  and `allo-kt` is supervised (#452, #453).

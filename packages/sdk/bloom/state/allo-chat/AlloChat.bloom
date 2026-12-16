@@ -16,7 +16,9 @@
 //   with that key. One tab of a web origin changes them at a time (`withExclusiveLock`), reading first what another tab
 //   saved. A state that no longer opens is logged and registers again in place of the device it was (`replaces`), never
 //   beside it.
-// - **Trust**: every device it encrypts to is checked against Key Transparency first (`GET /v1/kt/epoch`, then the
+// - **Trust**: Allo's log only (its keys are compiled into the engine), newer epochs only through its append-only proof, and
+//   this account's own history checked at every start and epoch. Every device it encrypts to is checked against Key
+//   Transparency first (`GET /v1/kt/epoch`, then the
 //   lookup proof of each account), never the server's word. Nothing about devices is said in the chats: the account's
 //   devices are a list in the host's settings (`devices()`, `removeDevice`; `AlloDevicesList`).
 // - **Sending**: a 1:1 conversation with every verified device of both people, created when there is none, joined by
@@ -38,6 +40,9 @@ import MlsEngine
 
 /// Allo's API in production.
 public let ALLO_API_URL = "https://api.allo.you"
+
+/// The most epochs one `GET /v1/kt/audit` spans (the server's `KT_AUDIT_MAX_EPOCHS`): a device further behind asks again.
+let KT_AUDIT_STEP = 1000
 /// Key packages kept on the server for this device; topped up below the low mark.
 public let ALLO_KEY_PACKAGE_TARGET = 20
 public let ALLO_KEY_PACKAGE_LOW = 8
@@ -454,6 +459,12 @@ public final class AlloChat {
   public private(set) var messages: [AlloMessage] = []
   /// This device's id once registered.
   public private(set) var deviceId: String? = none
+  /// Every version of this account's device list the log holds, newest first, as this device last verified it (its own
+  /// history proof, at every start and whenever the log moves: ADR 0003, 3.2). Empty before the first check.
+  public private(set) var ownDeviceHistory: [MlsVerifiedList] = []
+  /// Why the last check of the log failed (a proof that does not verify, a split view, another log), or none. A failure
+  /// is logged as an error; the device stops trusting what it could not verify.
+  public private(set) var ktProblem: String? = none
 
   @ObservationIgnored let host: AlloChatHost
   @ObservationIgnored let transport: AlloTransport
@@ -462,6 +473,9 @@ public final class AlloChat {
   /// A test's fixed signing key (base64 secret, public), so its Key Transparency answers can be made ahead. Set by the
   /// module's tests before `start()`; internal, so no host can pin a device's key.
   @ObservationIgnored var fixedKey: (String, String)? = none
+  /// A test's Key Transparency log (VRF public key, log public key): the module's tests run against a real `allo-kt` under
+  /// test seeds. Internal, and only an engine built with `test-log` takes it: an app's engine trusts Allo's log alone.
+  @ObservationIgnored var testKtLog: (String, String)? = none
   @ObservationIgnored var engine: MlsEngine? = none
   @ObservationIgnored var storageKey: String = ""
   @ObservationIgnored var record = AlloChatRecord()
@@ -566,6 +580,7 @@ public final class AlloChat {
       }
       await self.topUpNow()
       self.phase = AlloChatPhase.ready
+      await self.checkOwnHistoryNow()
       await self.syncNow()
       await self.refreshRequestsNow()
       await self.deliverPendingNow()
@@ -827,11 +842,11 @@ public final class AlloChat {
   }
 
   /// An Oxy-session request (the Key Transparency reads, a device's removal, the chat settings): no device needed.
-  func plain(_ method: String, _ path: String, body: JSONValue? = none) async throws -> JSONValue {
+  func plain(_ method: String, _ path: String, query: [String: String] = [:], body: JSONValue? = none) async throws -> JSONValue {
     guard let bearer = await self.host.authorization() else {
       throw AlloStepError(code: "signed_out")
     }
-    return try self.answer(await self.transport.send(AlloRequest(method: method, path: path, query: [:], headers: ["authorization": bearer], body: body)))
+    return try self.answer(await self.transport.send(AlloRequest(method: method, path: path, query: query, headers: ["authorization": bearer], body: body)))
   }
 
   /// This device was removed (from another device, or the Oxy session): its keys and chats go, and the next start
@@ -921,12 +936,49 @@ public final class AlloChat {
 
   // MARK: Trust
 
-  /// The log's newest signed epoch, trusted (the first one pins the log's keys).
+  /// The log's newest signed epoch, trusted. Its keys must be Allo's, compiled into the engine; an epoch past the one this
+  /// device trusts is reached only through the log's append-only proof (`auditLog`).
   func trustEpoch() async throws {
     guard let engine = self.engine else {
       throw AlloStepError(code: "not_started")
     }
-    self.trustedEpoch = try await engine.ktTrustEpoch(try await self.plain("GET", "/v1/kt/epoch"))
+    if let log = self.testKtLog {
+      try await engine.ktUseLog(vrfPublicKey: log.0, signingPublicKey: log.1)
+    }
+    let answer = try await self.plain("GET", "/v1/kt/epoch")
+    do {
+      self.trustedEpoch = try await engine.ktTrustEpoch(answer)
+    } catch let failure as MlsEngineError {
+      try await self.auditAfter(failure)
+      self.trustedEpoch = try await engine.ktTrustEpoch(answer)
+    }
+  }
+
+  /// After an engine call failed: when it was `kt_behind`, audits the log up to the epoch it needs (the caller then tries
+  /// once more); any other failure is thrown again.
+  func auditAfter(_ failure: MlsEngineError) async throws {
+    if failure.code != "kt_behind" {
+      throw failure
+    }
+    try await self.auditLog(failure.head, failure.wanted)
+  }
+
+  /// Moves the trusted epoch from `from` to `to` along the log's append-only proofs (`GET /v1/kt/audit`, at most
+  /// `KT_AUDIT_STEP` epochs a call); a proof that does not verify throws (`decrypt`), and nothing newer is trusted.
+  func auditLog(_ from: Int, _ to: Int) async throws {
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    var head = from
+    while head < to {
+      let step = min(to, head + KT_AUDIT_STEP)
+      let answer = try await self.plain("GET", "/v1/kt/audit", query: ["from": "\(head)", "to": "\(step)"])
+      let reached = try await engine.ktAudit(answer)
+      if reached <= head {
+        throw AlloStepError(code: "kt_audit_stalled")
+      }
+      head = reached
+    }
   }
 
   /// `account`'s device list, verified: none when the log lists no device for it.
@@ -936,12 +988,61 @@ public final class AlloChat {
     }
     do {
       let answer = try await self.plain("GET", "/v1/kt/lookup/\(percentEncoded(account))")
-      return try await engine.ktAcceptLookup(account: account, answer)
+      do {
+        return try await engine.ktAcceptLookup(account: account, answer)
+      } catch let failure as MlsEngineError {
+        try await self.auditAfter(failure)
+        return try await engine.ktAcceptLookup(account: account, answer)
+      }
     } catch let failure as AlloStepError {
       if failure.code == "not_found" || failure.code == "status_404" {
         return none
       }
       throw failure
+    }
+  }
+
+  /// Self-monitoring (ADR 0003, 3.2): this account's history proof, verified, at every start and whenever the log moves
+  /// (`kt.epoch`). Every device the account ever had shows in `ownDeviceHistory`, a device added and removed between two
+  /// checks included; a proof that fails sets `ktProblem` and is logged. A log that lists no device for this account yet
+  /// (just registered, its epoch not published) is not a failure.
+  public func checkOwnHistory() async {
+    await self.alone("check this account's device history") { await self.checkOwnHistoryNow() }
+  }
+
+  func checkOwnHistoryNow() async {
+    guard let engine = self.engine else {
+      return
+    }
+    let account = self.host.accountId
+    do {
+      try await self.trustEpoch()
+      let answer = try await self.plain("GET", "/v1/kt/history/\(percentEncoded(account))")
+      var versions: [MlsVerifiedList] = []
+      do {
+        versions = try await engine.ktAcceptHistory(account: account, answer)
+      } catch let failure as MlsEngineError {
+        try await self.auditAfter(failure)
+        versions = try await engine.ktAcceptHistory(account: account, answer)
+      }
+      try await self.save()
+      self.ownDeviceHistory = versions
+      self.ktProblem = none
+    } catch let failure as MlsEngineError {
+      // One clause, by code: Bloom's web target matches the first typed `catch` whatever the type, and the server's
+      // failures (`AlloStepError`) carry a code too. A proof, signature, split view or other log is the engine's `decrypt`.
+      if failure.code == "not_found" || failure.code == "status_404" {
+        return
+      }
+      if failure.code == "decrypt" || failure.code == "invalid_state" {
+        self.ktProblem = failure.message
+        self.log.error("this account's device history does not verify: \(failure.message)")
+        return
+      }
+      // The server did not answer: checked again at the next start or epoch.
+      self.log.warning("this account's device history was not checked: \(failure.code)")
+    } catch {
+      self.log.warning("this account's device history was not checked: \(error.localizedDescription)")
     }
   }
 
@@ -2312,6 +2413,8 @@ public final class AlloChat {
       // Someone this device waited for has a device in the log now: deliver what waits for them.
       socket.on("pending.ready", namespace: "/v1") { _ in Task.run { _ in await self.deliverPending() } },
       socket.on("keypackages.low", namespace: "/v1") { _ in Task.run { _ in await self.topUpKeyPackages() } },
+      // The log published an epoch that changed this account's device list: check its history again (self-monitoring).
+      socket.on("kt.epoch", namespace: "/v1") { _ in Task.run { _ in await self.checkOwnHistory() } },
       socket.onConnection(namespace: "/v1", connected: { _ in
         Task.run { _ in
           await self.sync()

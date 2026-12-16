@@ -6,11 +6,23 @@
 # `wasm32-unknown-unknown` target; wasm-bindgen runs as the `xtask` crate, pinned to the engine's
 # version, so no tool is installed globally. A web build of an app that takes AlloEngine (Mention)
 # runs this first.
+#
+# `--test-log` builds it for `bloom test` only: the engine then also takes `ktUseLog`, so a test can run against its own
+# Key Transparency log (`KtFixture.test.bloom`) instead of Allo's, compiled in from `kt-log.json`. Never for an app: without
+# the flag this script refuses a build that can take another log.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 target="${CARGO_TARGET_DIR:-$here/target}"
+features=wasm
+if [[ "${1:-}" == "--test-log" ]]; then
+  features=wasm,test-log
+fi
 cd "$here"
-cargo build --lib --release --target wasm32-unknown-unknown --features wasm
+cargo build --lib --release --target wasm32-unknown-unknown --features "$features"
+if [[ "$features" == wasm ]] && grep -q ktUseLog "$target/wasm32-unknown-unknown/release/allo_engine.wasm"; then
+  echo "allo_engine.wasm can take another Key Transparency log (test-log): refusing an app's build" >&2
+  exit 1
+fi
 cargo run --quiet --release -p xtask -- bindgen "$target/wasm32-unknown-unknown/release/allo_engine.wasm" "$here/pkg"
 web="$here/bloom/bindings/AlloEngineWeb/web"
 mkdir -p "$web"
@@ -22,4 +34,4 @@ cp "$here/pkg/allo_engine.js" "$web/allo_engine.js"
 } > "$web/allo_engine_wasm.js"
 raw=$(wc -c < "$here/pkg/allo_engine_bg.wasm" | tr -d ' ')
 gz=$(gzip -9 -c "$here/pkg/allo_engine_bg.wasm" | wc -c | tr -d ' ')
-echo "allo_engine_bg.wasm: $raw bytes, $gz gzip -9"
+echo "allo_engine_bg.wasm ($features): $raw bytes, $gz gzip -9"

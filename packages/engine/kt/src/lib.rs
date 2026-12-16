@@ -81,6 +81,8 @@ pub struct SignedEpoch {
 pub struct Kt {
     dir: Directory<Config, AsyncInMemoryDatabase, VrfKey>,
     signer: SigningKey,
+    /// Every epoch's signed root, from 0: what an audit proof chains (the backend keeps them in `kt_epochs` too).
+    roots: std::sync::Mutex<Vec<SignedEpoch>>,
 }
 
 fn err<E: std::fmt::Debug>(what: &str) -> impl FnOnce(E) -> String + '_ {
@@ -111,10 +113,25 @@ impl Kt {
         let dir = Directory::<Config, _, _>::new(storage, VrfKey(vrf_key.to_vec()), AzksParallelismConfig::default())
             .await
             .map_err(err("directory"))?;
-        Ok(Kt {
+        let kt = Kt {
             dir,
             signer: SigningKey::from_bytes(&signing),
-        })
+            roots: std::sync::Mutex::new(vec![]),
+        };
+        let genesis = kt.head().await?;
+        kt.roots.lock().expect("roots").push(genesis);
+        Ok(kt)
+    }
+
+    /// The signed roots of epochs `from` to `to`, inclusive, oldest first (those this directory published).
+    pub fn signed_epochs(&self, from: u64, to: u64) -> Vec<SignedEpoch> {
+        self.roots
+            .lock()
+            .expect("roots")
+            .iter()
+            .filter(|e| e.epoch >= from && e.epoch <= to)
+            .cloned()
+            .collect()
     }
 
     pub async fn vrf_public_key(&self) -> Result<Vec<u8>, String> {
@@ -152,7 +169,9 @@ impl Kt {
             .map(|(l, v)| (AkdLabel::from(l.as_str()), AkdValue(v)))
             .collect();
         let EpochHash(epoch, root) = self.dir.publish(entries).await.map_err(err("publish"))?;
-        Ok(self.sign(epoch, &root))
+        let signed = self.sign(epoch, &root);
+        self.roots.lock().expect("roots").push(signed.clone());
+        Ok(signed)
     }
 
     /// The account's current device list with its lookup proof (protobuf), at the latest epoch.

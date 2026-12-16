@@ -18,19 +18,23 @@
 //
 // The messaging core (ADR 0003, milestone 3, step 2) builds what a device sends Allo's API and reads what it receives,
 // with no I/O of its own: `prepareDevice` (the keys `POST /v1/devices` registers), `signRequest` / `signSocket` (the
-// instance-signed headers), `keyPackageUpload`, `ktTrustEpoch` / `ktAcceptLookup` (the device lists, verified against Key
+// instance-signed headers), `keyPackageUpload`, `ktTrustEpoch` / `ktAudit` / `ktAcceptLookup` / `ktAcceptHistory` (the device lists, verified against Key
 // Transparency and kept in the state), `prepareDirect` (a 1:1 conversation with every verified device of both people),
 // `joinGroup` (external commit), `seal` (a message, refused with `unverified` while a member's device is not verified)
 // and `open` (one event of the sync stream). `exportSealed` / `restoreSealed` keep the state at rest under a storage key
 // the host holds in a `SecretVault`.
 
 /// A failure the engine reported: `code` is `no_identity`, `unknown_group`, `future_epoch`, `stale_epoch`,
-/// `join_refused`, `decrypt` or `invalid_state`.
+/// `join_refused`, `decrypt`, `invalid_state`, `unverified`, `forbidden` or `kt_behind`.
 public struct MlsEngineError: Equatable {
   public let code: String
   public let message: String
   /// For `unverified`: the accounts whose devices to look up in Key Transparency before trying again.
   public var accounts: [String] = []
+  /// For `kt_behind`: the newest epoch the engine trusts, and the one the answer was at. Audit from `head` to `wanted`
+  /// (`ktAudit`) and try again.
+  public var head: Int = 0
+  public var wanted: Int = 0
 }
 
 struct EngineFault: Codable {
@@ -465,6 +469,8 @@ public struct MlsEngine: Equatable {
         code: error["code"]?.string ?? "invalid_state",
         message: error["message"]?.string ?? "",
         accounts: (error["accounts"]?.array ?? []).compactMap { $0.string },
+        head: error["head"]?.int ?? 0,
+        wanted: error["wanted"]?.int ?? 0,
       )
     }
     return reply["ok"] ?? JSONValue.null
@@ -501,10 +507,36 @@ public struct MlsEngine: Equatable {
     try await self.json("keyPackageUpload", ["count": Int.encode(count)])
   }
 
-  /// Trusts `GET /v1/kt/epoch`'s answer: the first pins the log's keys, and an answer under other keys is refused. The
-  /// newest epoch trusted.
+  /// Trusts `GET /v1/kt/epoch`'s answer, whose keys must be Allo's (compiled into the engine): the newest epoch trusted.
+  /// An epoch past the one trusted throws `kt_behind` until `ktAudit` reaches it; the same epoch with another root is a
+  /// split view (`decrypt`).
   public func ktTrustEpoch(_ answer: JSONValue) async throws -> Int {
     (try await self.json("ktTrustEpoch", answer.object ?? [:])).int ?? 0
+  }
+
+  /// Moves the trusted epoch along `GET /v1/kt/audit?from=<head>&to=…`'s answer (the append-only proof and every signed
+  /// root it chains): the newest epoch trusted.
+  public func ktAudit(_ answer: JSONValue) async throws -> Int {
+    (try await self.json("ktAudit", answer.object ?? [:])).int ?? 0
+  }
+
+  /// Verifies `GET /v1/kt/history/:account`'s answer: every version of the account's device list, newest first
+  /// (self-monitoring: a device added and removed between two checks still shows).
+  public func ktAcceptHistory(account: String, _ answer: JSONValue) async throws -> [MlsVerifiedList] {
+    var fields = answer.object ?? [:]
+    fields["account"] = String.encode(account)
+    let ok = try await self.json("ktAcceptHistory", fields)
+    let decode = MlsVerifiedList.self.decode
+    var versions: [MlsVerifiedList] = []
+    for item in ok.array ?? [] {
+      versions.append(try decode(item, "ktAcceptHistory"))
+    }
+    return versions
+  }
+
+  /// Tests only: run against the test's own log (an engine built with `test-log`; any other refuses it).
+  public func ktUseLog(vrfPublicKey: String, signingPublicKey: String) async throws {
+    let _ = try await self.json("ktUseLog", ["vrfPublicKey": String.encode(vrfPublicKey), "signingPublicKey": String.encode(signingPublicKey)])
   }
 
   /// Verifies `GET /v1/kt/lookup/:account`'s answer and keeps the account's device list: what changed against the

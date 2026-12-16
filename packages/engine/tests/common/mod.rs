@@ -65,8 +65,47 @@ pub async fn publish(kt: &Kt, account: &str, devices: &[&Device]) {
         .unwrap();
 }
 
-/// What `GET /v1/kt/epoch` answers, trusted by the device.
+/// The test's own log in place of Allo's (`ktUseLog`, test builds only).
+pub async fn use_log(kt: &Kt, s: &mut Session) {
+    ok(
+        s,
+        json!({
+            "op": "ktUseLog",
+            "vrfPublicKey": B64.encode(kt.vrf_public_key().await.unwrap()),
+            "signingPublicKey": B64.encode(kt.signing_public_key()),
+        }),
+    );
+}
+
+/// What `GET /v1/kt/audit?from&to` answers: the append-only proof and every signed root it chains.
+pub async fn audit_answer(kt: &Kt, from: u64, to: u64) -> Value {
+    let proof = kt.audit(from, to).await.unwrap();
+    let epochs: Vec<Value> = kt
+        .signed_epochs(from, to)
+        .iter()
+        .map(|e| json!({ "epoch": e.epoch, "rootHash": B64.encode(&e.root_hash), "signature": B64.encode(&e.signature) }))
+        .collect();
+    json!({ "proof": B64.encode(proof), "epochs": epochs })
+}
+
+/// `req`, after auditing up to the epoch it needs when the device answers `kt_behind` (as `AlloChat` does).
+pub async fn ok_audited(kt: &Kt, s: &mut Session, req: Value) -> Value {
+    let reply = call(s, req.clone());
+    if reply["error"]["code"] == "kt_behind" {
+        let head = reply["error"]["head"].as_u64().unwrap();
+        let wanted = reply["error"]["wanted"].as_u64().unwrap();
+        let mut audit = audit_answer(kt, head, wanted).await;
+        audit["op"] = json!("ktAudit");
+        assert_eq!(ok(s, audit), json!(wanted));
+        return ok(s, req);
+    }
+    assert!(reply.get("error").is_none(), "{req} -> {reply}");
+    reply["ok"].clone()
+}
+
+/// What `GET /v1/kt/epoch` answers, trusted by the device (running against the test's own log).
 pub async fn trust(kt: &Kt, d: &mut Device) {
+    use_log(kt, &mut d.session).await;
     let at = kt.head().await.unwrap();
     let head = json!({
         "op": "ktTrustEpoch",
@@ -76,19 +115,21 @@ pub async fn trust(kt: &Kt, d: &mut Device) {
         "vrfPublicKey": B64.encode(kt.vrf_public_key().await.unwrap()),
         "signingPublicKey": B64.encode(kt.signing_public_key()),
     });
-    ok(&mut d.session, head);
+    ok_audited(kt, &mut d.session, head).await;
 }
 
 /// What `GET /v1/kt/lookup/:account` answers, accepted by the device.
 pub async fn look_up(kt: &Kt, d: &mut Device, account: &str) -> Value {
     let (proof, at) = kt.lookup(account).await.unwrap();
-    ok(
+    ok_audited(
+        kt,
         &mut d.session,
         json!({
             "op": "ktAcceptLookup", "account": account, "epoch": at.epoch, "rootHash": B64.encode(&at.root_hash),
             "signature": B64.encode(&at.signature), "proof": B64.encode(&proof),
         }),
     )
+    .await
 }
 
 /// One uploaded key package of `d`, as the claim answers it.

@@ -66,8 +66,10 @@ device trusted is that the log publishes it.
   app assertion on the web, the public client id on Android), and is active at once. The same transaction queues it
   for the log; the next epoch publishes it.
 - **The log.** `allo-kt` (Meta's `akd`) keeps each account's device list as a versioned value; every epoch's root is
-  signed by Allo's log key. The engine pins the log's keys on the first epoch it trusts, accepts a device list only from
-  a lookup proof at a signed epoch, and never rolls one back (`the_log_cannot_be_swapped_or_rolled_back`).
+  signed by Allo's log key. The engine trusts only Allo's log, its public keys compiled in (`kt-log.json`, from the
+  `kt-public-keys` workflow), moves to a newer epoch only through an append-only proof, refuses a split view, accepts a
+  device list only from a lookup proof at an epoch it trusts, never rolls one back, and checks its own account's history
+  at every start and epoch (`tests/kt.rs`, `the_log_cannot_be_swapped_or_rolled_back`).
 - **Admission.** A device seals only to devices its verified lists hold, and every member admits a joiner only if the
   joiner's verified list holds it (`a_new_device_joins_by_external_commit_only_once_the_log_lists_it`). A group's
   context names the accounts it admits, so even a device the log lists is refused in a conversation that does not name
@@ -150,7 +152,7 @@ This metadata is the price of a server-relayed design and is not hidden from the
 | The backend stores no plaintext of a chat | Events are MLS ciphertext or server-authored control JSON with ids only; attachments are sealed before upload | backend `noPlaintextPaths.test.ts` (no route reads a plaintext-shaped field); engine `tests/file.rs` |
 | Push and logs carry no content | A chat's push is "New message" with two ids; the logger redacts ids and tokens | backend `deliveryWorker.realdb.test.ts`, `logger.test.ts` |
 | The server cannot add a reader without publishing it | Devices seal only to log-verified devices and admit only log-verified joiners | engine `messaging.rs`: `a_direct_conversation_reaches_every_verified_device_and_nothing_else`, `a_new_device_joins_by_external_commit_only_once_the_log_lists_it` |
-| The log cannot be swapped or rolled back | The first epoch pins the log's keys; lists are never rolled back | engine `messaging.rs`: `the_log_cannot_be_swapped_or_rolled_back`; `kt.rs`; `kt/tests/directory.rs`; backend `kt.realdb.test.ts` |
+| The log cannot be swapped, forked or rolled back | Allo's log keys are compiled in; a newer epoch only through an append-only proof; two roots for one epoch refused; lists are never rolled back | engine `messaging.rs`: `the_log_cannot_be_swapped_or_rolled_back`; `kt.rs`; `kt/tests/directory.rs`; backend `kt.realdb.test.ts` |
 | A device of a third account never joins a 1:1 conversation | Engine rule 7 | engine `ghost.rs` |
 | Removing a device cuts its future access | Revocation in the log, `instance_revoked` with `ktEpoch`, the elector's Remove | engine `revoke.rs`; backend `devices.realdb.test.ts`; AlloSDK `AlloDevices.test.bloom` |
 | One installation is one device | Registration is idempotent; a lost state registers with `replaces` | backend `devices.realdb.test.ts`; AlloSDK `AlloChat.test.bloom` |

@@ -11,6 +11,7 @@ pub mod directory;
 pub mod engine;
 pub mod file;
 pub mod kt;
+pub mod kt_log;
 pub mod messaging;
 
 #[cfg(any(feature = "capi", target_os = "ios"))]

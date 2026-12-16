@@ -16,6 +16,9 @@ default = []
 capi = []
 # The wasm-bindgen binding (the web).
 wasm = ["dep:wasm-bindgen", "openmls/js"]
+# Tests only: `ktUseLog` lets a test name the log it runs (a real `allo-kt` under test seeds) instead of Allo's, compiled
+# in from `kt-log.json`. Never in an app's build: `build-wasm.sh` and `build-android.sh` refuse an artifact that has it.
+test-log = []
 
 [dependencies]
 openmls = "=0.9.2"
@@ -26,6 +29,8 @@ serde_json = "1"
 base64 = "0.22"
 # Key Transparency verification (ADR 0003, 3.2): the client half of the directory `kt/` runs.
 akd_core = { version = "=0.13.0", default-features = false, features = ["whatsapp_v1", "protobuf", "vrf"] }
+# The append-only (audit) proof's verifier: it rebuilds the tree's nodes in memory (`akd::Azks`), with no parallelism.
+akd = { version = "=0.13.0", default-features = false, features = ["whatsapp_v1", "public_auditing"] }
 protobuf = "3"
 ed25519-dalek = "2"
 
@@ -39,6 +44,8 @@ getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] 
 jni = "0.21"
 
 [dev-dependencies]
+# The integration tests run against their own `allo-kt`, so they build the engine with `test-log` (dev builds only).
+allo-engine = { path = ".", features = ["test-log"] }
 allo-kt = { path = "kt" }
 tokio = { version = "1", features = ["rt", "macros"] }
 sha2 = "0.10"

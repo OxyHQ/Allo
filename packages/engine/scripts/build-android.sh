@@ -31,6 +31,11 @@ cd "$here"
 for pair in aarch64-linux-android:arm64-v8a armv7-linux-androideabi:armeabi-v7a x86_64-linux-android:x86_64; do
   triple="${pair%%:*}"; abi="${pair##*:}"
   cargo rustc --lib --release --target "$triple" --crate-type cdylib
+  # An app's engine trusts only Allo's Key Transparency log: a build that can take another (`test-log`) never ships.
+  if grep -q ktUseLog "$target/$triple/release/liballo_engine.so"; then
+    echo "liballo_engine.so ($abi) can take another Key Transparency log (test-log): refusing it" >&2
+    exit 1
+  fi
   mkdir -p "android-libs/$abi" "bloom/modules/AlloEngine/android/jniLibs/$abi"
   cp "$target/$triple/release/liballo_engine.so" "android-libs/$abi/"
   cp "$target/$triple/release/liballo_engine.so" "bloom/modules/AlloEngine/android/jniLibs/$abi/"
