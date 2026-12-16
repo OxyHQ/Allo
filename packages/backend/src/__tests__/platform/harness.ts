@@ -198,7 +198,7 @@ function harnessDevices(own: DeviceServiceDeps = {}): DeviceServiceDeps {
     verifyAssertion: async (token, options) => {
       if (token?.startsWith(HARNESS_ASSERTION)) {
         return token === `${HARNESS_ASSERTION}${options.session.userId}`
-          ? { applicationId: HARNESS_APP, platform: 'web' }
+          ? { applicationId: HARNESS_APP, platform: 'web', authority: 'first_party' }
           : null;
       }
       return own.verifyAssertion ? own.verifyAssertion(token, options) : null;
