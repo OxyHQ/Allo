@@ -927,6 +927,49 @@ public final class AlloChat {
     await self.alone("top up key packages") { await self.topUpNow() }
   }
 
+  /// `work`, its failure logged as `step` (an engine step that failed leaves something behind; it is never dropped in
+  /// silence). True when it went through.
+  func reported(_ step: String, _ work: () async throws -> Void) async -> Bool {
+    do {
+      try await work()
+      return true
+    } catch let failure as MlsEngineError {
+      // Bloom's web target takes the first typed `catch` for any error; both carry `code`.
+      self.log.error("\(step) failed: \(failure.code)")
+    } catch {
+      self.log.error("\(step) failed: \(error.localizedDescription)")
+    }
+    return false
+  }
+
+  /// `work`, tried again (after 1 s, then 2 s) while what failed was the network's (nothing answered, a 5xx, a rate
+  /// limit), then logged as `step`. True when it went through.
+  func retried(_ step: String, _ work: () async throws -> Void) async -> Bool {
+    var attempt = 0
+    var last = ""
+    while attempt < 3 {
+      attempt += 1
+      do {
+        try await work()
+        return true
+      } catch let failure as AlloStepError {
+        last = failure.code
+        let transient = failure.code == "unreachable" || failure.code == "rate_limited" || failure.code.hasPrefix("status_5")
+        if !transient {
+          break
+        }
+      } catch {
+        last = error.localizedDescription
+        break
+      }
+      if attempt < 3 {
+        do { try await sleep(for: .seconds(Double(attempt))) } catch { break }
+      }
+    }
+    self.log.error("\(step) failed after \(attempt) attempt(s): \(last)")
+    return false
+  }
+
   /// `work` holding the device's lock, for a step that reports nothing to its caller: a lock that cannot be taken is
   /// logged (the step runs again at its next trigger), never dropped in silence.
   func alone(_ step: String, _ work: () async -> Void) async {
@@ -1523,7 +1566,7 @@ public final class AlloChat {
     do {
       let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversation.id))/events", body: join.event)
     } catch let failure as AlloStepError {
-      try? await engine.clearPending(join.groupId)
+      let _ = await self.reported("clearing a refused commit") { try await engine.clearPending(join.groupId) }
       throw failure
     }
     let _ = try await engine.mergePending(join.groupId)
@@ -1556,7 +1599,7 @@ public final class AlloChat {
     do {
       created = try await self.signed("POST", "/v1/conversations", body: direct.request)
     } catch let failure as AlloStepError {
-      try? await engine.deleteGroup(direct.groupId)
+      let _ = await self.reported("forgetting a group") { try await engine.deleteGroup(direct.groupId) }
       throw failure
     }
     guard let id = created["conversation"]?["id"]?.string else {
@@ -1564,7 +1607,7 @@ public final class AlloChat {
     }
     if created["created"]?.bool == false {
       // The other side made it first: ours goes, theirs is joined.
-      try? await engine.deleteGroup(direct.groupId)
+      let _ = await self.reported("forgetting a group") { try await engine.deleteGroup(direct.groupId) }
       let theirs = created["conversation"]?["mlsGroupId"]?.string ?? ""
       return try await self.join(AlloConversation(id: id, groupId: theirs, peer: person))
     }
@@ -1733,7 +1776,7 @@ public final class AlloChat {
     do {
       created = try await self.signed("POST", "/v1/conversations", body: jsonObject(request))
     } catch let failure as AlloStepError {
-      try? await engine.deleteGroup(prepared.groupId)
+      let _ = await self.reported("forgetting a group") { try await engine.deleteGroup(prepared.groupId) }
       throw failure
     }
     guard let id = created["conversation"]?["id"]?.string, let made = created["channel"] else {
@@ -1743,7 +1786,10 @@ public final class AlloChat {
       let _ = try await engine.mergePending(prepared.groupId)
     }
     if let info = prepared.groupInfo {
-      let _ = try? await self.signed("PUT", "/v1/conversations/\(percentEncoded(id))/group-info", body: jsonObject(["epoch": Int.encode(0), "data": String.encode(info)]))
+      // Without it no device of a follower can join by itself: retried while the network fails, and logged if it never goes.
+      let _ = await self.retried("\(id): uploading the channel's GroupInfo") {
+        let _ = try await self.signed("PUT", "/v1/conversations/\(percentEncoded(id))/group-info", body: jsonObject(["epoch": Int.encode(0), "data": String.encode(info)]))
+      }
     }
     let conversation = AlloConversation(id: id, groupId: prepared.groupId, peer: "", channelId: channelId)
     self.keep(conversation)
@@ -1825,7 +1871,7 @@ public final class AlloChat {
     let outcome = await self.attempt { let _ = try await self.postSealed(JSON.stringify(body), in: conversation) }
     if outcome == AlloSendOutcome.sent {
       self.rememberReaction(conversation.id, body, from: self.host.accountId)
-      try? await self.save()
+      let _ = await self.reported("saving a reaction") { try await self.save() }
     }
     return outcome
   }
@@ -1940,7 +1986,7 @@ public final class AlloChat {
       do {
         let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversation.id))/events", body: event)
       } catch {
-        try? await engine.clearPending(conversation.groupId)
+        let _ = await self.reported("clearing a refused commit") { try await engine.clearPending(conversation.groupId) }
         return false
       }
       let _ = try await engine.mergePending(conversation.groupId)
@@ -1983,7 +2029,7 @@ public final class AlloChat {
       do {
         let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversation.id))/events", body: event)
       } catch {
-        try? await engine.clearPending(conversation.groupId)
+        let _ = await self.reported("clearing a refused commit") { try await engine.clearPending(conversation.groupId) }
         return false
       }
       let _ = try await engine.mergePending(conversation.groupId)
@@ -2045,7 +2091,7 @@ public final class AlloChat {
       let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversation.id))/events", body: found.event ?? JSONValue.null)
     } catch {
       // Another member's commit got there first (`epoch_conflict`): it is read at the next sync, and this runs again.
-      try? await engine.clearPending(conversation.groupId)
+      let _ = await self.reported("clearing a refused commit") { try await engine.clearPending(conversation.groupId) }
       return false
     }
     let _ = try await engine.mergePending(conversation.groupId)
@@ -2126,7 +2172,10 @@ public final class AlloChat {
         if read != self.record.cursor {
           self.record.cursor = read
           try await self.save()
-          let _ = try? await self.signed("POST", "/v1/sync/ack", body: jsonObject(["cursor": String.encode(read)]))
+          // Read and saved already: an ack that fails is sent again with the next one.
+          let _ = await self.reported("acking the sync stream") {
+            let _ = try await self.signed("POST", "/v1/sync/ack", body: jsonObject(["cursor": String.encode(read)]))
+          }
         }
       } catch {
         more = false
@@ -2211,7 +2260,7 @@ public final class AlloChat {
       return false
     }
     do {
-      try? await engine.deleteGroup(conversation.groupId)
+      let _ = await self.reported("forgetting a group") { try await engine.deleteGroup(conversation.groupId) }
       let _ = try await self.join(conversation)
       self.log.warning("\(conversationId) could not follow its group and resynced from the stored GroupInfo")
       return true
@@ -2244,7 +2293,7 @@ public final class AlloChat {
             self.keep(AlloConversation(id: conversationId, groupId: group, peer: direct.peer, request: direct.request))
           }
           for account in opened.unverified ?? [] {
-            let _ = try? await self.lookUp(account)
+            let _ = await self.reported("looking up \(account) in Key Transparency") { let _ = try await self.lookUp(account) }
           }
         }
         return AlloReceived.read
@@ -2313,7 +2362,7 @@ public final class AlloChat {
         }
       }
       if opened.kind == "commit" && opened.removedSelf == true {
-        try? await engine.deleteGroup(conversation?.groupId ?? "")
+        let _ = await self.reported("forgetting a group") { try await engine.deleteGroup(conversation?.groupId ?? "") }
         self.record.conversations = self.record.conversations.filter { $0.id != conversationId }
         self.publish()
       }
@@ -2331,11 +2380,11 @@ public final class AlloChat {
       if failure.code == "join_refused" {
         // An external joiner this device could not vouch for: look its account up once and try again.
         for account in failure.accounts {
-          let _ = try? await self.lookUp(account)
+          let _ = await self.reported("looking up \(account) in Key Transparency") { let _ = try await self.lookUp(account) }
         }
         let sender = event["senderAccountId"]?.string ?? ""
         if !sender.isEmpty {
-          let _ = try? await self.lookUp(sender)
+          let _ = await self.reported("looking up \(sender) in Key Transparency") { let _ = try await self.lookUp(sender) }
         }
         // Read again, the whole way (its membership changes, a new device of this account to send history to), once.
         if !retried {
@@ -2491,7 +2540,7 @@ public final class AlloChat {
     }
     if changed {
       self.publish()
-      try? await self.save()
+      let _ = await self.reported("saving which chats are requests") { try await self.save() }
     }
   }
 
@@ -2532,7 +2581,7 @@ public final class AlloChat {
     do {
       let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversationId))/leave")
       if let engine = self.engine {
-        try? await engine.deleteGroup(conversation.groupId)
+        let _ = await self.reported("forgetting a group") { try await engine.deleteGroup(conversation.groupId) }
       }
       self.record.conversations = self.record.conversations.filter { $0.id != conversationId }
       self.record.messages = self.record.messages.filter { $0.conversationId != conversationId }
