@@ -17,6 +17,15 @@ test("an id that could leave its segment yields no link") {
   #expect(alloDirectMessageLinks("a b") == none)
 }
 
+test("a channel: its handle's path, lowercased; a handle that could leave its segment opens the inbox") {
+  #expect(alloChannelLinks("notasdenate") == AlloLinks(app: "allo://ch/notasdenate", web: "https://allo.you/ch/notasdenate"))
+  #expect(alloChannelLinks(" NotasDeNate ")?.web == "https://allo.you/ch/notasdenate")
+  #expect(alloChannelLinks(none) == alloInboxLinks())
+  #expect(alloChannelLinks("a/b") == alloInboxLinks())
+  #expect(alloChannelLinks("a?b") == alloInboxLinks())
+  #expect(alloChannelLinks("a-b") == alloInboxLinks())
+}
+
 test("the share picker: the text, then the people chosen, valid and once each") {
   #expect(alloShareLinks("https://mention.org/p/p1")?.web == "https://allo.you/share?text=https%3A%2F%2Fmention.org%2Fp%2Fp1")
   let chosen = alloShareLinks("hi", to: ["u1", "u2", "u1", "bad/id", " u3 "])

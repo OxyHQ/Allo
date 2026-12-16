@@ -114,6 +114,18 @@ public func alloConversationLinks(_ conversationId: String?) -> AlloLinks {
   return alloAccountIdValid(id) ? alloLinksTo("c/\(id)") : alloInboxLinks()
 }
 
+/// The links that open one channel in Allo (`/ch/<handle>`: its conversation in the channel mode), the inbox when the handle
+/// cannot be one. A handle is lowercase (`[a-z0-9_]`), so it is read lowercased and never leaves its path segment.
+public func alloChannelLinks(_ handle: String?) -> AlloLinks {
+  let name = (handle ?? "").trimmingStart().trimmingEnd().lowercased()
+  let allowed = "abcdefghijklmnopqrstuvwxyz0123456789_"
+  if name.isEmpty { return alloInboxLinks() }
+  for character in name {
+    if !allowed.contains(character) { return alloInboxLinks() }
+  }
+  return alloLinksTo("ch/\(name)")
+}
+
 /// Allo's Android application id: what an app lists in its `<queries>` to see whether Allo is installed.
 public let ALLO_ANDROID_PACKAGE = "you.allo.app"
 

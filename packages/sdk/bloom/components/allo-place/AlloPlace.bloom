@@ -53,15 +53,25 @@ public func alloChatNotifiesHere() -> Bool {
   return alloChatNotifies(web: web, alloInstalled: !web && alloInstalledHere())
 }
 
+/// Where the handoff opens Allo: the channel when the host names one, else the conversation (or the inbox).
+public func alloChatsInAlloLinks(conversationId: String?, channel: String?) -> AlloLinks {
+  if let handle = channel, !handle.isEmpty {
+    return alloChannelLinks(handle)
+  }
+  return alloConversationLinks(conversationId)
+}
+
 /// The card that says the chats are in Allo, with the button that opens Allo at the same place: on a phone where Allo is
 /// installed (`.allo`), which also opens Allo at once.
 struct AlloChatsInAllo: View {
   let conversationId: String?
+  /// A channel's handle (a row of the chats that is a channel): Allo opens at that channel instead.
+  var channel: String? = none
   @Environment(\.openURL) private var openURL
 
   func open() {
     openInAllo(
-      alloConversationLinks(conversationId),
+      alloChatsInAlloLinks(conversationId: conversationId, channel: channel),
       opensApp: ALLO_OPENS_APP,
       open: { url, accepted in openURL(url) { took in accepted(took) } },
     )
@@ -73,7 +83,7 @@ struct AlloChatsInAllo: View {
     .description(String(localized: "allo.handoff.hint", defaultValue: "Allo is on this phone, so your chats open there."))
     .action(Button(String(localized: "allo.handoff.open", defaultValue: "Open Allo")).testID("allo-open").onPress { open() })
     // Allo opens at once, at the same place; the card stays for Back.
-    .task(id: conversationId ?? "") { open() }
+    .task(id: "\(conversationId ?? "")|\(channel ?? "")") { open() }
   }
 }
 
@@ -83,10 +93,12 @@ public struct AlloChatsInAlloScreen: View {
   var place: AlloChatPlace = AlloChatPlace.allo
   /// The conversation the host's address names, none for the list.
   var conversationId: String? = none
+  /// The channel the host's address names (its handle, as Mention's `/chat/ch/<handle>`): Allo opens at that channel.
+  var channel: String? = none
 
   public var body: some View {
     ScrollView {
-      AlloChatsInAllo(conversationId: conversationId).padding(.all, .lg)
+      AlloChatsInAllo(conversationId: conversationId, channel: channel).padding(.all, .lg)
     }
     .frame(width: .full)
     .topToolbar(
