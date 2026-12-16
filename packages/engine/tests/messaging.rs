@@ -351,12 +351,25 @@ async fn kt_fixture() {
         ("bob", "b-allo", "app-allo", 13),
         ("alice", "a-new", "app-allo", 14),
     ];
+    // Each device's transfer key as its engine derives it from the fixed signing key (`createIdentity` with a key).
+    let transfer_of = |id: &str, seed: u8| {
+        let key = SigningKey::from_bytes(&[seed; 32]);
+        let mut s = Session::new();
+        ok(
+            &mut s,
+            json!({
+                "op": "createIdentity", "accountId": "x", "instanceId": id,
+                "signingPrivateKey": B64.encode(key.to_bytes()), "signingPublicKey": B64.encode(key.verifying_key().to_bytes()),
+            }),
+        );
+        ok(&mut s, json!({ "op": "transferKey" })).as_str().unwrap().to_string()
+    };
     let entry_of = |(_, id, app, seed): &(&str, &str, &str, u8)| DeviceEntry {
         instance_id: id.to_string(),
         application_id: app.to_string(),
         platform: "android".into(),
         signing_public_key: B64.encode(SigningKey::from_bytes(&[*seed; 32]).verifying_key().to_bytes()),
-        transfer_public_key: B64.encode([*seed; 32]),
+        transfer_public_key: transfer_of(id, *seed),
     };
     let kt = Kt::new(&[21; 32], &[22; 32]).await.unwrap();
     kt.publish(vec![(

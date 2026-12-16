@@ -267,6 +267,8 @@ public struct MlsOpened: Codable, Equatable {
   public let accountsAdded: [String]?
   public let accountsRemoved: [String]?
   public let control: JSONValue?
+  /// A commit's leaves it brought in (an external joiner included).
+  public let added: [MlsSender]?
 }
 
 /// A 1:1 conversation ready to post: `request` is the body of `POST /v1/conversations`; `groupInfo` (epoch 0, when nobody
@@ -467,6 +469,17 @@ public struct MlsEngine: Equatable {
       )
     }
     return reply["ok"] ?? JSONValue.null
+  }
+
+  /// History for another device of this account (ADR 0003, 4): `text` sealed to the transfer key the account's verified list
+  /// holds for `instanceId` (base64). Throws `unverified` until the account's list holds it, `forbidden` for this device.
+  public func historySeal(instanceId: String, text: String) async throws -> String {
+    (try await self.json("historySeal", ["instanceId": String.encode(instanceId), "text": String.encode(text)])).string ?? ""
+  }
+
+  /// The text another device of this account sealed to this one (`historySeal`); `decrypt` when it does not open.
+  public func historyOpen(_ sealed: String) async throws -> String {
+    (try await self.json("historyOpen", ["sealed": String.encode(sealed)])).string ?? ""
   }
 
   /// The device's keys before `POST /v1/devices` names it; `createIdentity` (with no `signingKey`) takes them.
