@@ -50,9 +50,6 @@ public let ALLO_KEY_PACKAGE_TARGET = 20
 public let ALLO_KEY_PACKAGE_LOW = 8
 /// Messages kept per conversation on this device.
 public let ALLO_MESSAGES_KEPT = 200
-/// Oxy's application ids of the first-party apps (ADR 0003): what a device alert names.
-public let ALLO_APP_ALLO = "6a2f851751b784a86fd0e92b"
-public let ALLO_APP_MENTION = "6a2f851751b784a86fd0e916"
 
 /// What the host gives: the account, where Allo's API is, the session as functions, and what this device is called.
 public struct AlloChatHost {
@@ -317,8 +314,6 @@ public struct AlloMessage: Codable, Equatable, Identifiable {
 /// One device of the person's account, as the account's own list says it (`GET /v1/devices`).
 public struct AlloDevice: Equatable, Identifiable {
   public let id: String
-  /// The Oxy application it is (`ALLO_APP_ALLO`, `ALLO_APP_MENTION`).
-  public let app: String
   /// `android`, `ios` or `web`.
   public let platform: String
   /// What it calls itself ("Allo en Pixel"); empty when it gave no name.
@@ -342,7 +337,6 @@ public func alloDevice(_ item: JSONValue, this: String?) -> AlloDevice? {
   let seen = item["lastSeenAt"]?.string.flatMap { Date.parse(iso8601: $0) }
   return AlloDevice(
     id: id,
-    app: item["applicationId"]?.string ?? "",
     platform: item["platform"]?.string ?? "",
     name: item["displayName"]?.string ?? "",
     active: item["status"]?.string == "active",
@@ -360,9 +354,18 @@ public func alloDevicesOrdered(_ list: [AlloDevice]) -> [AlloDevice] {
   }
 }
 
-/// What a device is called where it is listed: its own name, else its app ("Mention"; its row's line says the platform).
+/// What a device is called where it is listed: the name it registered with, which names its app ("Mention en Pixel"), else
+/// its platform. No app ids are kept here: which apps are Oxy's own is Oxy's to say (its signed app assertion).
 public func alloDeviceTitle(_ device: AlloDevice) -> String {
-  device.name.isEmpty ? alloAppName(device.app) : device.name
+  device.name.isEmpty ? alloPlatformName(device.platform) : device.name
+}
+
+/// A platform as a person reads it.
+public func alloPlatformName(_ platform: String) -> String {
+  if platform == "android" { return "Android" }
+  if platform == "ios" { return "iOS" }
+  if platform == "web" { return String(localized: "allo.devices.web", defaultValue: "Web") }
+  return platform
 }
 
 /// Where the chat is.
@@ -453,13 +456,6 @@ public func alloBase64Bytes(_ text: String) -> [Int] {
     }
   }
   return out
-}
-
-/// The name of the app a device is, for a devices list.
-public func alloAppName(_ app: String) -> String {
-  if app == ALLO_APP_MENTION { return "Mention" }
-  if app == ALLO_APP_ALLO { return "Allo" }
-  return "Allo"
 }
 
 @Observable

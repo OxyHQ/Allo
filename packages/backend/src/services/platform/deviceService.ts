@@ -10,9 +10,14 @@
  *
  * Which app it is (B6, Telegram's model): an Oxy app assertion when one is sent (the web's, by its origin), verified
  * for this session and person; else, for an Android device only, the public Oxy client id it declares, read in Oxy's
- * registry (no attestation: the session, Key Transparency, the alert on every other device and Remove are the
- * protection). An app outside the first-party list, a bad assertion, or neither is refused.
+ * registry (no attestation: the session, Key Transparency, the devices list in Settings and Remove are the
+ * protection). Whether that app is one of Oxy's own is Oxy's word, never a list here: the assertion's signed
+ * `authority`, or the client's application's trust fields (`isTrustedApplication`), both from Oxy's code registry
+ * (oxy ADR 0066). A third-party app, a bad assertion, or neither is refused; Oxy unreachable is `unavailable` (503,
+ * retried), never a refusal.
  */
+import { isTrustedApplication } from '@oxy.so/contracts';
+import { OxyApiError } from '@oxy.so/core';
 import {
   verifyAppAssertion,
   type OxyAppAssertionSession,
@@ -31,7 +36,6 @@ import {
   listInstancesByAccount,
   type InstanceRow,
 } from '../../db/platform/instanceRepository';
-import { readFirstPartyDeviceApps } from '../../config/firstPartyDevices';
 import { oxy } from '../../oxy';
 import { getRealtime } from '../../runtime/realtime';
 import { announceEpoch, schedulePublish } from '../kt/ktDirectory';
@@ -44,30 +48,42 @@ import { toClientInstance } from './wire';
 /** Every first-party device is a device of the same conversations (B5). */
 export const FIRST_PARTY_APP_SPACE = 'allo';
 
+/** What Oxy's registry says of a public client id's application: its id and its staff-controlled trust fields. */
+export interface ClientApplication {
+  id: string;
+  type?: string | null;
+  isOfficial?: boolean | null;
+  isInternal?: boolean | null;
+}
+
 export interface DeviceServiceDeps {
   db?: AlloDatabase;
-  /** The listed first-party applications; defaults to `ALLO_DEVICE_APPLICATION_IDS`. */
-  firstPartyApps?: ReadonlySet<string>;
   /** Replaces Oxy's verification (tests); defaults to `verifyAppAssertion` with Oxy's JWKS. */
   verifyAssertion?: (
     token: string | null,
     options: VerifyAppAssertionOptions,
   ) => Promise<VerifiedAppAssertion | null>;
-  /** The application of a public Oxy client id, none when Oxy knows none (tests); defaults to Oxy's registry. */
-  resolveClient?: (clientId: string) => Promise<string | null>;
+  /**
+   * The application of a public Oxy client id, none when Oxy knows none; throws when Oxy cannot answer (tests replace
+   * it); defaults to Oxy's registry.
+   */
+  resolveClient?: (clientId: string) => Promise<ClientApplication | null>;
 }
 
-/** The application id Oxy's registry gives a public client id (`GET /auth/oauth/client/:clientId`), none when unknown. */
-async function resolveClientWithOxy(clientId: string): Promise<string | null> {
+/** The application Oxy's registry gives a public client id (`GET /auth/oauth/client/:clientId`), none when unknown. */
+async function resolveClientWithOxy(clientId: string): Promise<ClientApplication | null> {
   try {
-    const application = await oxy.apps.getPublic(clientId);
-    return application?.id ?? null;
-  } catch {
-    return null;
+    return await oxy.apps.getPublic(clientId);
+  } catch (error) {
+    if (error instanceof OxyApiError && error.status === 404) return null;
+    throw error;
   }
 }
 
-/** The device's application: the verified assertion's, or an Android device's declared client id's (B6). */
+/**
+ * The device's application, once Oxy says it is one of its own: the verified assertion's (its signed `authority`), or
+ * an Android device's declared client id's (its application's trust fields, B6).
+ */
 async function deviceApplication(
   session: OxyAppAssertionSession,
   assertion: string | null,
@@ -76,15 +92,38 @@ async function deviceApplication(
 ): Promise<string> {
   if (assertion) {
     const verify = deps.verifyAssertion ?? verifyAppAssertion;
-    const app = await verify(assertion, { session });
+    let app: VerifiedAppAssertion | null;
+    try {
+      app = await verify(assertion, { session });
+    } catch (error) {
+      // Oxy's keys cannot be read (`OxyJwksUnavailableError`, core 7.90.0): the assertion is neither valid nor not.
+      logger.error('[devices] Oxy could not say whether an app assertion is valid', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new AlloHttpError('unavailable', 'Oxy cannot be reached; try again');
+    }
     if (!app) throw forbidden('The app assertion is not valid for this session');
+    if (app.authority !== 'first_party') {
+      throw forbidden('This app is not a first-party Allo device');
+    }
     return app.applicationId;
   }
   if (request.platform === 'android' && request.clientId) {
     const resolve = deps.resolveClient ?? resolveClientWithOxy;
-    const applicationId = await resolve(request.clientId);
-    if (!applicationId) throw forbidden('Oxy knows no application for this client id');
-    return applicationId;
+    let application: ClientApplication | null;
+    try {
+      application = await resolve(request.clientId);
+    } catch (error) {
+      logger.error('[devices] Oxy could not say which app a client id is', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new AlloHttpError('unavailable', 'Oxy cannot be reached; try again');
+    }
+    if (!application) throw forbidden('Oxy knows no application for this client id');
+    if (!isTrustedApplication(application)) {
+      throw forbidden('This app is not a first-party Allo device');
+    }
+    return application.id;
   }
   throw forbidden(
     'A device registers with an Oxy app assertion (X-Oxy-App-Assertion), or on Android with its client id',
@@ -105,10 +144,6 @@ export async function registerDevice(
 ): Promise<RegisteredDevice> {
   if (!session) throw unauthorized('A device registers with an Oxy session');
   const app = { applicationId: await deviceApplication(session, assertion, request, deps) };
-  const listed = deps.firstPartyApps ?? readFirstPartyDeviceApps();
-  if (!listed.has(app.applicationId)) {
-    throw forbidden('This app is not a first-party Allo device');
-  }
   const db = deps.db ?? getDb();
   // A retry of a registration whose answer was lost (the same account, key and app) is that device, not a conflict.
   const known = await existingRegistration(session.userId, request, app.applicationId, db);

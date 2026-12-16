@@ -108,9 +108,11 @@ migration, no re-key, no compatibility code.
 
 - On the first sign-in of an app installation (Allo, Mention, a web origin), the engine makes the device's keys in
   `SecretVault`: an Ed25519 signing key, an X25519 transfer key (for history, 4) and key packages.
-- It registers with `POST /v1/devices`, vouched by **the Oxy session** (the account) as a listed first-party app: on the
+- It registers with `POST /v1/devices`, vouched by **the Oxy session** (the account) as one of Oxy's own apps: on the
   web by **an Oxy app assertion** (`verifyAppAssertion`, oxy ADR 0045: the page's origin, verified), on Android by **the
-  app's public Oxy client id** (`clientId`), read in Oxy's registry, with no attestation (B6, Telegram's model). The
+  app's public Oxy client id** (`clientId`), read in Oxy's registry, with no attestation (B6, Telegram's model). Which
+  apps are Oxy's own is Oxy's word, never a list in Allo: the assertion's signed `authority` (`first_party`), or the
+  client's application's trust fields (`isTrustedApplication`), both from Oxy's code registry (oxy ADR 0066). The
   server writes the device into the account's entry of the Key Transparency log (3.2) and answers with the log's
   receipt (the epoch it lands in).
 - The device is **active at once**: it can fetch key packages, open and create conversations, and send. It joins each
@@ -862,3 +864,12 @@ Mention can only send in place once it is a device that encrypts, so the milesto
   that had not sent anything yet also commits a removed device's Remove when it is the elector.
 - **The server**: production refuses to boot without the log's keys or with an `allo-kt` that does not rebuild its roots,
   and `allo-kt` is supervised (#452, #453).
+
+### 2026-12-16: which apps are Oxy's own comes from Oxy, not from a list here
+
+- `ALLO_DEVICE_APPLICATION_IDS` and its committed default list (`FIRST_PARTY_DEVICE_APPS`) are gone, as are AlloSDK's
+  `ALLO_APP_ALLO`/`ALLO_APP_MENTION` and `alloAppName` (which called any unknown app "Allo"). `POST /v1/devices` admits
+  an app when Oxy's signed app assertion says `authority: first_party` (oxy core 7.89.0, approved additive contract),
+  or, on Android, when the client id's application passes `isTrustedApplication`; a third party's app is refused (403),
+  and Oxy unreachable answers `unavailable` (503, the device retries), never a refusal. A device is listed by the name
+  it registered with ("Mention en Pixel"), else its platform.

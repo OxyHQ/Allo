@@ -7,10 +7,11 @@
 import AlloChat
 import SettingsDialog
 
-/// What a device's row says under its name: its app and platform, and when it was last seen (or that it waits to join).
+/// What a device's row says under its name: its platform (unless the name already is it), and when it was last seen (or that
+/// it waits to join).
 public func alloDeviceLine(_ device: AlloDevice) -> String {
-  var parts: [String] = [alloAppName(device.app)]
-  if !device.platform.isEmpty {
+  var parts: [String] = []
+  if !device.platform.isEmpty && !device.name.isEmpty {
     parts.append(alloPlatformName(device.platform))
   }
   if !device.active {

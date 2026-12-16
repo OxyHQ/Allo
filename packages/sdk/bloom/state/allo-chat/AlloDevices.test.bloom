@@ -3,10 +3,10 @@ import AlloChat
 // The account's devices (`AlloChat.devices()`, `removeDevice`): the account's list over the Oxy session, read and changed with no
 // engine, as a settings page does before the device has started.
 
-func instance(_ id: String, _ status: String, seen: String?, name: String = "", app: String = ALLO_APP_ALLO) -> JSONValue {
+func instance(_ id: String, _ status: String, seen: String?, name: String = "") -> JSONValue {
   var fields: [String: JSONValue] = [
     "id": String.encode(id),
-    "applicationId": String.encode(app),
+    "applicationId": String.encode("an-oxy-application"),
     "platform": String.encode("android"),
     "displayName": String.encode(name),
     "status": String.encode(status),
@@ -40,7 +40,7 @@ final class DevicesServer {
         [
           instance("old", "active", seen: "2026-12-01T10:00:00.000Z", name: "Allo en Pixel"),
           instance("gone", "revoked", seen: "2026-11-01T10:00:00.000Z"),
-          instance("new", "active", seen: "2026-12-10T10:00:00.000Z", app: ALLO_APP_MENTION),
+          instance("new", "active", seen: "2026-12-10T10:00:00.000Z", name: "Mention en Pixel"),
           instance("never", "active", seen: none),
         ],
         { $0 },
@@ -76,7 +76,7 @@ func listAndRemove() async -> [String] {
   let server = DevicesServer()
   let chat = devicesChat(server)
   let listed = await chat.devices() ?? []
-  var out: [String] = [listed.map { "\($0.id):\($0.active)" }.joined(","), alloDeviceTitle(listed[1])]
+  var out: [String] = [listed.map { "\($0.id):\($0.active)" }.joined(","), alloDeviceTitle(listed[0]), alloDeviceTitle(listed[1])]
   out.append("\(await chat.removeDevice("old")) \(server.removed.joined(",")) \(server.bearers.allSatisfy { $0 == "Bearer token-alice" })")
   server.failing = true
   out.append("\(await chat.devices() == none) \(await chat.removeDevice("new"))")
@@ -84,16 +84,18 @@ func listAndRemove() async -> [String] {
 }
 
 test("the account's devices (one registry, `/v1/devices`): removed ones left out, the rest by when they were last seen") {
-  #expect(await listAndRemove() == ["new:true,old:true,never:true", "Allo en Pixel", "true old true", "true false"])
+  #expect(await listAndRemove() == ["new:true,old:true,never:true", "Mention en Pixel", "Allo en Pixel", "true old true", "true false"])
 }
 
-test("a device without a name is called by its app") {
-  let device = AlloDevice(id: "d", app: ALLO_APP_MENTION, platform: "web", name: "", active: true, lastSeen: 0.0, this: false)
-  #expect(alloDeviceTitle(device) == "Mention")
+test("a device is called by the name it registered with, else by its platform; no app id is read") {
+  let named = AlloDevice(id: "d", platform: "web", name: "Mention en Chrome", active: true, lastSeen: 0.0, this: false)
+  let unnamed = AlloDevice(id: "e", platform: "android", name: "", active: true, lastSeen: 0.0, this: false)
+  #expect(alloDeviceTitle(named) == "Mention en Chrome")
+  #expect(alloDeviceTitle(unnamed) == "Android")
 }
 
 test("this device comes first, whatever was seen last") {
-  let here = AlloDevice(id: "here", app: ALLO_APP_ALLO, platform: "web", name: "", active: true, lastSeen: 1.0, this: true)
-  let other = AlloDevice(id: "other", app: ALLO_APP_ALLO, platform: "android", name: "", active: true, lastSeen: 5.0, this: false)
+  let here = AlloDevice(id: "here", platform: "web", name: "", active: true, lastSeen: 1.0, this: true)
+  let other = AlloDevice(id: "other", platform: "android", name: "", active: true, lastSeen: 5.0, this: false)
   #expect(alloDevicesOrdered([other, here]).map { $0.id } == ["here", "other"])
 }

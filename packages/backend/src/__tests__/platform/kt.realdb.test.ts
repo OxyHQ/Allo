@@ -50,7 +50,6 @@ let directory: KtDirectory;
 beforeAll(async () => {
   h = await createPlatformHarness({
     devices: {
-      firstPartyApps: new Set([APP]),
       verifyAssertion: (token, options) =>
         verifyAppAssertion(token, {
           ...options,
@@ -77,6 +76,7 @@ async function register(account: string) {
       sid: `fixture-${account}`,
       app: APP,
       platform: 'android',
+      authority: 'first_party',
       iat: now,
       exp: now + 300,
       jti: crypto.randomUUID(),

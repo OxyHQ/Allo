@@ -189,12 +189,11 @@ const HARNESS_ASSERTION = 'harness-assertion:';
 /**
  * The harness's registration path: an assertion `harness-assertion:<account>` is this session's own Allo app, the way a
  * test or a script registers (ADR 0003, B6: "tests and scripts get a test assertion path"). A suite that brings its own
- * verifier and list (`devices.realdb.test.ts`) keeps them for every other assertion and app.
+ * verifier (`devices.realdb.test.ts`) keeps it for every other assertion.
  */
 function harnessDevices(own: DeviceServiceDeps = {}): DeviceServiceDeps {
   return {
     ...own,
-    firstPartyApps: new Set([HARNESS_APP, ...(own.firstPartyApps ?? [])]),
     verifyAssertion: async (token, options) => {
       if (token?.startsWith(HARNESS_ASSERTION)) {
         return token === `${HARNESS_ASSERTION}${options.session.userId}`

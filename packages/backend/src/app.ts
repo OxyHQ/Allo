@@ -133,7 +133,7 @@ export interface CreateAppDependencies {
   blobMaxBytes: number;
   /** Per-account bounds on registering a device and opening a pending chat (`routes/v1/index.ts`). */
   writeLimits: WriteLimits;
-  /** `POST /v1/devices`'s assertion check and first-party list; Oxy's JWKS and `ALLO_DEVICE_APPLICATION_IDS` when absent. */
+  /** `POST /v1/devices`'s assertion check and Oxy registry lookups; Oxy's JWKS and registry when absent. */
   devices?: DeviceServiceDeps;
   /** Channels' account authority (ADR 0004); Oxy's `accountAccessFor` when absent. */
   channels?: ChannelRouteDeps;
