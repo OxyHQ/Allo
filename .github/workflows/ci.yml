@@ -595,9 +595,9 @@ jobs:
       - uses: actions/checkout@v7
 
       # The builder and the base images come from Google's Docker Hub mirror, never through the
-      # runner's Docker Hub login, so a Docker Hub outage cannot stop a deploy (OxyHQ/oxy#2726).
+      # runner's Docker Hub login, so a Docker Hub outage cannot stop a deploy (OxyHQ/oxy/.github/actions/buildx).
       - name: Set up Docker Buildx
-        uses: OxyHQ/oxy/.github/actions/buildx@a590dacb74e89e937905c847c58bc3d1936198f1
+        uses: OxyHQ/oxy/.github/actions/buildx@main
 
       # `--cache-from type=gha` needs the Actions runtime token and cache URL,
       # which GitHub gives to JavaScript actions and NOT to `run:` steps.
@@ -805,6 +805,20 @@ jobs:
   # a twin that ran is a failure. Not race-finish: its reapers run on
   # seldon-ci-light and only follow the cancellation, so needing it would wait
   # on Seldon.
+  # No image from Docker Hub anonymously (its 429s and failing runner login stopped CI and
+  # deploys on 2026-12-16): the guard every Oxy repository runs (OxyHQ/oxy .github/actions/no-docker-hub).
+  no-docker-hub:
+    name: No Docker Hub
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: OxyHQ/oxy/.github/actions/no-docker-hub@main
+
   ci-complete:
     name: CI complete
     if: always()
@@ -821,6 +835,7 @@ jobs:
       - sdk-rescue
       - app
       - image-smoke
+      - no-docker-hub
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -849,7 +864,7 @@ jobs:
             esac
           }
 
-          for job in changes race lint deploy-script-test app image-smoke; do
+          for job in changes race lint deploy-script-test app image-smoke no-docker-hub; do
             judge "$job" "$(result "$job")"
           done
 
