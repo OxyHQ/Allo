@@ -41,12 +41,6 @@ public func alloInstalledHere() -> Bool {
   InstalledApps.isInstalled(android: ALLO_ANDROID_PACKAGE, ios: ALLO_APP_SCHEME)
 }
 
-/// The rule on this platform, now (asked again on every visit: Allo may have been installed or removed meanwhile).
-public func alloChatPlaceHere() -> AlloChatPlace {
-  let web = ALLO_DEVICE_PLATFORM == "web"
-  return alloChatPlace(web: web, alloInstalled: !web && alloInstalledHere())
-}
-
 /// Whether this app's device takes chat notifications on this platform, now.
 public func alloChatNotifiesHere() -> Bool {
   let web = ALLO_DEVICE_PLATFORM == "web"

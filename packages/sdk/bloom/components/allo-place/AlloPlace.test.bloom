@@ -19,7 +19,6 @@ test("the app's device notifies only while Allo is not installed beside it") {
 
 test("on the web nothing is installed: the chats are the page's, and its device notifies") {
   #expect(alloInstalledHere() == false)
-  #expect(alloChatPlaceHere() == AlloChatPlace.web)
   #expect(alloChatNotifiesHere() == true)
 }
 
