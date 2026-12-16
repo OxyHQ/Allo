@@ -213,7 +213,7 @@ jobs:
     # no pg_trgm, so nothing here requires a runner that can host one.
     services: &backend-services
       postgres:
-        image: postgres:17-alpine
+        image: public.ecr.aws/docker/library/postgres:17-alpine
         env:
           POSTGRES_USER: allo
           POSTGRES_PASSWORD: allo
@@ -570,7 +570,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:17-alpine
+        image: public.ecr.aws/docker/library/postgres:17-alpine
         env:
           POSTGRES_USER: allo
           POSTGRES_PASSWORD: allo
