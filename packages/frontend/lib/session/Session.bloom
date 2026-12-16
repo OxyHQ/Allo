@@ -20,8 +20,8 @@ public let alloOxyClientId = "oxy_dk_7b2fab6623e0ac753b38319664d4f0c6bb164e5fc21
 /// (`bloom.json`'s `config`): api.allo.you in a release build, the backend on this machine in a debug build.
 public let alloAPIBase = BuildConfig.alloApi
 
-/// Oxy's API: the people, their names and pictures.
-public let oxyAPIBase = "https://api.oxy.so"
+/// Oxy's API (`BuildConfig.oxyApi`): the account, the people, their names and pictures.
+public let oxyAPIBase = BuildConfig.oxyApi
 
 /// Oxy's CDN (`OXY_CLOUD_URL`).
 let oxyCloud = "https://cloud.oxy.so"
@@ -52,7 +52,7 @@ func languageClient(_ base: String, _ language: String) -> HTTPClient {
 @MainActor
 public final class Session {
   /// The app's one session.
-  public static let shared = Session(account: OxyAccount(clientId: alloOxyClientId))
+  public static let shared = Session(account: OxyAccount(clientId: alloOxyClientId, apiURL: oxyAPIBase))
 
   /// The Oxy account every read and verb below hands to.
   public let account: OxyAccount

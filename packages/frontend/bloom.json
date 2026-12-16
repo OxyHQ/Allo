@@ -57,8 +57,10 @@
   // The build's configuration (Bloom ADR 0012): `BuildConfig.alloApi` is where Allo's API is. A debug build (`bloom dev`, `bloom run`)
   // talks to the backend on this machine (`bun run dev:backend`, port 4140; a phone reaches it with `adb reverse tcp:4140 tcp:4140`),
   // never to production, so it never registers a device on a real account. A release build talks to api.allo.you.
+  // `BuildConfig.oxyApi` is Oxy's API, production in every build: the account is Oxy's, a local port would read as signed out.
   "config": {
     "alloApi": { "debug": "http://localhost:4140", "release": "https://api.allo.you" },
+    "oxyApi": "https://api.oxy.so",
   },
   "web": {
     "documents": { "origin": "https://api.allo.you", "host": "allo.you" },
