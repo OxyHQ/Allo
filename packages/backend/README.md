@@ -466,9 +466,18 @@ This package declares no `lint` script: Biome lints it from the root (`bun run l
 
 ### Running the tests
 
-The suite in `src/__tests__/` needs a real PostgreSQL server and nothing else.
-Each `*.realdb.test.ts` file creates its own throwaway, fully-migrated database
-on it, named `oxydb_test_<hex>`, and drops it afterwards.
+The suite in `src/__tests__/` needs a real PostgreSQL server, and two builds of
+the engine's (`packages/engine`, Rust 1.100.1). Each `*.realdb.test.ts` file
+creates its own throwaway, fully-migrated database on it, named
+`oxydb_test_<hex>`, and drops it afterwards.
+
+- `ALLO_KT_BIN`, the Key Transparency directory (`cargo build -p allo-kt
+  --release` in `packages/engine`, then the path of `target/release/allo-kt`):
+  `platform/kt.realdb.test.ts` and the `integration/` suites run it.
+- The engine's test build for the web (`packages/engine/scripts/build-wasm.sh
+  --test-log`): the `integration/` suites' devices (`integration/device.ts`,
+  AlloSDK's `AlloChat` flows over the real engine) load it in bun, and trust the
+  suite's own Key Transparency log through its `ktUseLog`.
 
 ```bash
 docker compose -f docker-compose.postgres.yml up -d

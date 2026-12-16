@@ -1,12 +1,26 @@
+/**
+ * Homiio's managed team chats, the real engine against the real backend and a Homiio fixture: a case owner's device
+ * opens, grows and shrinks a group whose membership Homiio decides (`/v1/teams/prepare|finish`, its operation read back
+ * from Homiio with Allo's service token), while the group itself is MLS between the members' devices.
+ *
+ * AlloSDK has no team chat yet, so the group is driven with the engine's group operations directly (`createGroup`,
+ * `addDevices` with key packages verified against Key Transparency, `removeRevoked` with the account that leaves, and a
+ * `commit` with no change for an account that holds no leaf), with the device's own signing, posting and sync
+ * (`device.ts`). The account changes ride on the commit (`addedAccountIds`, `removedAccountIds`), which is what Allo checks
+ * against Homiio's operation.
+ */
 import { afterAll, beforeAll, expect, it } from 'bun:test';
 import { createHash, randomBytes } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import type { TeamOperation } from '@oxy.so/homiio-sdk';
 import { alloTeamForOxyService } from '@oxy.so/allo-sdk/server';
 import { SERVICE_AUDIENCE as HOMIIO_SERVICE_AUDIENCE } from '@oxy.so/homiio-sdk/server';
+import { HOMIIO_TEAM_OPERATION_HEADER } from '@oxy.so/homiio-contracts';
+import { TEAM_CAPABILITY_HEADER } from '@oxy.so/allo-contracts';
 import { managedTeams, conversations } from '../../db/schema';
 import { fixtureOxy } from '../platform/oxySafetyFixture';
-import { Harness, stopAll, texts, waitForText, waitJoined, waitFor } from './harness';
+import { StepError, type Held, type Submit, type Summary, type TestDevice } from './device';
+import { Harness, stopAll, waitFor, waitForText, waitHeld } from './harness';
 
 const team = alloTeamForOxyService(fixtureOxy);
 
@@ -45,6 +59,13 @@ afterAll(async () => {
   globalThis.fetch = realFetch;
   await h.shutdown();
 });
+
+interface Access {
+  operationId: string;
+  operationCapability: string;
+  teamReference: string;
+}
+
 function operation(
   owner: string,
   reference: string,
@@ -64,73 +85,263 @@ function operation(
     finalized: false,
   };
   operations.set(id, { value, capability });
-  return {
-    value,
-    access: { operationId: id, operationCapability: capability, teamReference: reference },
+  const access: Access = {
+    operationId: id,
+    operationCapability: capability,
+    teamReference: reference,
   };
+  return { value, access };
 }
 
-it('freezes through source failure and lost finalization, resumes same operation, removes all future delivery without deleting history', async () => {
+const teamHeaders = (access: Access) => ({
+  [TEAM_CAPABILITY_HEADER]: access.teamReference,
+  [HOMIIO_TEAM_OPERATION_HEADER]: access.operationCapability,
+});
+
+const prepareTeam = (device: TestDevice, access: Access) =>
+  device.signed(
+    'POST',
+    '/v1/teams/prepare',
+    { operationId: access.operationId },
+    teamHeaders(access),
+  );
+const finishTeam = (device: TestDevice, access: Access) =>
+  device.signed(
+    'POST',
+    '/v1/teams/finish',
+    { operationId: access.operationId },
+    teamHeaders(access),
+  );
+
+/** What a device prepared to create a team's group, kept so a retry after a lost reply posts the same request. */
+const creations = new Map<
+  string,
+  { device: TestDevice; groupId: string; request: Record<string, unknown>; conversationId?: string }
+>();
+
+/**
+ * The owner's device opens the team's group: a new MLS group with this device's leaf, and (when the members have
+ * verified devices with key packages) the member commit adding them, posted with the conversation. Once per operation:
+ * a second call posts the same request again, or reads the conversation it made.
+ */
+async function createTeam(owner: TestDevice, access: Access, members: string[]): Promise<Held> {
+  return owner.exclusive(async () => {
+    let made = creations.get(access.operationId);
+    if (made?.conversationId) {
+      const { conversation } = await owner.signed<{ conversation: Summary }>(
+        'GET',
+        `/v1/conversations/${made.conversationId}`,
+      );
+      return owner.held(conversation.id)!;
+    }
+    if (!made) {
+      const groupId = randomBytes(16).toString('base64');
+      await owner.engine.call('createGroup', { groupId });
+      const devices: string[] = [];
+      for (const account of members) {
+        const list = await owner.lookUp(account);
+        for (const d of list?.devices ?? []) devices.push(d.id);
+      }
+      let initialCommit: Submit | null = null;
+      if (devices.length > 0) {
+        const claim = await owner.signed<{ keyPackages: unknown[] }>(
+          'POST',
+          '/v1/key-packages/claim',
+          {
+            instanceIds: devices,
+          },
+        );
+        initialCommit = (
+          await owner.engine.call<{ event: Submit | null }>('addDevices', {
+            groupId,
+            claimed: claim.keyPackages,
+          })
+        ).event;
+      }
+      made = {
+        device: owner,
+        groupId,
+        request: {
+          kind: 'group',
+          teamOperationId: access.operationId,
+          mlsGroupId: groupId,
+          memberAccountIds: members,
+          idempotencyKey: randomBytes(16).toString('hex'),
+          ...(initialCommit ? { initialCommit } : {}),
+        },
+      };
+      creations.set(access.operationId, made);
+    }
+    const answer = await owner.signed<{ conversation: Summary }>(
+      'POST',
+      '/v1/conversations',
+      made.request,
+      teamHeaders(access),
+    );
+    expect(answer.conversation.mlsGroupId).toBe(made.groupId);
+    if (made.request.initialCommit)
+      await owner.engine.call('mergePending', { groupId: made.groupId });
+    made.conversationId = answer.conversation.id;
+    const held: Held = {
+      id: answer.conversation.id,
+      groupId: made.groupId,
+      peer: '',
+      kind: 'group',
+    };
+    owner.keep(held);
+    return held;
+  });
+}
+
+/**
+ * Posts a team commit, merged once Allo took it. A reply that never came is asked again with the same idempotency key
+ * (Allo answers the event it already holds); only a refusal clears the pending commit.
+ */
+async function postTeamCommit(device: TestDevice, conversation: Held, event: Submit) {
+  const target = `/v1/conversations/${conversation.id}/events`;
+  try {
+    try {
+      await device.signed('POST', target, event);
+    } catch (error) {
+      if (!(error instanceof StepError) || error.code !== 'unreachable') throw error;
+      await device.signed('POST', target, event);
+    }
+  } catch (error) {
+    await device.engine.call('clearPending', { groupId: conversation.groupId });
+    throw error;
+  }
+  await device.engine.call('mergePending', { groupId: conversation.groupId });
+}
+
+/** The owner's device adds every verified device of `account` (`addDevices`), naming the account it brings in. */
+async function addMember(owner: TestDevice, conversation: Held, account: string): Promise<void> {
+  await owner.exclusive(async () => {
+    const list = await owner.lookUp(account);
+    const claim = await owner.signed<{ keyPackages: unknown[] }>('POST', '/v1/key-packages/claim', {
+      instanceIds: (list?.devices ?? []).map((d) => d.id),
+    });
+    const added = await owner.engine.call<{ event: Submit | null }>('addDevices', {
+      groupId: conversation.groupId,
+      claimed: claim.keyPackages,
+    });
+    if (!added.event) throw new Error(`no device of ${account} to add`);
+    added.event.commit = { ...added.event.commit, addedAccountIds: [account] };
+    await postTeamCommit(owner, conversation, added.event);
+  });
+}
+
+/**
+ * The owner's device takes `account` out: every leaf of theirs (`removeRevoked` with the account that leaves), or, when
+ * they hold none, a commit that changes no leaf. Either way the epoch moves and the commit names the account.
+ */
+async function removeMember(owner: TestDevice, conversation: Held, account: string): Promise<void> {
+  await owner.exclusive(async () => {
+    const found = await owner.engine.call<{ status: string; event?: Submit }>('removeRevoked', {
+      groupId: conversation.groupId,
+      force: true,
+      left: [account],
+    });
+    let event: Submit;
+    if (found.status === 'commit' && found.event) event = found.event;
+    else {
+      expect(found.status).toBe('clean');
+      const out = await owner.engine.call<{ commit: string; groupInfo: string; epoch: number }>(
+        'commit',
+        { groupId: conversation.groupId, add: [], remove: [] },
+      );
+      event = {
+        idempotencyKey: randomBytes(16).toString('hex'),
+        kind: 'mls_commit',
+        epoch: out.epoch,
+        payload: out.commit,
+        commit: {
+          newEpoch: out.epoch + 1,
+          kind: 'member',
+          addedLeaves: [],
+          removedLeaves: [],
+          groupInfo: out.groupInfo,
+        },
+      };
+    }
+    event.commit = { ...event.commit, removedAccountIds: [account] };
+    await postTeamCommit(owner, conversation, event);
+  });
+}
+
+/** Resolves once Allo holds exactly `members` as the conversation's joined accounts. */
+async function confirmMembers(device: TestDevice, conversationId: string, members: string[]) {
+  const expected = [...members].sort().join('\0');
+  let found: Summary | null = null;
+  await waitFor(async () => {
+    found = (
+      await device.signed<{ conversation: Summary }>('GET', `/v1/conversations/${conversationId}`)
+    ).conversation;
+    return (
+      found.members
+        .filter((m) => m.state === 'joined')
+        .map((m) => m.accountId)
+        .sort()
+        .join('\0') === expected
+    );
+  });
+  return found!;
+}
+
+it('freezes through source failure and lost finalization, resumes the same operation, removes all future delivery without deleting history', async () => {
   const ownerId = h.account('owner');
   const memberId = h.account('member');
-  const owner = await h.makeClient(ownerId, 'owner', 'web');
-  const member = await h.makeClient(memberId, 'member', 'ios');
+  const owner = await h.install(ownerId, 'owner');
+  const member = await h.install(memberId, 'member', { platform: 'ios' });
   const reference = randomBytes(32).toString('base64url');
   const create = operation(ownerId, reference, [ownerId, memberId]);
   try {
-    const group = await owner.client.conversations.createGroupOnce(
-      create.value.id,
-      [memberId],
-      create.access,
-    );
+    const group = await createTeam(owner, create.access, [memberId]);
     const snapshot = await team.snapshot(reference);
     expect(snapshot?.frozen).toBe(true);
-    await waitJoined(member, group.id);
-    await owner.client.messages.send(group.id, 'paused-before-finalization');
-    await expect(owner.client.conversations.finishTeam(create.access)).rejects.toThrow();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(texts(member.client.messages.timeline(group.id))).not.toContain(
-      'paused-before-finalization',
-    );
+    await waitHeld(member, group.id);
+    // Frozen: Allo takes no message until Homiio's operation is finished.
+    await expect(owner.reply('paused-before-finalization', group.id)).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    await expect(finishTeam(owner, create.access)).rejects.toThrow();
     create.value.finalized = true;
     sourceOffline = true;
-    await expect(owner.client.conversations.finishTeam(create.access)).rejects.toThrow();
+    await expect(finishTeam(owner, create.access)).rejects.toThrow();
     expect((await team.snapshot(reference))?.frozen).toBe(true);
     sourceOffline = false;
-    await owner.client.conversations.finishTeam(create.access);
-    await owner.client.conversations.finishTeam(create.access); // lost response/replay
-    await waitForText(member, group.id, 'paused-before-finalization');
+    await finishTeam(owner, create.access);
+    await finishTeam(owner, create.access); // lost response/replay
+    await owner.reply('after-finalization', group.id);
+    await waitForText(member, group.id, 'after-finalization');
+    expect(member.timeline(group.id)[0].sender).toBe(ownerId);
+
     const remove = operation(ownerId, reference, [ownerId], 'remove');
-    await owner.client.conversations.prepareTeam(remove.access);
-    await owner.client.messages.send(group.id, 'future-members-only'); // pending app must not starve the Remove commit
-    await owner.client.conversations.removeMember(group.id, memberId);
-    const confirmed = await owner.client.conversations.confirmMembers(group.id, [ownerId]);
+    await prepareTeam(owner, remove.access);
+    await expect(owner.reply('future-members-only', group.id)).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    await removeMember(owner, group, memberId);
+    const confirmed = await confirmMembers(owner, group.id, [ownerId]);
     expect(confirmed.epoch).toBeGreaterThan(snapshot!.epoch);
     expect((await team.snapshot(reference))?.frozen).toBe(true);
-    await expect(owner.client.conversations.finishTeam(remove.access)).rejects.toThrow();
-    const resumed = await owner.client.conversations.prepareTeam(remove.access);
+    await expect(finishTeam(owner, remove.access)).rejects.toThrow();
+    const resumed = await prepareTeam(owner, remove.access);
     expect(resumed?.operationId).toBe(remove.value.id);
     remove.value.finalized = true;
-    await owner.client.conversations.finishTeam(remove.access);
-    await waitFor(() =>
-      owner.client.messages
-        .timeline(group.id)
-        .some(
-          (message) =>
-            message.content.kind === 'text' &&
-            message.content.body === 'future-members-only' &&
-            message.sendState === 'accepted',
-        ),
-    );
-    await member.client.sync.now();
-    expect(texts(member.client.messages.timeline(group.id))).toContain(
-      'paused-before-finalization',
-    );
-    expect(texts(member.client.messages.timeline(group.id))).not.toContain('future-members-only');
-    await expect(owner.client.conversations.prepareTeam(create.access)).rejects.toThrow();
+    await finishTeam(owner, remove.access);
+    await owner.reply('future-members-only', group.id);
+
+    // The member's device learns it was removed (the commit's `removedSelf`) and keeps what it read.
+    await waitFor(async () => {
+      await member.sync();
+      return member.held(group.id) === undefined;
+    });
+    expect(member.texts(group.id)).toContain('after-finalization');
+    expect(member.texts(group.id)).not.toContain('future-members-only');
+    await expect(prepareTeam(owner, create.access)).rejects.toThrow();
     const rows = await h.db.select().from(managedTeams).where(eq(managedTeams.id, group.id));
     expect(rows[0].readCapabilityHash).not.toBe(reference);
-    expect(JSON.stringify(rows)).not.toContain('paused-before-finalization');
+    expect(JSON.stringify(rows)).not.toContain('after-finalization');
   } finally {
     sourceOffline = false;
     await stopAll(owner, member);
@@ -141,44 +352,31 @@ it('rejects another owner, wrong capabilities and off-source additions; a leafle
   const ownerId = h.account('owner');
   const strangerId = h.account('stranger');
   const leafless = h.account('leafless');
-  const owner = await h.makeClient(ownerId, 'owner', 'web');
-  const stranger = await h.makeClient(strangerId, 'stranger', 'web');
+  const owner = await h.install(ownerId, 'owner');
+  const stranger = await h.install(strangerId, 'stranger');
   const reference = randomBytes(32).toString('base64url');
   const create = operation(ownerId, reference, [ownerId, leafless], 'open', h.unique('case'));
   try {
-    await expect(
-      stranger.client.conversations.createGroupOnce(
-        create.value.id,
-        [ownerId, leafless],
-        create.access,
-      ),
-    ).rejects.toThrow();
-    const group = await owner.client.conversations.createGroupOnce(
-      create.value.id,
-      [leafless],
-      create.access,
-    );
+    await expect(createTeam(stranger, create.access, [ownerId, leafless])).rejects.toThrow();
+    creations.delete(create.access.operationId);
+    const group = await createTeam(owner, create.access, [leafless]);
     expect(await team.snapshot(randomBytes(32).toString('base64url'))).toBeNull();
     await expect(
-      owner.client.conversations.prepareTeam({ ...create.access, operationCapability: 'wrong' }),
+      prepareTeam(owner, { ...create.access, operationCapability: 'wrong' }),
     ).rejects.toThrow();
     create.value.finalized = true;
-    await owner.client.conversations.finishTeam(create.access);
+    await finishTeam(owner, create.access);
     const remove = operation(ownerId, reference, [ownerId], 'remove', create.value.caseId);
-    await owner.client.conversations.prepareTeam(remove.access);
-    await owner.client.conversations.removeMember(group.id, leafless);
-    const confirmed = await owner.client.conversations.confirmMembers(group.id, [ownerId]);
+    await prepareTeam(owner, remove.access);
+    await removeMember(owner, group, leafless);
+    const confirmed = await confirmMembers(owner, group.id, [ownerId]);
     expect(confirmed.epoch).toBeGreaterThan(0);
     remove.value.finalized = true;
-    await owner.client.conversations.finishTeam(remove.access);
-    await owner.client.conversations.addMember(group.id, strangerId);
-    await owner.client.sync.flush();
+    await finishTeam(owner, remove.access);
+    // Homiio named no addition: Allo refuses it.
+    await expect(addMember(owner, group, strangerId)).rejects.toMatchObject({ status: 403 });
     expect((await team.snapshot(reference))?.memberAccountIds).toEqual([ownerId]);
-    const again = await owner.client.conversations.createGroupOnce(
-      create.value.id,
-      [leafless],
-      create.access,
-    );
+    const again = await createTeam(owner, create.access, [leafless]);
     expect(again.id).toBe(group.id);
     expect(
       (await h.db.select().from(conversations).where(eq(conversations.id, group.id))).length,
@@ -193,67 +391,55 @@ it('lost create and MLS replies retry one group and one accepted membership effe
   const memberId = h.account('member');
   let loseCreate = true;
   let loseCommit = false;
-  const owner = await h.makeClient(ownerId, 'owner', 'web', {
-    transport: {
-      fetch: (async (url, init) => {
-        const response = await globalThis.fetch(url, init);
-        if (
-          loseCreate &&
-          String(url).endsWith('/v1/conversations') &&
-          init?.method === 'POST' &&
-          response.ok
-        ) {
-          loseCreate = false;
-          throw new Error('create reply lost');
-        }
-        if (
-          loseCommit &&
-          String(url).endsWith('/events') &&
-          init?.method === 'POST' &&
-          response.ok
-        ) {
-          loseCommit = false;
-          throw new Error('MLS reply lost');
-        }
-        return response;
-      }) as typeof fetch,
-    },
+  const owner = await h.install(ownerId, 'owner', {
+    fetch: (async (url, init) => {
+      const response = await globalThis.fetch(url, init);
+      if (
+        loseCreate &&
+        String(url).endsWith('/v1/conversations') &&
+        init?.method === 'POST' &&
+        response.ok
+      ) {
+        loseCreate = false;
+        throw new Error('create reply lost');
+      }
+      if (loseCommit && String(url).endsWith('/events') && init?.method === 'POST' && response.ok) {
+        loseCommit = false;
+        throw new Error('MLS reply lost');
+      }
+      return response;
+    }) as typeof fetch,
   });
-  const member = await h.makeClient(memberId, 'member', 'ios');
+  const member = await h.install(memberId, 'member', { platform: 'ios' });
   const reference = randomBytes(32).toString('base64url');
   const create = operation(ownerId, reference, [ownerId], 'open', h.unique('case'));
   try {
-    await expect(
-      owner.client.conversations.createGroupOnce(create.value.id, [], create.access),
-    ).rejects.toThrow();
-    const group = await owner.client.conversations.createGroupOnce(
-      create.value.id,
-      [],
-      create.access,
-    );
+    await expect(createTeam(owner, create.access, [])).rejects.toMatchObject({
+      code: 'unreachable',
+    });
+    const group = await createTeam(owner, create.access, []);
     create.value.finalized = true;
-    await owner.client.conversations.finishTeam(create.access);
+    await finishTeam(owner, create.access);
     const add = operation(ownerId, reference, [ownerId, memberId], 'add', create.value.caseId);
-    await owner.client.conversations.prepareTeam(add.access);
+    await prepareTeam(owner, add.access);
     loseCommit = true;
-    await owner.client.conversations.addMember(group.id, memberId);
-    const added = await owner.client.conversations.confirmMembers(group.id, [ownerId, memberId]);
+    await addMember(owner, group, memberId);
+    expect(loseCommit).toBe(false);
+    const added = await confirmMembers(owner, group.id, [ownerId, memberId]);
     add.value.finalized = true;
-    await owner.client.conversations.finishTeam(add.access);
-    await waitJoined(member, group.id);
-    await owner.client.sync.flush();
-    const afterRetry = await team.snapshot(reference);
-    expect(afterRetry?.epoch).toBe(added.epoch);
-    await owner.client.messages.send(group.id, 'after recovered add');
+    await finishTeam(owner, add.access);
+    await waitHeld(member, group.id);
+    expect((await team.snapshot(reference))?.epoch).toBe(added.epoch);
+    await owner.reply('after recovered add', group.id);
     await waitForText(member, group.id, 'after recovered add');
     const remove = operation(ownerId, reference, [ownerId], 'remove', create.value.caseId);
-    await owner.client.conversations.prepareTeam(remove.access);
+    await prepareTeam(owner, remove.access);
     loseCommit = true;
-    await owner.client.conversations.removeMember(group.id, memberId);
-    const removed = await owner.client.conversations.confirmMembers(group.id, [ownerId]);
+    await removeMember(owner, group, memberId);
+    expect(loseCommit).toBe(false);
+    const removed = await confirmMembers(owner, group.id, [ownerId]);
     remove.value.finalized = true;
-    await owner.client.conversations.finishTeam(remove.access);
-    await owner.client.sync.flush();
+    await finishTeam(owner, remove.access);
     expect((await team.snapshot(reference))?.epoch).toBe(removed.epoch);
     expect(
       (

@@ -24,8 +24,8 @@ cd packages/frontend && bloom check && bloom test       # the app; `bloom dev we
 cd packages/sdk/bloom && bloom check && bloom test      # AlloSDK's Bloom package (needs the engine's test wasm: packages/engine/scripts/build-wasm.sh --test-log)
 ```
 
-Backend tests need a local Postgres and nothing else; see
-[`packages/backend/README.md`](packages/backend/README.md).
+Backend tests need a local Postgres, `ALLO_KT_BIN` (allo-kt) and the engine's test wasm
+(`packages/engine/scripts/build-wasm.sh --test-log`); see [`packages/backend/README.md`](packages/backend/README.md).
 
 ## Map
 

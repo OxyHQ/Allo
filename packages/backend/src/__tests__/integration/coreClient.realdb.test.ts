@@ -1,323 +1,280 @@
 /**
- * The real SDK against the real backend (Phase 2: instances, MLS, media).
+ * The real client against the real backend: devices, MLS and attachments.
  *
- * The harness (`harness.ts`) is `createApp` with the production
- * `requireInstance`, the production Socket.IO server and a real Postgres;
- * three `@allo/core` clients over real HTTP and real sockets on an ephemeral
- * port. The only double is Oxy.
+ * The harness (`harness.ts`) is `createApp` with the production `requireInstance`, the production Socket.IO server,
+ * the real Key Transparency directory and a real Postgres; devices over the real engine (`device.ts`, AlloSDK's
+ * `AlloChat` flows) on real HTTP and real sockets on an ephemeral port. The only double is Oxy.
  *
- * What this proves that the unit suites cannot: the SDK's request signing,
- * its MLS commits, welcomes, epoch handling and media encryption all round-trip
- * through THIS server's rules — and the server never holds a byte of
+ * What this proves that the unit suites cannot: the engine's request signing, its MLS commits, Welcomes, external joins,
+ * removals and attachment cipher all round-trip through THIS server's rules, and the server never holds a byte of
  * plaintext, asserted by searching every stored payload and blob.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { mocked } from '../testDoubles';
 import { and, eq } from 'drizzle-orm';
-import type { MediaRef } from '@allo/core';
 import * as schema from '../../db/schema';
-import { logger } from '../../utils/logger';
-import { Harness, stopAll, texts, waitFor, waitForText, waitJoined } from './harness';
+import { createHash } from 'node:crypto';
+import { BLOB_SHA256_HEADER } from '@allo/shared-types';
+import type { Attachment, TestDevice } from './device';
+import {
+  Harness,
+  logMark,
+  requestLog,
+  stopAll,
+  waitFor,
+  waitForText,
+  waitHeld,
+  waitSameEpoch,
+} from './harness';
 
 const h = new Harness();
 beforeAll(() => h.boot(), 180_000);
 afterAll(() => h.shutdown());
 
-describe('@allo/core against the real backend', () => {
-  it('DM: Alice(web) and Bob(ios) exchange text both ways over real HTTP and sockets', async () => {
+describe('the engine against the real backend', () => {
+  it('DM: Alice(web) and Bob(android) exchange text both ways over real HTTP and sockets', async () => {
     const aliceId = h.account('alice');
     const bobId = h.account('bob');
-    const alice = await h.makeClient(aliceId, 'Alice', 'web');
-    const bob = await h.makeClient(bobId, 'Bob', 'ios');
-    expect(alice.client.instance.state()).toBe('active');
-    expect(bob.client.instance.state()).toBe('active');
-    await waitFor(() => alice.client.sync.state() === 'live' && bob.client.sync.state() === 'live');
-
-    const conv = await alice.client.conversations.createDirect(bobId);
-    expect(conv.kind).toBe('dm');
-    await waitJoined(bob, conv.id);
+    const alice = await h.install(aliceId, 'Alice');
+    const bob = await h.install(bobId, 'Bob', { platform: 'android' });
+    expect(alice.connected && bob.connected).toBe(true);
 
     const hiBob = h.unique('hi bob');
-    await alice.client.messages.send(conv.id, hiBob);
-    const onBob = await waitForText(bob, conv.id, hiBob);
-    expect(onBob.senderAccountId).toBe(aliceId);
-    expect(onBob.isOwn).toBe(false);
+    expect(await alice.send(hiBob, bobId)).toBe('sent');
+    const conv = alice.heldWith(bobId)!;
+    expect(conv.kind).toBe('dm');
+    // Bob is nudged over his socket, opens the Welcome and the message: no call from the test.
+    await waitFor(() => bob.texts(conv.id).includes(hiBob));
+    const onBob = bob.timeline(conv.id).find((m) => m.text === hiBob)!;
+    // Who wrote it is the MLS credential of the leaf that sent it.
+    expect(onBob.sender).toBe(aliceId);
+    expect(onBob.senderInstance).toBe(alice.deviceId);
 
     const hiAlice = h.unique('hi alice');
-    await bob.client.messages.send(conv.id, hiAlice, { replyTo: onBob.id });
-    const reply = await waitForText(alice, conv.id, hiAlice);
-    expect(reply.replyTo).toBe(onBob.id);
+    expect(await bob.send(hiAlice, aliceId)).toBe('sent');
+    expect(bob.heldWith(aliceId)?.id).toBe(conv.id);
+    await waitFor(() => alice.texts(conv.id).includes(hiAlice));
+    expect(alice.timeline(conv.id).find((m) => m.text === hiAlice)?.sender).toBe(bobId);
 
-    // The server's view: two leaves, both active, one DM row.
-    const [row] = await h.db
-      .select()
-      .from(schema.conversations)
-      .where(eq(schema.conversations.id, conv.id));
+    // The server's view: two leaves, both active, one DM row, created with Bob's device in its first commit.
+    const row = await h.conversationRow(conv.id);
     expect(row.kind).toBe('dm');
-    const leaves = await h.db
-      .select()
-      .from(schema.conversationLeaves)
-      .where(eq(schema.conversationLeaves.conversationId, conv.id));
+    const leaves = await h.leavesOf(conv.id);
     expect(leaves.map((l) => l.state)).toEqual(['active', 'active']);
+    const welcomes = (await h.eventsOf(conv.id)).filter((e) => e.kind === 'mls_welcome');
+    expect(welcomes).toHaveLength(1);
+    expect(await h.recipientsOf(welcomes[0].id)).toEqual([bob.deviceId]);
 
     await stopAll(alice, bob);
   }, 60_000);
 
-  it("second device: Bob(desktop) pending → approved by Bob(ios) → added → decrypts Alice's next message, and its own reaches everyone", async () => {
+  it("second device: Bob's desktop is active at once, joins the DM by itself, reads Alice's next message (not the earlier one), and its own reaches everyone", async () => {
     const aliceId = h.account('alice');
     const bobId = h.account('bob');
-    const alice = await h.makeClient(aliceId, 'Alice', 'web');
-    const bobIos = await h.makeClient(bobId, 'Bob iOS', 'ios');
-    const conv = await alice.client.conversations.createDirect(bobId);
-    await waitJoined(bobIos, conv.id);
+    const alice = await h.install(aliceId, 'Alice');
+    const bobPhone = await h.install(bobId, 'Bob phone', { platform: 'android' });
     const before = h.unique('before desktop');
-    await alice.client.messages.send(conv.id, before);
-    await waitForText(bobIos, conv.id, before);
+    await alice.send(before, bobId);
+    const conv = alice.heldWith(bobId)!;
+    await waitFor(() => bobPhone.texts(conv.id).includes(before));
 
-    const bobDesktop = await h.makeClient(bobId, 'Bob desktop', 'desktop');
-    expect(bobDesktop.client.instance.state()).toBe('pending-approval');
-    await bobIos.client.instance.refreshPending();
-    const pending = bobIos.client.instance.pending();
-    expect(pending.map((p) => p.instance.id)).toEqual([bobDesktop.client.instanceId]);
-    await expect(
-      bobIos.client.instance.approve(pending[0].instance.id, 'not-the-challenge'),
-    ).rejects.toThrow(/challenge/);
-    await bobIos.client.instance.approve(pending[0].instance.id, pending[0].challenge);
-
-    // The approval reaches the desktop over its socket (`instance.approved`); the
-    // challenge stays on the row and is now published on the public projection.
-    await waitFor(() => bobDesktop.client.instance.state() === 'active');
+    // No pending state, no approval: the registration is a device, published in the log; its first start joins every
+    // 1:1 conversation of the account by external commit, checked by every member against the log.
+    const bobDesktop = await h.install(bobId, 'Bob desktop');
     const [desktopRow] = await h.db
       .select()
       .from(schema.clientInstances)
-      .where(eq(schema.clientInstances.id, bobDesktop.client.instanceId!));
+      .where(eq(schema.clientInstances.id, bobDesktop.deviceId));
     expect(desktopRow.status).toBe('active');
-    expect(desktopRow.enrollmentChallenge).toBe(pending[0].challenge);
-    expect(desktopRow.approvedByInstanceId).toBe(bobIos.client.instanceId);
-
-    await waitFor(async () => (await h.keyPackagesOf(bobDesktop.client.instanceId!)) > 0);
-    await bobIos.client.sync.now();
-    await waitJoined(bobDesktop, conv.id);
-    // History before the join is not decryptable from the group: it reaches the
-    // desktop only through the E2EE transfer the elector (Bob iOS) offers it once
-    // it is added. `phase3.realdb.test.ts` takes that path apart.
-    await waitForText(bobDesktop, conv.id, before, 20_000);
+    expect(bobDesktop.held(conv.id)).toBeDefined();
+    const epoch = await waitSameEpoch(conv.id, [alice, bobPhone, bobDesktop]);
+    expect(epoch).toBe(2);
+    // A device that joins sees messages from its join onward.
+    expect(bobDesktop.texts(conv.id)).toEqual([]);
 
     const after = h.unique('after desktop');
-    await alice.client.messages.send(conv.id, after);
-    await waitForText(bobIos, conv.id, after);
-    await waitForText(bobDesktop, conv.id, after);
+    await alice.send(after, bobId);
+    await waitFor(() => bobPhone.texts(conv.id).includes(after));
+    await waitFor(() => bobDesktop.texts(conv.id).includes(after));
 
     const fromDesktop = h.unique('from desktop');
-    await bobDesktop.client.messages.send(conv.id, fromDesktop);
-    await waitForText(bobIos, conv.id, fromDesktop);
-    await waitForText(alice, conv.id, fromDesktop);
-    expect(
-      bobIos.client.messages
-        .timeline(conv.id)
-        .find((i) => i.content.kind === 'text' && i.content.body === fromDesktop)?.isOwn,
-    ).toBe(true);
-    await waitFor(
-      () =>
-        alice.client.conversations.get(conv.id)?.epoch ===
-        bobDesktop.client.conversations.get(conv.id)?.epoch,
-    );
+    await bobDesktop.send(fromDesktop, aliceId);
+    await waitFor(() => alice.texts(conv.id).includes(fromDesktop));
+    await waitFor(() => bobPhone.texts(conv.id).includes(fromDesktop));
+    // On the phone it is the account's own message, by the desktop's leaf.
+    const onPhone = bobPhone.timeline(conv.id).find((m) => m.text === fromDesktop)!;
+    expect(onPhone.sender).toBe(bobId);
+    expect(onPhone.senderInstance).toBe(bobDesktop.deviceId);
 
-    const leaves = await h.db
-      .select()
-      .from(schema.conversationLeaves)
-      .where(eq(schema.conversationLeaves.conversationId, conv.id));
+    const leaves = await h.leavesOf(conv.id);
     expect(leaves.filter((l) => l.state === 'active')).toHaveLength(3);
+    const joins = (await h.eventsOf(conv.id)).filter(
+      (e) => e.kind === 'mls_commit' && e.senderInstanceId === bobDesktop.deviceId,
+    );
+    expect(joins).toHaveLength(1);
 
-    await stopAll(alice, bobIos, bobDesktop);
+    await stopAll(alice, bobPhone, bobDesktop);
   }, 90_000);
 
-  it('revocation: Bob(desktop) revokes Bob(ios); the remaining leaf removes it and its later sync cannot read what follows', async () => {
+  it("removal: Bob removes his phone from the desktop's settings; once the log drops it the elector's Remove re-keys the DM and the phone reads nothing after", async () => {
     const aliceId = h.account('alice');
     const bobId = h.account('bob');
-    const alice = await h.makeClient(aliceId, 'Alice', 'web');
-    const bobIos = await h.makeClient(bobId, 'Bob iOS', 'ios');
-    const conv = await alice.client.conversations.createDirect(bobId);
-    await waitJoined(bobIos, conv.id);
-    const bobDesktop = await h.makeClient(bobId, 'Bob desktop', 'desktop');
-    await bobIos.client.instance.refreshPending();
-    await bobIos.client.instance.approve(bobDesktop.client.instanceId!);
-    await waitFor(() => bobDesktop.client.instance.state() === 'active');
-    await waitFor(async () => (await h.keyPackagesOf(bobDesktop.client.instanceId!)) > 0);
-    await bobIos.client.sync.now();
-    await waitJoined(bobDesktop, conv.id);
-    await waitFor(
-      () =>
-        alice.client.conversations.get(conv.id)!.epoch ===
-        bobDesktop.client.conversations.get(conv.id)!.epoch,
-    );
-    const epochBefore = alice.client.conversations.get(conv.id)!.epoch;
+    const alice = await h.install(aliceId, 'Alice');
+    const bobPhone = await h.install(bobId, 'Bob phone', { platform: 'android' });
+    await alice.send(h.unique('hello'), bobId);
+    const conv = alice.heldWith(bobId)!;
+    await waitHeld(bobPhone, conv.id);
+    const bobDesktop = await h.install(bobId, 'Bob desktop');
+    const epochBefore = await waitSameEpoch(conv.id, [alice, bobPhone, bobDesktop]);
 
-    await bobDesktop.client.instance.revoke(bobIos.client.instanceId!);
-    await waitFor(() => bobIos.client.instance.state() === 'revoked');
-    // Server side: revoked, sockets cut, leaf marked removed pending a commit,
-    // then the desktop's Remove commit sets the epoch.
-    await waitFor(
-      async () => !(await h.sockets.realtime.isInstanceConnected(bobIos.client.instanceId!)),
+    // Settings → Devices → Remove, with the Oxy session (no device signature).
+    expect((await bobDesktop.devices()).map((d) => d.id).sort()).toEqual(
+      [bobPhone.deviceId, bobDesktop.deviceId].sort(),
     );
-    await waitFor(() => alice.client.conversations.get(conv.id)!.epoch === epochBefore + 1, 20_000);
-    const [iosLeaf] = await h.db
+    await bobDesktop.removeDevice(bobPhone.deviceId);
+    await h.ktSettled();
+    // Server side: revoked, sockets cut, leaf marked removed; then a member's Remove commit sets its epoch.
+    await waitFor(async () => !(await h.sockets.realtime.isInstanceConnected(bobPhone.deviceId)));
+    await waitFor(async () => {
+      await alice.sync();
+      return (await alice.epoch(conv.id)) === epochBefore + 1;
+    }, 30_000);
+    const [phoneLeaf] = await h.db
       .select()
       .from(schema.conversationLeaves)
       .where(
         and(
           eq(schema.conversationLeaves.conversationId, conv.id),
-          eq(schema.conversationLeaves.instanceId, bobIos.client.instanceId!),
+          eq(schema.conversationLeaves.instanceId, bobPhone.deviceId),
         ),
       );
-    expect(iosLeaf.state).toBe('removed');
-    expect(iosLeaf.removedEpoch).toBe(epochBefore + 1);
+    expect(phoneLeaf.state).toBe('removed');
+    expect(phoneLeaf.removedEpoch).toBe(epochBefore + 1);
+    const removal = (await h.eventsOf(conv.id)).filter((e) => e.kind === 'mls_commit').pop()!;
+    expect([alice.deviceId, bobDesktop.deviceId]).toContain(removal.senderInstanceId);
 
-    const afterRevoke = h.unique('after revoke');
-    await alice.client.messages.send(conv.id, afterRevoke);
-    await waitForText(bobDesktop, conv.id, afterRevoke);
+    const afterRemoval = h.unique('after removal');
+    await waitSameEpoch(conv.id, [alice, bobDesktop]);
+    await alice.send(afterRemoval, bobId);
+    await waitForText(bobDesktop, conv.id, afterRemoval);
 
-    // The revoked instance: the SDK has stopped its loops (a later `sync.now()`
-    // is a no-op, not a throw), the server refuses its signature outright, and
-    // nothing it holds can show the message.
-    await bobIos.client.sync.now().catch(() => undefined);
-    expect(texts(bobIos.client.messages.timeline(conv.id))).not.toContain(afterRevoke);
-    expect(bobIos.client.instance.state()).toBe('revoked');
-    const [iosRow] = await h.db
+    // The removed device: the server refuses its signature outright, nothing was addressed to it, and nothing it
+    // holds can show the message.
+    await expect(bobPhone.sync()).rejects.toMatchObject({ code: 'instance_revoked' });
+    expect(bobPhone.removed).toBe(true);
+    expect(bobPhone.texts(conv.id)).not.toContain(afterRemoval);
+    const [phoneRow] = await h.db
       .select()
       .from(schema.clientInstances)
-      .where(eq(schema.clientInstances.id, bobIos.client.instanceId!));
-    expect(iosRow.status).toBe('revoked');
-    expect(await h.sockets.realtime.isInstanceConnected(bobIos.client.instanceId!)).toBe(false);
-    // And the server wrote no delivery for it.
-    const deliveries = await h.db
-      .select()
-      .from(schema.instanceDeliveries)
-      .where(eq(schema.instanceDeliveries.instanceId, bobIos.client.instanceId!));
-    const afterRevokeEvents = await h.db
-      .select()
-      .from(schema.conversationEvents)
-      .where(
-        and(
-          eq(schema.conversationEvents.conversationId, conv.id),
-          eq(schema.conversationEvents.kind, 'app_message'),
-        ),
-      );
-    const last = afterRevokeEvents[afterRevokeEvents.length - 1];
-    expect(deliveries.map((d) => d.eventId)).not.toContain(last.id);
+      .where(eq(schema.clientInstances.id, bobPhone.deviceId));
+    expect(phoneRow.status).toBe('revoked');
+    const last = (await h.eventsOf(conv.id)).filter((e) => e.kind === 'app_message').pop()!;
+    expect(await h.recipientsOf(last.id)).not.toContain(bobPhone.deviceId);
 
-    await stopAll(alice, bobIos, bobDesktop);
+    await stopAll(alice, bobPhone, bobDesktop);
   }, 90_000);
 
-  it('epoch conflict: Alice and Bob(desktop) add Carol concurrently → one 409, Carol added once, everyone agrees', async () => {
+  it("epoch conflict: Bob's two new devices join the DM at once; one is answered 409, both end up in once, everyone agrees", async () => {
     const aliceId = h.account('alice');
     const bobId = h.account('bob');
-    const carolId = h.account('carol');
-    const alice = await h.makeClient(aliceId, 'Alice', 'web');
-    const bob = await h.makeClient(bobId, 'Bob desktop', 'desktop');
-    const carol = await h.makeClient(carolId, 'Carol', 'android');
-    const group = await alice.client.conversations.createGroup([bobId]);
-    await waitJoined(bob, group.id);
-    await waitFor(async () => (await h.keyPackagesOf(carol.client.instanceId!)) >= 2);
+    const alice = await h.install(aliceId, 'Alice');
+    const bobPhone = await h.install(bobId, 'Bob phone', { platform: 'android' });
+    await alice.send(h.unique('hello'), bobId);
+    const conv = alice.heldWith(bobId)!;
+    await waitHeld(bobPhone, conv.id);
 
-    const infoCalls = mocked(logger.info).mock.calls.length;
-    await Promise.all([
-      alice.client.conversations.addMember(group.id, carolId),
-      bob.client.conversations.addMember(group.id, carolId),
+    const mark = logMark();
+    const [laptop, tablet] = await Promise.all([
+      h.install(bobId, 'Bob laptop'),
+      h.install(bobId, 'Bob tablet'),
     ]);
-    for (const c of [alice, bob]) {
-      await c.client.sync.flush();
-      await c.client.sync.now();
-    }
-    await waitJoined(carol, group.id);
-    for (const c of [alice, bob, carol]) {
-      await c.client.sync.flush();
-      await c.client.sync.now();
-    }
+    // The loser of the race joins again from the newer GroupInfo (the next start's `joinMissing`).
+    for (const d of [laptop, tablet]) if (!d.held(conv.id)) await d.joinMissing();
+    expect(laptop.held(conv.id) && tablet.held(conv.id)).toBeTruthy();
 
-    // The 409 is visible in the request log (route template + status only).
-    const conflicts = mocked(logger.info)
-      .mock.calls.slice(infoCalls)
-      .filter(
-        ([message, meta]) =>
-          message === 'HTTP request completed' &&
-          (meta as { status: number; route: string }).status === 409,
-      );
+    const conflicts = requestLog(mark).filter((r) => r.status === 409);
     expect(conflicts.length).toBeGreaterThanOrEqual(1);
-    expect((conflicts[0][1] as { route: string }).route).toBe('/v1/conversations/:id/events');
+    expect(conflicts[0].route).toBe('/v1/conversations/:id/events');
 
-    const carolLeaves = await h.db
-      .select()
-      .from(schema.conversationLeaves)
-      .where(
-        and(
-          eq(schema.conversationLeaves.conversationId, group.id),
-          eq(schema.conversationLeaves.accountId, carolId),
-        ),
-      );
-    expect(carolLeaves).toHaveLength(1);
-    expect(carolLeaves[0].state).toBe('active');
-    const commits = await h.db
-      .select()
-      .from(schema.conversationEvents)
-      .where(
-        and(
-          eq(schema.conversationEvents.conversationId, group.id),
-          eq(schema.conversationEvents.kind, 'mls_commit'),
-        ),
-      );
-    expect(commits).toHaveLength(2);
-    const epochs = [alice, bob, carol].map((c) => c.client.conversations.get(group.id)!.epoch);
-    expect(new Set(epochs).size).toBe(1);
-    const [row] = await h.db
-      .select()
-      .from(schema.conversations)
-      .where(eq(schema.conversations.id, group.id));
-    expect(row.currentEpoch).toBe(epochs[0]);
+    for (const d of [laptop, tablet]) {
+      const leaves = (await h.leavesOf(conv.id)).filter((l) => l.instanceId === d.deviceId);
+      expect(leaves).toHaveLength(1);
+      expect(leaves[0].state).toBe('active');
+    }
+    const commits = (await h.eventsOf(conv.id)).filter((e) => e.kind === 'mls_commit');
+    // Alice's first commit (with Bob's phone), then one external join per new device.
+    expect(commits).toHaveLength(3);
+    const epoch = await waitSameEpoch(conv.id, [alice, bobPhone, laptop, tablet]);
+    expect(epoch).toBe(3);
+    expect((await h.conversationRow(conv.id)).currentEpoch).toBe(epoch);
 
-    const three = h.unique('three of us');
-    await alice.client.messages.send(group.id, three);
-    await waitForText(bob, group.id, three);
-    await waitForText(carol, group.id, three);
-    await stopAll(alice, bob, carol);
+    const all = h.unique('all of us');
+    await alice.send(all, bobId);
+    for (const d of [bobPhone, laptop, tablet]) await waitForText(d, conv.id, all);
+    await stopAll(alice, bobPhone, laptop, tablet);
   }, 90_000);
 
-  it("media: an uploaded file's plaintext is nowhere on the server; the recipient decrypts it", async () => {
+  it('attachment: the engine seals the file before it leaves the device; its plaintext is nowhere on the server, and the recipient opens it', async () => {
     const aliceId = h.account('alice');
     const bobId = h.account('bob');
-    const alice = await h.makeClient(aliceId, 'Alice', 'web');
-    const bob = await h.makeClient(bobId, 'Bob', 'ios');
-    const conv = await alice.client.conversations.createDirect(bobId);
-    await waitJoined(bob, conv.id);
-    const bytes = new Uint8Array(5000).map((_, i) => (i * 7) & 0xff);
-    await alice.client.media.upload(conv.id, bytes, {
-      kind: 'file',
-      filename: 'data.bin',
-      mime: 'application/octet-stream',
-      caption: h.unique('cap'),
-    });
-    await waitFor(() =>
-      bob.client.messages.timeline(conv.id).some((i) => i.content.kind === 'media'),
-    );
-    const item = bob.client.messages.timeline(conv.id).find((i) => i.content.kind === 'media')!;
-    const media = (item.content as { media: { ref: MediaRef; size: number } }).media;
-    expect(media.size).toBe(5000);
-    const got = await bob.client.media.download(media.ref);
-    expect(Buffer.compare(Buffer.from(got), Buffer.from(bytes))).toBe(0);
+    const alice = await h.install(aliceId, 'Alice');
+    const bob = await h.install(bobId, 'Bob', { platform: 'android' });
+    await alice.send(h.unique('a file follows'), bobId);
+    const conv = alice.heldWith(bobId)!;
+    await waitHeld(bob, conv.id);
 
-    // The blob row holds ciphertext, is retained (referenced by the event), and
-    // no blob anywhere contains a window of the plaintext.
-    const [blob] = await h.db
-      .select()
-      .from(schema.blobs)
-      .where(eq(schema.blobs.id, media.ref.blobId));
+    // AlloSDK's attachment message (ADR 0005): the file sealed a chunk at a time under a fresh key (`fileKey`,
+    // `fileSeal`) and stored as ciphertext; the key travels only inside the MLS message. Here the ciphertext is kept in
+    // Allo's blob store, where the app keeps it in the person's Oxy files.
+    const bytes = new Uint8Array(5000).map((_, i) => (i * 7) & 0xff);
+    const caption = h.unique('cap');
+    const key = await alice.engine.call<string>('fileKey');
+    const sealed = Buffer.from(
+      await alice.engine.call<string>('fileSeal', {
+        key,
+        index: 0,
+        last: true,
+        plaintext: Buffer.from(bytes).toString('base64'),
+      }),
+      'base64',
+    );
+    const uploaded = await uploadBlob(alice, sealed);
+    const file: Attachment = {
+      id: uploaded,
+      key,
+      chunk: 1048576,
+      size: sealed.length,
+      plain: bytes.length,
+      kind: 'file',
+      mime: 'application/octet-stream',
+      name: 'data.bin',
+    };
+    await alice.exclusive(() =>
+      alice.postSealed(JSON.stringify({ v: 1, t: 'attachment', file, caption }), conv, [uploaded]),
+    );
+    await waitFor(async () => {
+      await bob.sync();
+      return bob.timeline(conv.id).some((m) => m.attachment);
+    });
+    const got = bob.timeline(conv.id).find((m) => m.attachment)!;
+    expect(got.text).toBe(caption);
+    expect(got.attachment?.plain).toBe(5000);
+    const fetched = await downloadBlob(bob, got.attachment!.id);
+    const opened = await bob.engine.call<string>('fileOpen', {
+      key: got.attachment!.key,
+      index: 0,
+      last: true,
+      ciphertext: fetched.toString('base64'),
+    });
+    expect(Buffer.compare(Buffer.from(opened, 'base64'), Buffer.from(bytes))).toBe(0);
+
+    // The blob row holds ciphertext, is retained (referenced by the event), and no blob or payload anywhere contains a
+    // window of the plaintext.
+    const [blob] = await h.db.select().from(schema.blobs).where(eq(schema.blobs.id, uploaded));
     expect(blob.expiresAt).toBeNull();
-    expect(blob.size).toBeGreaterThanOrEqual(5000);
-    const stored = await h.db.select().from(schema.blobBytes);
-    expect(stored.length).toBeGreaterThanOrEqual(1);
+    expect(blob.size).toBe(sealed.toString('base64').length);
     const window = Buffer.from(bytes.subarray(0, 64));
-    for (const row of stored) expect(Buffer.from(row.data).includes(window)).toBe(false);
+    for (const stored of await h.allBlobBytes()) expect(stored.includes(window)).toBe(false);
     for (const payload of await h.allPayloads()) expect(payload.includes(window)).toBe(false);
     await stopAll(alice, bob);
   }, 60_000);
@@ -340,3 +297,43 @@ describe('@allo/core against the real backend', () => {
     ).toBe(true);
   });
 });
+
+/**
+ * `POST /v1/blobs`, signed by the device: its id. The engine signs a request over its exact text, so the ciphertext goes up
+ * as base64 text (the bytes Allo stores are that text).
+ */
+async function uploadBlob(device: TestDevice, ciphertext: Buffer): Promise<string> {
+  const body = ciphertext.toString('base64');
+  const headers = await device.engine.call<Record<string, string>>('signRequest', {
+    method: 'POST',
+    target: '/v1/blobs',
+    timestampMs: Date.now(),
+    body,
+  });
+  const response = await fetch(`${h.baseUrl}/v1/blobs`, {
+    method: 'POST',
+    headers: {
+      ...headers,
+      authorization: device.bearer(),
+      'content-type': 'application/octet-stream',
+      [BLOB_SHA256_HEADER]: createHash('sha256').update(body).digest('hex'),
+    },
+    body,
+  });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { blobId: string }).blobId;
+}
+
+/** `GET /v1/blobs/:id`, signed by the device: the ciphertext. */
+async function downloadBlob(device: TestDevice, id: string): Promise<Buffer> {
+  const headers = await device.engine.call<Record<string, string>>('signRequest', {
+    method: 'GET',
+    target: `/v1/blobs/${id}`,
+    timestampMs: Date.now(),
+  });
+  const response = await fetch(`${h.baseUrl}/v1/blobs/${id}`, {
+    headers: { ...headers, authorization: device.bearer() },
+  });
+  expect(response.status).toBe(200);
+  return Buffer.from(await response.text(), 'base64');
+}
