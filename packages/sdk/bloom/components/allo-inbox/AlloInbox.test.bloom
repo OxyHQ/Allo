@@ -189,7 +189,7 @@ test("a host that only reads channels gives no admin the composer, Edit, Delete 
   var deleted = admin
   deleted.state = "deleted"
   #expect(!alloChannelComposes(deleted, administers: true))
-  #expect(AlloChannelsHost.http(readerId: "me", authorization: { none }).administers)
+  #expect(AlloChannelsHost.http(readerId: "me", apiURL: "https://allo.test", authorization: { none }).administers)
 }
 
 test("a conversation opened at a message or a post takes its thread there once, and only when there is one") {

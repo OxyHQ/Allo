@@ -1,6 +1,6 @@
 // `AlloChat`: this app installation as a device of the person's Allo chats (ADR 0003): sign in with Oxy and chat at once.
 //
-//     let chat = AlloChat(host: AlloChatHost(accountId: id, apiURL: ALLO_API_URL, platform: "android",
+//     let chat = AlloChat(host: AlloChatHost(accountId: id, apiURL: BuildConfig.alloApi, platform: "android",
 //       deviceName: "Mention en Pixel", authorization: { await account.authorization() },
 //       appAssertion: { await account.appAssertion()?.assertion }, clientId: mentionOxyClientId))
 //     .task { _ = await chat.start() }                    // registers the device the first time, silently
@@ -40,11 +40,9 @@
 import AlloShare
 import MlsEngine
 
-/// Allo's API in production.
-public let ALLO_API_URL = "https://api.allo.you"
-
 /// The most epochs one `GET /v1/kt/audit` spans (the server's `KT_AUDIT_MAX_EPOCHS`): a device further behind asks again.
 let KT_AUDIT_STEP = 1000
+
 /// Key packages kept on the server for this device; topped up below the low mark.
 public let ALLO_KEY_PACKAGE_TARGET = 20
 public let ALLO_KEY_PACKAGE_LOW = 8
@@ -54,7 +52,9 @@ public let ALLO_MESSAGES_KEPT = 200
 /// What the host gives: the account, where Allo's API is, the session as functions, and what this device is called.
 public struct AlloChatHost {
   public let accountId: String
-  public var apiURL: String = ALLO_API_URL
+  /// Where Allo's API is: the host's build configuration (`bloom.json`'s `config`, `BuildConfig.alloApi`), never a default, so a
+  /// debug build never talks to production.
+  public var apiURL: String
   /// `android`, `ios` or `web`.
   public let platform: String
   /// What the person's other devices call this one ("Mention en Pixel").
@@ -113,11 +113,11 @@ public struct AlloTransport {
     self.send = send
   }
 
-  /// Bloom's HTTP client on `apiURL` (the host's: `AlloChatHost.apiURL`, `ALLO_API_URL` unless the app configures one). One
+  /// Bloom's HTTP client on `apiURL` (the host's: `AlloChatHost.apiURL`). One
   /// that is not an absolute URL stops here, loudly, as the chat is built: never Allo's production API in its place. Why: it
   /// was, silently, so a misconfigured app or a test's unreachable URL asked production (OxyHQ/oxy#2678 for Oxy's client).
   public static func http(_ apiURL: String) -> AlloTransport {
-    let client = HTTPClient(baseURL: URL.parse(apiURL) ?? fatal("AlloTransport: the API URL \"\(apiURL)\" is not an absolute URL; configure a URL, or none for \(ALLO_API_URL)"))
+    let client = HTTPClient(baseURL: URL.parse(apiURL) ?? fatal("AlloTransport: the API URL \"\(apiURL)\" is not an absolute URL"))
     return AlloTransport(
       target: { path, query in alloPathOf(client.url(path, query: query).absoluteString) },
       send: { request in await alloHTTPSend(client, request) },

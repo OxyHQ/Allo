@@ -8,8 +8,6 @@
 // never from these routes. This module imports neither the engine nor AlloChat, so an app that shows only standard
 // channels (a web host with no chat device) builds without them.
 
-/// Allo's API in production.
-public let ALLO_CHANNELS_API_URL = "https://api.allo.you"
 /// Where a standard channel lives on the web.
 public let ALLO_CHANNELS_WEB_URL = "https://allo.you/ch"
 /// The quick reactions a post offers.
@@ -405,11 +403,11 @@ public struct AlloChannelsHost {
   /// Who an Oxy account is (its name, handle and picture), for a private channel's follow requests; none when unknown.
   public var person: (String) async -> AlloChannelOwner? = { _ in none }
 
-  /// Bloom's HTTP client on `apiURL`, each request carrying the session's `Authorization` when there is one. Only an absent
-  /// `apiURL` is Allo's (`ALLO_CHANNELS_API_URL`); a configured one that is not an absolute URL stops here, loudly, never Allo's
+  /// Bloom's HTTP client on `apiURL` (the host's build configuration, `BuildConfig.alloApi`; there is no default), each request
+  /// carrying the session's `Authorization` when there is one. One that is not an absolute URL stops here, loudly, never Allo's
   /// production API in its place.
-  public static func http(readerId: String?, apiURL: String = ALLO_CHANNELS_API_URL, authorization: () async -> String?) -> AlloChannelsHost {
-    let client = HTTPClient(baseURL: URL.parse(apiURL) ?? fatal("AlloChannelsHost: the API URL \"\(apiURL)\" is not an absolute URL; configure a URL, or none for \(ALLO_CHANNELS_API_URL)"))
+  public static func http(readerId: String?, apiURL: String, authorization: () async -> String?) -> AlloChannelsHost {
+    let client = HTTPClient(baseURL: URL.parse(apiURL) ?? fatal("AlloChannelsHost: the API URL \"\(apiURL)\" is not an absolute URL"))
     return AlloChannelsHost(readerId: readerId, send: { request in
       var authorized = client
       if let value = await authorization() {

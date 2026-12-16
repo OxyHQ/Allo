@@ -337,8 +337,7 @@ test("creating: a handle checked first, a private channel only with the host's d
   #expect(await creating() == ["me,org", "invalid_handle", "private_unavailable", "club", "handle_taken", "club", "Club", "standard", "https://cloud.oxy.so/a.png", "club", "made", "channel:club|me,channel:taken|me", "me", "no kind", "handle_taken", "0", "club"])
 }
 
-test("AlloChannelsHost.http is built on the API URL it is given; only an absent one is Allo's") {
-  #expect(URL.parse(ALLO_CHANNELS_API_URL)?.host == "api.allo.you")
+test("AlloChannelsHost.http is built on the API URL it is given, the host's; there is no default") {
   #expect(AlloChannelsHost.http(readerId: none, apiURL: "https://allo.test", authorization: { none }).readerId == none)
   // A configured API URL that does not parse stops AlloChannelsHost.http with a fatal error, never Allo's API in its place:
   // not testable here, it ends the process.
