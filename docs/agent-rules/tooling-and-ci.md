@@ -13,7 +13,9 @@ SDK packages' typecheck and tests, and the app (`packages/frontend`, Bloom): `bl
 the production web build, against the Bloom commit `packages/frontend/bloom.pin` names and oxy's `main`, laid out beside
 the checkout. The SDK jobs still typecheck and test the legacy `@allo/core` and `@allo/react` until they are deleted. `app-android.yml` compiles the
 app's Android Kotlin; `engine.yml` tests the engine and AlloSDK's Bloom package. Running the backend suite locally needs a Postgres
-server and nothing else: the `*.realdb.test.ts` suites each create their own throwaway, fully-migrated database on it.
+server (the `*.realdb.test.ts` suites each create their own throwaway, fully-migrated database on it), `ALLO_KT_BIN` and
+the engine's test build for the web (`build-wasm.sh --test-log`), which the backend job builds too: the `integration/`
+suites drive the real backend with devices over the real engine (`integration/device.ts`, AlloSDK's `AlloChat` flows).
 `packages/backend/README.md` has the commands.
 
 Routes are checked by `bloom check`: the app's `Route` enum is written from `app/`, so a push to a route that does not exist does not

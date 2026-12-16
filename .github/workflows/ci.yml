@@ -109,10 +109,9 @@ jobs:
             backend:
               - *sdk
               - 'packages/backend/**'
-              # kt.realdb.test.ts runs the real allo-kt.
-              - 'packages/engine/Cargo.toml'
-              - 'packages/engine/Cargo.lock'
-              - 'packages/engine/kt/**'
+              # kt.realdb.test.ts runs the real allo-kt, and the integration
+              # suites' devices run the engine's web build.
+              - 'packages/engine/**'
             # The Bloom app and what it builds from: AlloSDK's Bloom package and the engine (its Bloom wrapper and the
             # Rust it compiles to wasm for the web).
             app:
@@ -193,9 +192,10 @@ jobs:
     permissions: &race-lane-permissions
       contents: read
       actions: read # the Seldon race guard reads this run's jobs
-    # Measured 1-2 min on main; the bound only stops a hang from holding one of
-    # the org's 20 shared job slots for GitHub's 6-hour default.
-    timeout-minutes: 20
+    # Measured 1-2 min on main before it built the engine's wasm for the
+    # integration suites; the bound only stops a hang from holding one of the
+    # org's 20 shared job slots for GitHub's 6-hour default.
+    timeout-minutes: 30
     env: &backend-env
       # The server the realdb suites create their throwaway databases ON. Plain
       # `postgres`, the maintenance database — never a database a suite writes
@@ -248,15 +248,23 @@ jobs:
         run: bun install --frozen-lockfile
 
       # The Key Transparency directory the backend runs as its child process
-      # (ADR 0003, 3.2): kt.realdb.test.ts runs the real binary. The toolchain
-      # the Engine workflow and the image's `kt` stage pin.
+      # (ADR 0003, 3.2): kt.realdb.test.ts and the integration suites run the
+      # real binary. The toolchain the Engine workflow and the image's `kt`
+      # stage pin.
       - name: Build allo-kt
         working-directory: packages/engine
         run: |
-          rustup toolchain install 1.100.1 --profile minimal
+          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
           rustup default 1.100.1
           cargo build -p allo-kt --release --locked
           echo "ALLO_KT_BIN=$PWD/target/release/allo-kt" >> "$GITHUB_ENV"
+
+      # The engine the integration suites' devices run (`src/__tests__/integration/device.ts`): its web build, as a test
+      # build (`--test-log`: `ktUseLog`, so a device trusts the suite's own Key Transparency log), as the Engine
+      # workflow builds it for AlloSDK's tests. Never an app's artifact: every app's build script refuses it.
+      - name: Build the engine for the tests (test-log)
+        working-directory: packages/engine
+        run: ./scripts/build-wasm.sh --test-log
 
       - name: Typecheck backend
         run: bun run typecheck:backend
@@ -283,7 +291,7 @@ jobs:
     needs: [changes, race]
     if: ${{ !cancelled() && needs.race.outputs.race == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     concurrency:
       group: seldon-race-${{ github.run_id }}-${{ github.run_attempt }}-hosted-Backend typecheck + tests
     permissions: *race-lane-permissions
@@ -301,7 +309,7 @@ jobs:
     needs: [changes, backend]
     if: ${{ !cancelled() && needs.backend.result == 'failure' && vars.CI_SELDON_RACE == 'true' && github.run_attempt == 1 && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !github.event.pull_request.head.repo.fork }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions: *race-lane-permissions
     env: *backend-env
     services: *backend-services

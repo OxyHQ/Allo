@@ -186,12 +186,17 @@ export const TEST_BLOB_MAX_BYTES = 64 * 1024;
 export const HARNESS_APP = 'app-harness';
 const HARNESS_ASSERTION = 'harness-assertion:';
 
+/** The harness's app assertion for `accountId`'s session (`X-Oxy-App-Assertion`): what a test device registers with. */
+export function harnessAssertion(accountId: string): string {
+  return `${HARNESS_ASSERTION}${accountId}`;
+}
+
 /**
  * The harness's registration path: an assertion `harness-assertion:<account>` is this session's own Allo app, the way a
  * test or a script registers (ADR 0003, B6: "tests and scripts get a test assertion path"). A suite that brings its own
  * verifier (`devices.realdb.test.ts`) keeps it for every other assertion.
  */
-function harnessDevices(own: DeviceServiceDeps = {}): DeviceServiceDeps {
+export function harnessDevices(own: DeviceServiceDeps = {}): DeviceServiceDeps {
   return {
     ...own,
     verifyAssertion: async (token, options) => {
@@ -303,7 +308,7 @@ export class TestInstance<R = RegisterDeviceResponse> {
     const response = await request(app)
       .post('/v1/devices')
       .set(USER_HEADER, accountId)
-      .set(APP_ASSERTION_HEADER, `${HARNESS_ASSERTION}${accountId}`)
+      .set(APP_ASSERTION_HEADER, harnessAssertion(accountId))
       .send({
         platform: options.platform ?? 'web',
         displayName: options.displayName ?? 'test device',
