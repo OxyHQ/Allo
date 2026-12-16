@@ -440,7 +440,7 @@ describe('native cold call delivery', () => {
       notification,
     ) => {
       sent.push({ devices, notification });
-      return { rejected: [], hasTransientFailure: false };
+      return { rejected: [], hasTransientFailure: false, failed: [] };
     };
     await Promise.all([runCallPushTick({ push }), runCallPushTick({ push })]);
     const rings = sent.filter((entry) => entry.notification.data.callId === id);
@@ -492,11 +492,15 @@ describe('native cold call delivery', () => {
     const id = (await ring(a, conversationId)).body.call.id;
     let attempts = 0;
     const push: typeof import('../../services/push/dispatch').sendPush = async (
-      _devices,
+      devices,
       notification,
     ) => {
       if (notification.data.callId === id) attempts++;
-      return { rejected: [], hasTransientFailure: true };
+      return {
+        rejected: [],
+        hasTransientFailure: true,
+        failed: devices.map((device) => device.token),
+      };
     };
     await runCallPushTick({ push });
     await runCallPushTick({ push });

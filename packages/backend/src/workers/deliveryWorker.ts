@@ -37,17 +37,12 @@ import { sendPush, type PushDispatchResult } from '../services/push/dispatch';
 import { pushDeviceFor, type PushDevice, type PushNotification } from '../services/push/delivery';
 import { getRealtime, type Realtime } from '../runtime/realtime';
 import { logger } from '../utils/logger';
+import { runChannelPushTick } from '../services/channels/channelPush';
+import { backoffMs, DELIVERY_LEASE_MS, MAX_DELIVERY_ATTEMPTS } from './outboxRetry';
 
 export const DELIVERY_BATCH_SIZE = 100;
 export const DELIVERY_INTERVAL_MS = 1_000;
-export const DELIVERY_LEASE_MS = 30_000;
-export const MAX_DELIVERY_ATTEMPTS = 20;
-const MAX_BACKOFF_MS = 60 * 60 * 1_000;
-
-/** `min(2^attempts s, 1h)`. */
-export function backoffMs(attempts: number): number {
-  return Math.min(1_000 * 2 ** Math.min(attempts, 30), MAX_BACKOFF_MS);
-}
+export { backoffMs, DELIVERY_LEASE_MS, MAX_DELIVERY_ATTEMPTS };
 
 /** The only notification this worker ever sends. No content, by construction. */
 export function pushNotificationFor(conversationId: string, eventId: string): PushNotification {
@@ -284,14 +279,21 @@ export function startDeliveryWorker(deps: DeliveryWorkerDeps = {}): void {
   const leaseOwner = deps.leaseOwner ?? `allo-delivery-${randomUUID()}`;
   const tick = () => {
     if (inFlight || stopped) return;
-    inFlight = runDeliveryTick({ ...deps, leaseOwner })
-      .then((result) => {
-        if (result.claimed > 0) logger.debug('delivery tick', result);
-      })
-      .catch((error: unknown) => logger.error('delivery tick failed', error))
-      .finally(() => {
-        inFlight = undefined;
-      });
+    // The chat's outbox and the channels' (`push_outbox`), one worker and one retry policy; neither holds up the other.
+    inFlight = Promise.all([
+      runDeliveryTick({ ...deps, leaseOwner })
+        .then((result) => {
+          if (result.claimed > 0) logger.debug('delivery tick', result);
+        })
+        .catch((error: unknown) => logger.error('delivery tick failed', error)),
+      runChannelPushTick({ ...deps, leaseOwner })
+        .then((result) => {
+          if (result.claimed > 0) logger.debug('channel push tick', result);
+        })
+        .catch((error: unknown) => logger.error('channel push tick failed', error)),
+    ]).finally(() => {
+      inFlight = undefined;
+    });
   };
   tick();
   timer = setInterval(tick, DELIVERY_INTERVAL_MS);

@@ -29,6 +29,7 @@ import { expireDueOffers } from './platform/historyRepository';
 import { blobs } from './schema/blobs';
 import { instanceDeliveries } from './schema/deliveries';
 import { historyOffers } from './schema/history';
+import { pushOutbox } from './schema/pushOutbox';
 import { moderationEvents, moderationOutbox } from './schema/moderation';
 import { callParticipants, calls } from './schema/calls';
 import { statuses, statusKeys, statusViews } from './schema/statuses';
@@ -69,6 +70,15 @@ export const EXPIRY_SWEEP_TARGETS: readonly ExpirySweepTarget[] = [
       'through `GET /v1/conversations/:id/events`. The row is what makes the ' +
       'cursor dense, so the deadline is the bound on how far behind a device ' +
       'may fall before it has to resync rather than catch up.',
+  },
+  {
+    table: pushOutbox,
+    column: pushOutbox.expiresAt,
+    retentionSeconds: 0,
+    reason:
+      'Channel post pushes, dated 7 days out at insert (the fan-out row with the post, each device row with it). ' +
+      'A push still pending at its deadline is dropped unsent: a week-old "new post" is noise, and the post itself ' +
+      'stays in the feed.',
   },
   {
     table: blobs,

@@ -109,6 +109,7 @@ describe('the expiry sweep', () => {
       'instance_deliveries',
       'moderation_events',
       'moderation_outbox',
+      'push_outbox',
       'status_keys',
       'status_views',
       'statuses',

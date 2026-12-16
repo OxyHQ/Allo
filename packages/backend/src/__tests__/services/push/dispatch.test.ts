@@ -53,7 +53,7 @@ describe('routing by platform', () => {
 
     expect(android.send).toHaveBeenCalledWith([devices[0]], NOTIFICATION);
     expect(ios.send).toHaveBeenCalledWith([devices[1]], NOTIFICATION);
-    expect(result).toEqual({ rejected: [], hasTransientFailure: false });
+    expect(result).toEqual({ rejected: [], hasTransientFailure: false, failed: [] });
   });
 
   it('batches the devices that share a provider into one call', async () => {
@@ -83,7 +83,7 @@ describe('routing by platform', () => {
     const result = await sendPush([], NOTIFICATION, new Map([['android', android]]));
 
     expect(android.send).not.toHaveBeenCalled();
-    expect(result).toEqual({ rejected: [], hasTransientFailure: false });
+    expect(result).toEqual({ rejected: [], hasTransientFailure: false, failed: [] });
   });
 });
 
@@ -107,6 +107,7 @@ describe('what comes back to the caller', () => {
 
     expect(result.rejected).toEqual(['dead-one']);
     expect(result.hasTransientFailure).toBe(true);
+    expect(result.failed).toEqual(['flaky-one']);
   });
 
   it('attributes an outcome to the device it belongs to inside one batch', async () => {

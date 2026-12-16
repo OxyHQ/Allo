@@ -23,6 +23,8 @@ export interface PushDispatchResult {
    * `delivery.ts`.
    */
   readonly hasTransientFailure: boolean;
+  /** The tokens that failed in a way worth retrying, each at most once: an outbox retries just these devices. */
+  readonly failed: readonly string[];
 }
 
 /**
@@ -37,7 +39,7 @@ export async function sendPush(
   senders: ReadonlyMap<PushPlatform, PushSender> = pushSenders(),
 ): Promise<PushDispatchResult> {
   const rejected: string[] = [];
-  let hasTransientFailure = false;
+  const failed: string[] = [];
 
   const byPlatform = new Map<PushPlatform, PushDevice[]>();
   for (const device of devices) {
@@ -84,10 +86,14 @@ export async function sendPush(
       if (outcome.kind === 'rejected') {
         rejected.push(device.token);
       } else if (outcome.kind === 'failed') {
-        hasTransientFailure = true;
+        failed.push(device.token);
       }
     });
   }
 
-  return { rejected: [...new Set(rejected)], hasTransientFailure };
+  return {
+    rejected: [...new Set(rejected)],
+    hasTransientFailure: failed.length > 0,
+    failed: [...new Set(failed)],
+  };
 }

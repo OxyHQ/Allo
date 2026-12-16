@@ -20,6 +20,7 @@ export * from './instances';
 export * from './moderation';
 export * from './pendingChats';
 export * from './presence';
+export * from './pushOutbox';
 export * from './social';
 export * from './statuses';
 

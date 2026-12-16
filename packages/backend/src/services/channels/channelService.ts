@@ -86,7 +86,7 @@ import { listActiveInstancesForAccounts } from '../../db/platform/instanceReposi
 import { getRealtime } from '../../runtime/realtime';
 import { AlloHttpError, forbidden, notFound, validationFailed } from '../../utils/httpErrors';
 import { oxyChannelAuthority, type ChannelAuthority } from './channelAuthority';
-import { announceInBackground, type ChannelPushSender } from './channelPush';
+import { insertPostFanout } from '../../db/platform/pushOutboxRepository';
 
 /** Who is asking: the Oxy account and the request Oxy is asked about. */
 export interface ChannelCaller {
@@ -97,8 +97,6 @@ export interface ChannelCaller {
 export interface ChannelDeps {
   db?: AlloDatabase;
   authority?: ChannelAuthority;
-  /** The push of a new post (`channelPush.ts`); the one push service when absent. */
-  push?: ChannelPushSender;
 }
 
 interface Page<T> {
@@ -742,8 +740,11 @@ export async function createPost(
   const row = await standardChannel(channelId, db);
   await requireAdmin(caller, row, deps);
   requireOxyMedia(request.media);
-  const { post, created } = await db.transaction((tx) =>
-    insertChannelPost(
+  // An import keeps its old date and tells nobody; a new post reaches followers' devices: the socket now, and a push to
+  // the devices it does not reach (on by default; `muted` turns both off), from the outbox row written with the post.
+  const announce = !request.publishedAt;
+  const { post, created } = await db.transaction(async (tx) => {
+    const written = await insertChannelPost(
       {
         channelId: row.id,
         writtenByAccountId: caller.accountId,
@@ -753,14 +754,13 @@ export async function createPost(
         sourceRef: request.sourceRef ?? null,
       },
       tx,
-    ),
-  );
-  // An import keeps its old date and tells nobody; a new post reaches followers' devices: the socket now, and a push to
-  // the devices it does not reach (on by default; `muted` turns both off).
-  if (created && !request.publishedAt) {
+    );
+    if (written.created && announce) await insertPostFanout(written.post.id, tx);
+    return written;
+  });
+  if (created && announce) {
     const followers = await listUnmutedFollowerIds(row.id, db);
     getRealtime().channelPosted(followers, { channelId: row.id, postId: post.id });
-    announceInBackground(row, post, { db, ...(deps.push ? { push: deps.push } : {}) });
   }
   const [projected] = await toPosts(row, [post], caller.accountId, db);
   return { post: projected, created };
