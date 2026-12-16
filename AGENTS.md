@@ -32,7 +32,7 @@ Backend tests need a local Postgres and nothing else; see
 - Agent rules by area: [`docs/agent-rules/`](docs/agent-rules/), one file per topic (see Docs below).
 - Product and API docs: [`docs/index.mdx`](docs/index.mdx), [`docs/architecture.mdx`](docs/architecture.mdx), [`docs/platform/`](docs/platform/), ADRs in [`docs/adr/`](docs/adr/).
 - The app: [`docs/allo-bloom-app.md`](docs/allo-bloom-app.md) (plan and phases), [`frontend-architecture.md`](docs/agent-rules/frontend-architecture.md). Schema decisions: [`packages/backend/src/db/schema/CONVENTIONS.md`](packages/backend/src/db/schema/CONVENTIONS.md).
-- Packages: `packages/{frontend,backend,engine,shared-types,core,react,contracts,sdk}`; workspace ids are `@allo/<name>`. `core` and `react` (and `spikes/mls`) are the retired app's legacy TypeScript stack, used by no app and being deleted. The app is `packages/frontend` (Bloom, `bloom.json`); AlloSDK's screens are `packages/sdk/bloom`.
+- Packages: `packages/{frontend,backend,engine,shared-types,core,react,contracts,sdk}`; workspace ids are `@allo/<name>`. `core` and `react` are the retired app's legacy TypeScript stack, used by no app and being deleted. The app is `packages/frontend` (Bloom, `bloom.json`); AlloSDK's screens are `packages/sdk/bloom`.
 
 ## Conventions that differ from defaults
 

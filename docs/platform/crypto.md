@@ -9,7 +9,7 @@ Where the two differ the code is described and the difference is noted.
 Related: `threat-model.md` (assets, actors, what is and is not defended),
 `concepts.md` (the vocabulary), `api-v1.md` (every route and payload),
 `roadmap.md` (what is not built and when), `../adr/0001-clean-break-platform.md`
-(why), and `spikes/mls/RESULTS.md` (the measurements behind the choices).
+(why), and `spikes/mls/RESULTS.md` (the measurements behind the choices; deleted with the spike, in git history).
 None of that is repeated here.
 
 ## 1. MLS through `CryptoEngine`
@@ -367,8 +367,8 @@ join built from one is at a past epoch, which every member refuses, and the
 joiner adopts nothing until the server acknowledges the commit, so a stale
 GroupInfo costs one round trip and nothing else.
 
-**Two library gaps, handled in the wrapper** (`spikes/mls/RESULTS-external-join.md`
-section 7, to report upstream). `ts-mls` does not compare the committer's own
+**Two library gaps, handled in the wrapper** (`spikes/mls/RESULTS-external-join.md`,
+in git history, section 7, to report upstream). `ts-mls` does not compare the committer's own
 leaf against the tree for signature-key uniqueness, so the same key rejoining
 without a Remove would be accepted as a second leaf; the admission rule above
 refuses that before the library runs. And it reports no "removed from group"
