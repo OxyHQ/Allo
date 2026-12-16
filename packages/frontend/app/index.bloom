@@ -13,7 +13,7 @@ struct ChatsScreen: View {
     SessionGate(
       title: String(localized: "tabs.chats", defaultValue: "Chats"),
       description: String(localized: "auth.description", defaultValue: "Sign in with your Oxy account. Your chats are end-to-end encrypted on every device you use."),
-      leading: MenuButton(),
+      leading: alloMenuButton(),
       content: ChatsInbox(),
     )
   }
@@ -28,7 +28,7 @@ private struct ChatsInbox: View {
         people: AlloApp.shared.people(),
         onOpen: { conversation in push(Route.conversation(id: conversation, text: none)) },
         root: true,
-        leading: MenuButton(),
+        leading: alloMenuButton(),
         channels: AlloApp.shared.channels(),
         onOpenChannel: { handle in push(Route.channel(handle: handle)) },
         title: String(localized: "tabs.chats", defaultValue: "Chats"),

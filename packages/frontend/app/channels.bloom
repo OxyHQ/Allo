@@ -14,7 +14,7 @@ struct ChannelsScreen: View {
       onOpen: { channel in push(Route.channel(handle: channel.handle)) },
       onSignIn: { Session.shared.signIn() },
       root: true,
-      leading: MenuButton(),
+      leading: alloMenuButton(),
     )
   }
 }
