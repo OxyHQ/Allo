@@ -62,7 +62,6 @@ const passThrough: RequestHandler = (_req, _res, next) => next();
 
 export interface RecordedRealtime extends Realtime {
   nudges: { instanceIds: string[]; event: SyncNudgeEvent }[];
-  approved: string[];
   revoked: { accountId: string; instanceId: string }[];
   devicesAdded: { accountId: string; event: DeviceAddedEvent }[];
   ktEpochs: { accountIds: string[]; epoch: number }[];
@@ -83,7 +82,6 @@ export interface RecordedRealtime extends Realtime {
 export function recordedRealtime(): RecordedRealtime {
   const r: RecordedRealtime = {
     nudges: [],
-    approved: [],
     revoked: [],
     devicesAdded: [],
     ktEpochs: [],
@@ -99,9 +97,6 @@ export function recordedRealtime(): RecordedRealtime {
     connected: new Set(),
     nudge(instanceIds, event) {
       r.nudges.push({ instanceIds: [...instanceIds], event });
-    },
-    instanceApproved(instanceId) {
-      r.approved.push(instanceId);
     },
     instanceRevoked(accountId, event) {
       r.revoked.push({ accountId, instanceId: event.instanceId });
@@ -157,7 +152,6 @@ export function recordedRealtime(): RecordedRealtime {
       r.ktEpochs = [];
       r.pendingReadies = [];
       r.channelPosts = [];
-      r.approved = [];
       r.revoked = [];
       r.low = [];
       r.historyOffers = [];

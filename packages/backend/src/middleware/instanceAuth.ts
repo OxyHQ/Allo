@@ -121,14 +121,6 @@ export async function authenticateInstance(
     method: string;
     pathWithQuery: string;
     bodySha256Hex: string;
-    /**
-     * Admit a `pending` instance. Only the Socket.IO handshake sets this: a
-     * pending instance holds a socket so `instance.approved` can reach it —
-     * socket.io-client does NOT reconnect after a refused handshake, so a
-     * refusal here would leave a freshly approved device deaf until its next
-     * poll. Every HTTP route keeps refusing with `instance_not_active`.
-     */
-    allowPending?: boolean;
   },
   deps: InstanceAuthDeps = {},
 ): Promise<AuthenticatedInstance> {
@@ -157,7 +149,7 @@ export async function authenticateInstance(
   if (!instance) throw unauthorized('Unknown instance');
   if (instance.accountId !== input.accountId)
     throw forbidden('The instance belongs to another account');
-  if (instance.status === 'pending' && !input.allowPending) {
+  if (instance.status === 'pending') {
     throw new AlloHttpError('instance_not_active', 'The instance is awaiting approval');
   }
   if (instance.status === 'revoked')

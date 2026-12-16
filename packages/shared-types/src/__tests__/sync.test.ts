@@ -6,7 +6,6 @@ import {
   encodeCursor,
   historyOfferEventSchema,
   INITIAL_CURSOR,
-  instanceApprovedEventSchema,
   instanceRevokedEventSchema,
   keyPackagesLowEventSchema,
   presenceEventSchema,
@@ -111,7 +110,6 @@ describe('socket events', () => {
         'channel.post',
         'device.added',
         'history.offer',
-        'instance.approved',
         'instance.revoked',
         'keypackages.low',
         'kt.epoch',
@@ -134,8 +132,6 @@ describe('socket events', () => {
     expect(syncNudgeEventSchema.safeParse({}).success).toBe(true);
     expect(syncNudgeEventSchema.safeParse({ conversationId: UUID_V7 }).success).toBe(true);
     expect(syncNudgeEventSchema.safeParse({ conversationId: 5 }).success).toBe(false);
-    expect(instanceApprovedEventSchema.safeParse({ instanceId: UUID_V7 }).success).toBe(true);
-    expect(instanceApprovedEventSchema.safeParse({}).success).toBe(false);
     expect(instanceRevokedEventSchema.safeParse({ instanceId: UUID_V7 }).success).toBe(true);
     expect(instanceRevokedEventSchema.safeParse({ instanceId: '' }).success).toBe(false);
     expect(keyPackagesLowEventSchema.safeParse({ available: 2 }).success).toBe(true);
@@ -164,7 +160,6 @@ describe('socket events', () => {
   it('the handler map types line up with the schemas', () => {
     const handlers: ServerToClientEvents = {
       'sync.nudge': (p) => void p.conversationId,
-      'instance.approved': (p) => void p.instanceId,
       'instance.revoked': (p) => void p.instanceId,
       'device.added': (p) => void p.applicationId,
       'kt.epoch': (p) => void p.epoch,

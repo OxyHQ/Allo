@@ -284,7 +284,7 @@ describe('the watch set', () => {
     hub.stop();
   });
 
-  it('a pending instance is not present: it may hold a socket to hear about its approval', async () => {
+  it('a pending instance is not present (the handshake refuses one; the hub never counts it either)', async () => {
     const pending = await TestInstance.register(h.app, accountId('p'));
     const hub = new PresenceHub();
     const socket = fakeSocket('p1');

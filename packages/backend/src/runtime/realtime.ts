@@ -18,7 +18,6 @@ import type {
   CallIncomingEvent,
   CallUpdatedEvent,
   HistoryOfferEvent,
-  InstanceApprovedEvent,
   InstanceRevokedEvent,
   KeyPackagesLowEvent,
   StatusPostedEvent,
@@ -29,7 +28,6 @@ import type {
 export interface Realtime {
   /** `sync.nudge` to each instance's room: something is waiting in its stream. */
   nudge(instanceIds: readonly string[], event: SyncNudgeEvent): void;
-  instanceApproved(instanceId: string, event: InstanceApprovedEvent): void;
   instanceRevoked(accountId: string, event: InstanceRevokedEvent): void;
   /** `device.added` to every socket of the account: a device registered itself (ADR 0003, 3.3). */
   deviceAdded(accountId: string, event: DeviceAddedEvent): void;
@@ -61,7 +59,6 @@ export interface Realtime {
 /** The implementation every emit falls back to: silence. */
 export const NOOP_REALTIME: Realtime = {
   nudge: () => undefined,
-  instanceApproved: () => undefined,
   instanceRevoked: () => undefined,
   deviceAdded: () => undefined,
   ktEpoch: () => undefined,

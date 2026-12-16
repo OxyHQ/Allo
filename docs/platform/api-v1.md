@@ -634,7 +634,6 @@ and `ClientToServerEvents` are the handler maps for Socket.IO's generics.
 | event | direction | payload | meaning |
 | --- | --- | --- | --- |
 | `sync.nudge` | server → client | `SyncNudgeEvent` `{ conversationId? }` | something is waiting in the stream; pull `/v1/sync`. Also sent, with the `conversationId`, to every active leaf of a conversation whose `joined` member had no active leaf when one of its instances becomes `active` (bootstrap registration or approval), so an elector adds it without waiting for its sync interval |
-| `instance.approved` | server → client (`instance:<id>`) | `InstanceApprovedEvent` `{ instanceId }` | the retired enrollment flow's approval; nothing sends it since `/v1/instances` was deleted |
 | `instance.revoked` | server → client (`account:<id>`) | `InstanceRevokedEvent` `{ instanceId }` | an instance of the account was revoked |
 | `keypackages.low` | server → client | `KeyPackagesLowEvent` `{ available }` | upload more key packages |
 | `typing` | client → server, server → client | `TypingEvent` `{ conversationId, ciphertext }` | an MLS application message carrying a `typing` app message; relayed to the conversation's other leaves, never stored |

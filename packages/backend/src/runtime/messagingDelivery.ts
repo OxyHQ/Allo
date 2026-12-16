@@ -123,11 +123,7 @@ export class MessagingDelivery {
             !notification.rooms.includes(`account:${instance.accountId}`)
           )
             continue;
-          if (
-            fresh.get(socket.id)?.status !== 'active' &&
-            notification.event !== 'instance.approved'
-          )
-            continue;
+          if (fresh.get(socket.id)?.status !== 'active') continue;
           const callId = stringField(notification.payload, 'callId');
           const call = provenance.calls.find((row) => row.id === callId);
           const conversationId =
