@@ -1,6 +1,6 @@
 name: Bloom pin
 
-# Moves the app's Bloom pin (`packages/frontend/bloom.pin`) to Bloom's `main` through ONE pull request, `bloom-pin/main`
+# Moves the app's Bloom pin (`packages/frontend/pins/Bloom.pin`) to Bloom's `main` through ONE pull request, `bloom-pin/main`
 # (OxyHQ/oxy bloom-pin.yml; oxy docs/engineering/build-and-deploy.md#the-bloom-pin). CI, the web deploy and the Android build
 # and release build against the pin, never Bloom's moving `main`. Allo's CI runs on this pull request against the new Bloom
 # (the app's `bloom check`, tests and web build; the Android Kotlin), a migration the new Bloom needs is pushed to its branch,
@@ -36,7 +36,7 @@ jobs:
       statuses: read
     uses: OxyHQ/oxy/.github/workflows/bloom-pin.yml@main
     with:
-      pin-file: packages/frontend/bloom.pin
+      pin-file: packages/frontend/pins/Bloom.pin
       # Without the App, a pull request opened with GITHUB_TOKEN starts no workflow: these are dispatched on its branch.
       ci-workflows: ci.yml app-android.yml
       # A merge made with GITHUB_TOKEN starts no push workflow: allo.you's deploy is dispatched on main after it.

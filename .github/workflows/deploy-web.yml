@@ -7,9 +7,9 @@ name: Deploy Web (Bloom)
 # commit still main's head when the upload starts, so production never goes back to an older commit.
 #
 # What it builds with: the app at the released commit and the repositories `packages/frontend/bloom.json` reads by path, laid out as
-# the owner's tree (Allo, Bloom and oxy side by side): Bloom at the commit `packages/frontend/bloom.pin` names and oxy's `main` at its
-# head at that moment, recorded in the job summary. Bloom's `main` reaches allo.you only through the pull request that moves the
-# pin (bloom-pin.yml, OxyHQ/oxy bloom-pin.yml): Bloom #2066 changed the existing bottom bar in place and, built against Bloom's
+# the owner's tree (Allo, Bloom and oxy side by side): Bloom and oxy at the commits `packages/frontend/pins/<Repo>.pin` names
+# (.github/scripts/sdk-pins.sh), recorded in the job summary. Neither's branch head reaches allo.you but through the pull request
+# that moves its pin (bloom-pin.yml, OxyHQ/oxy bloom-pin.yml and dep-pin.yml): Bloom #2066 changed the existing bottom bar in place and, built against Bloom's
 # moving `main`, broke mention.org's mobile bottom bar with no change of Mention's. The compiler is built FROM SOURCE at
 # that Bloom commit (cached by it), the engine's wasm from this commit. Nothing is uploaded unless the app checks, passes its tests
 # and builds.
@@ -57,23 +57,19 @@ jobs:
           ref: ${{ env.DEPLOY_SHA }}
           path: Allo
           persist-credentials: false
-      - name: The Bloom commit the app pins
+      - name: The commits the app pins for the repositories it reads by path
         id: pin
-        run: |
-          set -euo pipefail
-          sha="$(tr -d '[:space:]' <Allo/packages/frontend/bloom.pin)"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Allo/packages/frontend/bloom.pin holds no Bloom commit"; exit 1; }
-          echo "bloom=$sha" >>"$GITHUB_OUTPUT"
+        run: bash Allo/.github/scripts/sdk-pins.sh Allo >>"$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
           repository: OxyHQ/Bloom
-          ref: ${{ steps.pin.outputs.bloom }}
+          ref: ${{ steps.pin.outputs.Bloom }}
           path: Bloom
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: OxyHQ/oxy
-          ref: main
+          ref: ${{ steps.pin.outputs.oxy }}
           path: oxy
           persist-credentials: false
       - name: Record what is built
@@ -88,8 +84,8 @@ jobs:
             echo "| repository | line | commit |"
             echo "| --- | --- | --- |"
             echo "| OxyHQ/Allo | main | \`$DEPLOY_SHA\` |"
-            echo "| OxyHQ/Bloom | packages/frontend/bloom.pin | \`$bloom_sha\` |"
-            echo "| OxyHQ/oxy | bloom | \`$(git -C oxy rev-parse HEAD)\` |"
+            echo "| OxyHQ/Bloom | packages/frontend/pins/Bloom.pin | \`$bloom_sha\` |"
+            echo "| OxyHQ/oxy | packages/frontend/pins/oxy.pin | \`$(git -C oxy rev-parse HEAD)\` |"
           } >>"$GITHUB_STEP_SUMMARY"
       # `bloom test` runs the compiled tests under Bun, at Allo's one pin.
       - name: Expose Allo's bun pin to setup-bun

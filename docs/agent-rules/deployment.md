@@ -53,7 +53,7 @@ is the dry run alone. Not reversible: the deleted rows are gone (only the
 owner's tests lived there).
 
 **The app (docs/allo-bloom-app.md).** The web app is `deploy-web.yml`: after CI passes on main it builds `packages/frontend`
-(`deploy/web/build.sh`, pure Bloom, against the Bloom commit `packages/frontend/bloom.pin` names and oxy's `main`, the engine's wasm from the same commit) and uploads the
+(`deploy/web/build.sh`, pure Bloom, against the Bloom and oxy commits `packages/frontend/pins/` names, the engine's wasm from the same commit) and uploads the
 Worker `allo-frontend` on allo.you (`deploy/web/wrangler.toml`); nothing is released until the repository variable
 `BLOOM_WEB_DEPLOY` is `true`, and `wrangler rollback --name allo-frontend` goes back a version. Android is `android-release.yml`, on
 its own (a push that touches the app, a daily cron when the Bloom pin or oxy moved, or a dispatch; Bloom at the pinned commit; the version computed from the last

@@ -71,10 +71,10 @@ y los límites: por allo.you no se llega a ninguna ruta de la API.
 
 ## Despliegue
 
-- **Web**: `deploy-web.yml` construye `packages/frontend` con `bloom build web --renderer dom --release` contra el commit de Bloom
-  que fija `packages/frontend/bloom.pin`, oxy `main` y el motor en wasm de este mismo commit, y sube el Worker `allo-frontend` (allo.you). No despliega nada hasta que el
+- **Web**: `deploy-web.yml` construye `packages/frontend` con `bloom build web --renderer dom --release` contra los commits de Bloom
+  y oxy que fijan `packages/frontend/pins/Bloom.pin` y `oxy.pin`, y el motor en wasm de este mismo commit, y sube el Worker `allo-frontend` (allo.you). No despliega nada hasta que el
   dueño confirme y se ponga `vars.BLOOM_WEB_DEPLOY=true`.
 - **Android**: `android-release.yml` con el builder `bloom-native` de oxy, `you.allo.app`, firmado con `OXY_UPLOAD_*` en la
-  máquina de compilación de Oxy, en la pista `beta` de Play, con Bloom en el commit de `bloom.pin`. Sale sola tras un push que toca
+  máquina de compilación de Oxy, en la pista `beta` de Play, con Bloom y oxy en los commits de `pins/`. Sale sola tras un push que toca
   la app o con el cron diario si el pin de Bloom u oxy se movieron; la versión la calcula el workflow (la última etiqueta `android-native-v*` más un parche). La primera
   (2.3.0, 2003000, por encima de la 2.2.0 de la app Expo) se lanza a mano.
