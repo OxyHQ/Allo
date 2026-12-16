@@ -139,8 +139,12 @@ lines and holds the directory in memory; Postgres keeps the queued changes and e
 `ktPublisher` worker publishes queued changes as one epoch every 5 s (sooner after a device change), under an advisory
 lock so one task publishes, and each epoch's root is signed by Allo's log key. A directory that is behind rebuilds every
 stored epoch and refuses to serve if a root differs. `GET /v1/kt/epoch`, `/v1/kt/lookup/:accountId`,
-`/v1/kt/history/:accountId` and `/v1/kt/audit` serve it; `kt.epoch` tells the accounts an epoch changed. Without its two
-keys (`ALLO_KT_VRF_KEY`, `ALLO_KT_SIGNING_KEY`) the directory is off and `/v1/kt/*` answers `unavailable`.
+`/v1/kt/history/:accountId` and `/v1/kt/audit` (the append-only proof with every signed root it chains, at most 1,000
+epochs at a time) serve it, and `GET /public/kt/epoch` gives the latest signed root and the log's public keys to anyone;
+`kt.epoch` tells the accounts an epoch changed. The child is supervised: if it dies, the next call starts it again and
+rebuilds every root from the tables. Production refuses to boot without its two keys (`ALLO_KT_VRF_KEY`,
+`ALLO_KT_SIGNING_KEY`) or with an `allo-kt` that does not start and rebuild; elsewhere, without the keys, the directory
+is off and `/v1/kt/*` answers `unavailable`.
 
 **Conversations and events** (`conversationService.ts`, `eventService.ts`, `db/platform/eventRepository.ts`). A DM is
 unique on its `dm_key` (`dm:<a>:<b>`); a group on its MLS group id. Whether a DM may be made, and whether it lands in the

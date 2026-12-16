@@ -717,8 +717,8 @@ jobs:
       - name: Boot in production mode and answer the load balancer
         run: |
           set -euo pipefail
-          # With the Key Transparency keys, as production runs: the publisher
-          # starts allo-kt as the server's child process within its first sweep.
+          # With the Key Transparency keys, as production runs: the boot starts
+          # allo-kt as the server's child process and rebuilds its roots.
           export ALLO_KT_VRF_KEY="$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
           export ALLO_KT_SIGNING_KEY="$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
           docker run -d --name allo-smoke --network host \
@@ -746,12 +746,42 @@ jobs:
           if docker logs allo-smoke 2>&1 | grep -q 'kt publisher failed'; then
             echo "::error::the KT publisher failed"; docker logs allo-smoke 2>&1 | tail -n 40; exit 1
           fi
+          # The log's latest root and public keys to anyone, with no session.
+          epoch=$(curl -fsS http://127.0.0.1:8080/public/kt/epoch) || { docker logs allo-smoke 2>&1 | tail -n 40; exit 1; }
+          echo "GET /public/kt/epoch -> $epoch"
+          grep -q '"signingPublicKey"' <<<"$epoch"
+          # Supervised: allo-kt killed, the next call starts it again and answers the same root.
+          docker exec allo-smoke sh -c 'kill -9 $(pgrep -f "^/usr/local/bin/allo-kt serve")'
+          sleep 1
+          again=$(curl -fsS http://127.0.0.1:8080/public/kt/epoch) || { docker logs allo-smoke 2>&1 | tail -n 40; exit 1; }
+          [ "$again" = "$epoch" ] || { echo "::error::allo-kt came back with another root: $again"; exit 1; }
+          logs=$(docker logs allo-smoke 2>&1)
+          grep -q 'allo-kt exited; the next call starts it again' <<<"$logs"
           # ECS stops a task with SIGTERM; the drain must run, not a kill.
           # Captured first: `docker logs | grep -q` dies of SIGPIPE under pipefail.
           docker stop -t 20 allo-smoke >/dev/null
           logs=$(docker logs allo-smoke 2>&1)
           tail -n 20 <<<"$logs"
           grep -q 'HTTP, sockets, Redis and PostgreSQL closed' <<<"$logs"
+
+      # Production without the Key Transparency keys refuses to boot: no device
+      # list could be proved, so the task never takes traffic.
+      - name: Production refuses to boot without Key Transparency
+        run: |
+          set -euo pipefail
+          docker run -d --name allo-no-kt --network host \
+            -e NODE_ENV=production -e PORT=8081 -e DATABASE_URL \
+            "$IMAGE"
+          for _ in $(seq 1 60); do
+            [ "$(docker inspect -f '{{.State.Running}}' allo-no-kt)" = true ] || break
+            sleep 1
+          done
+          state=$(docker inspect -f '{{.State.Running}} {{.State.ExitCode}}' allo-no-kt)
+          logs=$(docker logs allo-no-kt 2>&1)
+          docker rm -f allo-no-kt >/dev/null
+          echo "state: $state"
+          [ "$state" = "false 1" ] || { echo "::error::the server booted without KT"; tail -n 40 <<<"$logs"; exit 1; }
+          grep -q 'Key Transparency is required in production' <<<"$logs"
 
       - name: Server logs on failure
         if: failure()

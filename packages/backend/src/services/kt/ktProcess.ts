@@ -15,11 +15,16 @@ export class KtProcess {
     [];
   private tail: Promise<unknown> = Promise.resolve();
   private closed = false;
+  /** Resolves when the child is gone, however it went (killed, crashed, `close`). */
+  readonly exited: Promise<number>;
 
   constructor(binary: string = process.env.ALLO_KT_BIN ?? 'allo-kt') {
     this.child = Bun.spawn([binary, 'serve'], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
     void this.read();
-    void this.child.exited.then(() => this.fail(new KtProcessError('allo-kt exited')));
+    this.exited = this.child.exited.then((code) => {
+      this.fail(new KtProcessError('allo-kt exited'));
+      return code;
+    });
   }
 
   private fail(error: Error): void {
@@ -49,6 +54,10 @@ export class KtProcess {
         newline = buffer.indexOf('\n');
       }
     }
+  }
+
+  get pid(): number {
+    return this.child.pid;
   }
 
   /** One request; replies come back in order, so calls are serialised. */
