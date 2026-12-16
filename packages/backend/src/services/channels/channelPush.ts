@@ -6,7 +6,8 @@
  *   that is not an import (an import keeps its old date and tells nobody), so a retried publish never pushes twice and a
  *   deploy or a crash after the write still pushes.
  * - Who: every active device of each follower who has not muted the channel and holds a push token, except the writer's
- *   own devices and a device with a live socket (it already took `channel.post` and refreshes the feed itself). The
+ *   own devices, a device whose phone takes the notification through another app (`services/push/oneDevice.ts`) and
+ *   a device with a live socket (it already took `channel.post` and refreshes the feed itself). The
  *   delivery worker expands the fan-out a page of followers at a time into one row per device.
  * - What: a standard channel is public, so the push carries the channel's name and the post's opening words (or what
  *   its media is); its data is where a tap goes: `{ kind, channelId, handle, postId, url }`.
@@ -39,6 +40,7 @@ import { getRealtime, type Realtime } from '../../runtime/realtime';
 import { logger } from '../../utils/logger';
 import { backoffMs, DELIVERY_LEASE_MS, MAX_DELIVERY_ATTEMPTS } from '../../workers/outboxRetry';
 import { pushDeviceFor, type PushDevice, type PushNotification } from '../push/delivery';
+import { devicesThatYield } from '../push/oneDevice';
 import { sendPush, type PushDispatchResult } from '../push/dispatch';
 
 /** Devices per send (FCM's `sendEach` takes up to 500 messages), and followers per page of a fan-out. */
@@ -224,6 +226,8 @@ export async function runChannelPushTick(
         )
       ).map((target) => [target.instanceId, target]),
     );
+    // One notification per phone: a device whose phone has the account's preferred app takes none (oneDevice.ts).
+    const yielding = await devicesThatYield([...targets.values()], db);
     const sending: { row: PushOutboxRow; instanceId: string; device: PushDevice }[] = [];
     for (const row of rows) {
       const target = targets.get(row.instanceId as string);
@@ -233,6 +237,7 @@ export async function runChannelPushTick(
       } else if (
         !target.pushProvider ||
         !target.pushToken ||
+        yielding.has(target.instanceId) ||
         (await realtime.isInstanceConnected(target.instanceId))
       ) {
         await settlePush(row.id, leaseOwner, 'done', db);

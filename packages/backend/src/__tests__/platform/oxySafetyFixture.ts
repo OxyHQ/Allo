@@ -86,6 +86,8 @@ export const safetyFixture = {
   unavailable: false,
   enabled: true,
   calls: [] as { path: string; body: unknown }[],
+  /** The Oxy device each account's session belongs to (session validation's `deviceId`); none when absent. */
+  oxyDevices: new Map<string, string>(),
   pair(a: string, b: string) {
     return [a, b].sort().join('|');
   },
@@ -103,6 +105,7 @@ export const safetyFixture = {
     this.unavailable = false;
     this.enabled = true;
     this.calls = [];
+    this.oxyDevices.clear();
   },
 };
 const json = (data: unknown, status = 200) => Response.json(data, { status });
@@ -119,6 +122,9 @@ function session(bearer: string, reviewed: boolean) {
     lastActivity: new Date().toISOString(),
     user: { id: accountId, username: accountId, name: { displayName: accountId } },
     actor: accountActorChainFromSession({ subjectAccountId: accountId }),
+    ...(safetyFixture.oxyDevices.has(accountId)
+      ? { deviceId: safetyFixture.oxyDevices.get(accountId) }
+      : {}),
   });
 }
 const server = Bun.serve({

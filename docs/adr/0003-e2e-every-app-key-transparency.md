@@ -214,6 +214,12 @@ default; nothing in the main flow needs it.
 Mention turns `notify` off for its device when the Allo app is installed (Android package visibility, iOS
 `canOpenURL`) and on otherwise; the person can change it. Chat push goes only to `notify` devices.
 
+The server also rings a phone once (2026-12-16, the coordinator's decision): a device records, with its push token,
+the Oxy device its session belongs to (Oxy's session validation's `deviceId`, ADR 0029's shared DeviceSession;
+`client_instances.oxy_device_id`), and a chat message or a channel post is pushed once per (account, Oxy device), to
+Allo's device when the phone has one (`services/push/oneDevice.ts`). A device with no Oxy device id (no shared
+device session on that phone) is never de-duplicated, so nothing is lost; a phone with only Mention still rings.
+
 ### 5.3 The web
 
 Each origin is a device. Mention's web is a device of its own, as its Android and iOS apps are and as X Chat is part of

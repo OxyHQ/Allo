@@ -11,6 +11,7 @@
  * The same two under `/v1/instances/me/push` are the legacy registry's, kept until it is deleted.
  */
 import { Router, type RequestHandler } from 'express';
+import { getOxyDeviceId } from '@oxy.so/core/server';
 import { setPushTokenRequestSchema } from '@allo/shared-types';
 import { getRequiredInstance } from '../../middleware/instanceAuth';
 import {
@@ -29,6 +30,7 @@ export function createDevicePushRoutes(deps: { instanceAuth: RequestHandler }): 
       await setInstancePushToken(
         getRequiredInstance(req).id,
         parseBody(setPushTokenRequestSchema, req),
+        getOxyDeviceId(req),
       );
       res.status(204).end();
     }),

@@ -265,10 +265,12 @@ export async function setInstanceTransferKey(
 export async function setInstancePushToken(
   instanceId: string,
   request: SetPushTokenRequest,
+  /** The Oxy device of the session giving the token (`getOxyDeviceId`), null when Oxy named none. */
+  oxyDeviceId: string | null,
   deps: InstanceServiceDeps = {},
 ): Promise<void> {
   await (deps.db ?? getDb()).transaction((tx) =>
-    setPushToken(instanceId, request.provider, request.token, tx),
+    setPushToken(instanceId, request.provider, request.token, tx, oxyDeviceId),
   );
 }
 

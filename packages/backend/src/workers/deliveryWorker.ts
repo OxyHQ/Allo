@@ -35,6 +35,7 @@ import {
 } from '../db/platform/instanceRepository';
 import { sendPush, type PushDispatchResult } from '../services/push/dispatch';
 import { pushDeviceFor, type PushDevice, type PushNotification } from '../services/push/delivery';
+import { devicesThatYield } from '../services/push/oneDevice';
 import { getRealtime, type Realtime } from '../runtime/realtime';
 import { logger } from '../utils/logger';
 import { runChannelPushTick } from '../services/channels/channelPush';
@@ -101,6 +102,8 @@ export async function runDeliveryTick(deps: DeliveryWorkerDeps = {}): Promise<De
   const events = new Map(
     (await findEventsByIds([...new Set(claimed.map((d) => d.eventId))], db)).map((e) => [e.id, e]),
   );
+  // One notification per phone: a device whose phone has the account's preferred app takes none (oneDevice.ts).
+  const yielding = await devicesThatYield([...targets.values()], db);
 
   // A conversation still in its recipient's Requests (message requests) never pushes to them: it waits, counted, for
   // when they open their chats.
@@ -170,7 +173,8 @@ export async function runDeliveryTick(deps: DeliveryWorkerDeps = {}): Promise<De
         delivery,
         target,
         events.get(delivery.eventId)?.kind,
-        quiet.has(`${delivery.conversationId}:${target?.accountId ?? ''}`),
+        quiet.has(`${delivery.conversationId}:${target?.accountId ?? ''}`) ||
+          yielding.has(delivery.instanceId),
         {
           db,
           realtime,
@@ -222,7 +226,10 @@ async function handleOne(
   delivery: DeliveryRow,
   target: PushTarget | undefined,
   kind: string | undefined,
-  /** The conversation is a message request to this instance's account: a socket nudge, never a push. */
+  /**
+   * A socket nudge, never a push: the conversation is a message request to this instance's account, or another app on
+   * the same phone takes the notification (`services/push/oneDevice.ts`).
+   */
   quiet: boolean,
   ctx: Required<Pick<DeliveryWorkerDeps, 'db' | 'realtime' | 'push' | 'leaseOwner' | 'now'>>,
 ): Promise<keyof DeliveryTickResult> {

@@ -279,6 +279,8 @@ export async function setPushToken(
   provider: InstancePushProvider,
   token: string,
   db: AlloDatabaseOrTransaction,
+  /** The Oxy device of the session that gave the token (`getOxyDeviceId`), null when Oxy named none. */
+  oxyDeviceId: string | null = null,
 ): Promise<void> {
   await db.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${`push:${provider}:${token}`}, 0))`,
@@ -295,7 +297,7 @@ export async function setPushToken(
     );
   await db
     .update(clientInstances)
-    .set({ pushProvider: provider, pushToken: token, updatedAt: new Date() })
+    .set({ pushProvider: provider, pushToken: token, oxyDeviceId, updatedAt: new Date() })
     .where(eq(clientInstances.id, id));
 }
 
@@ -329,6 +331,10 @@ export interface PushTarget {
   pushProvider: InstancePushProvider | null;
   /** The protected column, read on purpose: this is the worker's opt-in. */
   pushToken: string | null;
+  /** The Oxy application the instance is (null for the retired enrollment flow's). */
+  clientApplicationId: string | null;
+  /** The Oxy device its session belonged to when it gave its token (`services/push/oneDevice.ts`). */
+  oxyDeviceId: string | null;
 }
 
 /** The delivery worker's read. The ONE place `push_token` leaves the table. */
@@ -345,6 +351,8 @@ export async function findPushTargets(
       platform: clientInstances.platform,
       pushProvider: clientInstances.pushProvider,
       pushToken: clientInstances.pushToken,
+      clientApplicationId: clientInstances.clientApplicationId,
+      oxyDeviceId: clientInstances.oxyDeviceId,
     })
     .from(clientInstances)
     .where(inArray(clientInstances.id, [...ids]));

@@ -4,7 +4,7 @@ import {
 } from '../../services/platform/instanceService';
 import { verifiedBearer, requireMessageAccess } from '../../services/platform/messagingPolicy';
 import { Router, type RequestHandler } from 'express';
-import { getRequiredOxyUserId } from '@oxy.so/core/server';
+import { getOxyDeviceId, getRequiredOxyUserId } from '@oxy.so/core/server';
 import {
   accountIdSchema,
   approveInstanceRequestSchema,
@@ -128,7 +128,11 @@ export function createInstanceRoutes(deps: { instanceAuth: RequestHandler }): Ro
     deps.instanceAuth,
     asyncRoute(async (req, res) => {
       const me = getRequiredInstance(req);
-      await setInstancePushToken(me.id, parseBody(setPushTokenRequestSchema, req));
+      await setInstancePushToken(
+        me.id,
+        parseBody(setPushTokenRequestSchema, req),
+        getOxyDeviceId(req),
+      );
       res.status(204).end();
     }),
   );

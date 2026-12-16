@@ -72,6 +72,13 @@ export const clientInstances = pgTable(
      * from the verified assertion, never from a body. Null for an instance of the retired enrollment flow.
      */
     clientApplicationId: text(),
+    /**
+     * The Oxy device (ADR 0029's shared DeviceSession) the instance's Oxy session belonged to when it last gave its
+     * push token: Oxy's session validation's `deviceId`, never a body. Apps on one phone that share the device session
+     * share it, so a chat or channel notification goes to that phone once (`services/push/oneDevice.ts`). Null when
+     * Oxy named none: no de-duplication, nothing lost.
+     */
+    oxyDeviceId: text(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
