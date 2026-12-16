@@ -1542,8 +1542,7 @@ test("an acceptance answer reads as where the chat lands, a block, or closed") {
   #expect(alloRefused("not_accepted") && alloRefused("forbidden") && !alloRefused("unreachable"))
 }
 
-test("AlloTransport is built on the API URL it is given; only an absent one is Allo's") {
-  #expect(URL.parse(ALLO_API_URL)?.host == "api.allo.you")
+test("AlloTransport is built on the API URL it is given, the host's; there is no default") {
   #expect(AlloTransport.http("https://allo.test").target("/v1/sync", ["cursor": "MA"]) == "/v1/sync?cursor=MA")
   // A configured API URL that does not parse (`http://127.0.0.1:65536`) stops AlloTransport.http with a fatal error, never
   // Allo's API in its place: not testable here, it ends the process.
