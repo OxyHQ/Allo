@@ -124,7 +124,7 @@ run 0 api=false FAKE_MARKER=$prefix$sha "FAKE_COMPARE=$(printf 'identical\n0')" 
 run 0 api=false FAKE_MARKER=$prefix$newer "FAKE_COMPARE=$(printf 'behind\n0')" \
   -- target api exclude "$docs" $prefix
 # The backend image's inputs, and nothing else, release it.
-for path in packages/frontend/app/index.tsx packages/core/src/x.ts packages/react/src/x.ts \
+for path in packages/frontend/app/index.tsx \
   packages/sdk/src/x.ts README.md docs/x.md .github/workflows/deploy-frontends.yml \
   .github/workflows/ci.yml scripts/x.mjs performance-budgets.json \
   packages/engine/src/api.rs packages/engine/bloom/lib/x.bloom packages/engine/tests/kt.rs; do
@@ -136,7 +136,7 @@ done
 run 0 api=true FAKE_MARKER=$prefix$older "FAKE_COMPARE=$(printf 'ahead\n2\nREADME.md\npackages/api/src/x.ts')" \
   -- target api exclude "$docs" $prefix
 for path in packages/backend/src/x.ts packages/backend/Dockerfile packages/shared-types/src/x.ts \
-  packages/contracts/src/x.ts packages/frontend/package.json packages/core/package.json \
+  packages/contracts/src/x.ts packages/frontend/package.json packages/sdk/package.json \
   package.json bun.lock bunfig.toml tsconfig.json patches/expo@58.0.14.patch .dockerignore \
   .github/workflows/deploy-aws.yml .github/scripts/deploy-ecs-image.sh \
   .github/scripts/reviewed-images.json packages/engine/Cargo.toml packages/engine/Cargo.lock \

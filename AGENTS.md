@@ -15,7 +15,7 @@ Encrypted messaging: a 100% Bloom app (`packages/frontend`, web and Android) ove
 Each part of `typecheck` and `test` has its own script (`:backend`, `:sdk`, `:app`), the split CI's jobs run.
 
 ```bash
-bun install                 # postinstall builds contracts, SDK, shared-types, core, react
+bun install                 # postinstall builds contracts, SDK, shared-types
 bun run dev                 # all packages (dev:backend for one)
 bun run build               # all packages
 bun run lint:fix            # Biome safe fixes
@@ -32,7 +32,7 @@ Backend tests need a local Postgres, `ALLO_KT_BIN` (allo-kt) and the engine's te
 - Agent rules by area: [`docs/agent-rules/`](docs/agent-rules/), one file per topic (see Docs below).
 - Product and API docs: [`docs/index.mdx`](docs/index.mdx), [`docs/architecture.mdx`](docs/architecture.mdx), [`docs/platform/`](docs/platform/), ADRs in [`docs/adr/`](docs/adr/).
 - The app: [`docs/allo-bloom-app.md`](docs/allo-bloom-app.md) (plan and phases), [`frontend-architecture.md`](docs/agent-rules/frontend-architecture.md). Schema decisions: [`packages/backend/src/db/schema/CONVENTIONS.md`](packages/backend/src/db/schema/CONVENTIONS.md).
-- Packages: `packages/{frontend,backend,engine,shared-types,core,react,contracts,sdk}`; workspace ids are `@allo/<name>`. `core` and `react` are the retired app's legacy TypeScript stack, used by no app and being deleted. The app is `packages/frontend` (Bloom, `bloom.json`); AlloSDK's screens are `packages/sdk/bloom`.
+- Packages: `packages/{frontend,backend,engine,shared-types,contracts,sdk}`; workspace ids are `@allo/<name>`. The app is `packages/frontend` (Bloom, `bloom.json`); AlloSDK's screens are `packages/sdk/bloom`.
 
 ## Conventions that differ from defaults
 

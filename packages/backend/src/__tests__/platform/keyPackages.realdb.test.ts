@@ -202,7 +202,7 @@ describe('POST /v1/key-packages/claim', () => {
     const account = accountId();
     const active = await TestInstance.register(h.app, account);
     await active.stockKeyPackages(1);
-    await active.signed('post', `/v1/instances/${active.id}/revoke`).expect(200);
+    await active.remove().expect(200);
     const response = await claimer.signed('post', '/v1/key-packages/claim', {
       instanceIds: [active.id],
     });

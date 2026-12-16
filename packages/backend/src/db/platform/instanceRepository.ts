@@ -164,71 +164,6 @@ export async function listActiveInstancesForAccounts(
     );
 }
 
-export async function listInstancesByAccountAndStatus(
-  accountId: string,
-  status: InstanceStatus,
-  db: AlloDatabaseOrTransaction = getDb(),
-): Promise<InstanceRow[]> {
-  return db
-    .select(INSTANCE_COLUMNS)
-    .from(clientInstances)
-    .where(and(eq(clientInstances.accountId, accountId), eq(clientInstances.status, status)))
-    .orderBy(asc(clientInstances.createdAt), asc(clientInstances.id));
-}
-
-/**
- * How many active instances an account has, read under `FOR UPDATE` on the
- * matching rows when called inside a transaction, so two simultaneous first
- * registrations cannot both see zero and both become active. The lock is on
- * the existing rows; when there are none there is nothing to lock, and two
- * concurrent bootstraps on a brand-new account both succeed — accepted, and
- * stated here rather than hidden: it takes two installations racing to the
- * same never-seen account within one round trip, and the outcome is two
- * active instances, which the owner can revoke.
- */
-export async function countActiveInstances(
-  accountId: string,
-  db: AlloDatabaseOrTransaction = getDb(),
-): Promise<number> {
-  const rows = await db
-    .select({ id: clientInstances.id })
-    .from(clientInstances)
-    .where(and(eq(clientInstances.accountId, accountId), eq(clientInstances.status, 'active')))
-    .for('update');
-  return rows.length;
-}
-
-export interface ActivateInstanceInput {
-  approvedByInstanceId: string;
-  approvalSignature: string;
-}
-
-/**
- * `pending` → `active`. Returns null when the row was not pending (already
- * resolved). The challenge is KEPT: it is what the approval signature was made
- * over, and once signed it is published so any client can verify the chain
- * (`publishedChallenge` in `services/platform/wire.ts`).
- */
-export async function activateInstance(
-  id: string,
-  input: ActivateInstanceInput,
-  db: AlloDatabaseOrTransaction = getDb(),
-): Promise<InstanceRow | null> {
-  const now = new Date();
-  const [row] = await db
-    .update(clientInstances)
-    .set({
-      status: 'active',
-      approvedByInstanceId: input.approvedByInstanceId,
-      approvalSignature: input.approvalSignature,
-      enrolledAt: now,
-      updatedAt: now,
-    })
-    .where(and(eq(clientInstances.id, id), eq(clientInstances.status, 'pending')))
-    .returning(INSTANCE_COLUMNS);
-  return row ?? null;
-}
-
 /** Any status → `revoked`. Idempotent: returns the row either way, null when it does not exist. */
 export async function revokeInstance(
   id: string,
@@ -247,23 +182,6 @@ export async function revokeInstance(
       callPushProvider: null,
       updatedAt: now,
     })
-    .where(eq(clientInstances.id, id))
-    .returning(INSTANCE_COLUMNS);
-  return row ?? null;
-}
-
-/**
- * Set the transfer key of an instance registered before the column existed
- * (or rotate it). Returns the row after, null when the instance does not exist.
- */
-export async function setTransferPublicKey(
-  id: string,
-  transferPublicKey: string,
-  db: AlloDatabaseOrTransaction = getDb(),
-): Promise<InstanceRow | null> {
-  const [row] = await db
-    .update(clientInstances)
-    .set({ transferPublicKey, updatedAt: new Date() })
     .where(eq(clientInstances.id, id))
     .returning(INSTANCE_COLUMNS);
   return row ?? null;
@@ -361,7 +279,7 @@ export async function touchLastSeen(
     .where(eq(clientInstances.id, id));
 }
 
-/** Claim the installation token for ONE enrolled instance, including account switches. */
+/** Gives the VoIP call token to ONE device, as `setPushToken` does for the chat token (an account switch included). */
 export async function setCallPushToken(
   id: string,
   provider: 'apns' | 'fcm',

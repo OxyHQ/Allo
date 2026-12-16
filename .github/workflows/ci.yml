@@ -103,8 +103,6 @@ jobs:
               - 'packages/contracts/**'
               - 'vendor/**'
               - 'packages/shared-types/**'
-              - 'packages/core/**'
-              - 'packages/react/**'
               - 'packages/sdk/**'
             backend:
               - *sdk
@@ -143,7 +141,7 @@ jobs:
     with:
       names: |
         Backend typecheck + tests
-        SDK typecheck + tests (@allo/shared-types, @allo/core, @allo/react)
+        SDK typecheck + tests (@allo/shared-types, @oxy.so/allo-sdk)
 
   race-finish:
     needs: race
@@ -155,7 +153,7 @@ jobs:
     with:
       names: |
         Backend typecheck + tests
-        SDK typecheck + tests (@allo/shared-types, @allo/core, @allo/react)
+        SDK typecheck + tests (@allo/shared-types, @oxy.so/allo-sdk)
 
   # Gates the rollout logic deploy-aws.yml runs against production.
   #
@@ -315,20 +313,17 @@ jobs:
     services: *backend-services
     steps: *backend-steps
 
-  # The SDK packages the app and the backend integration test build on, and the
-  # published @oxy.so/allo-sdk other apps open Allo with (its build is the
-  # root postinstall's, so `Install` typechecks it). The job keeps its name
-  # because branch protection requires it by that name. They
-  # need no Postgres: @allo/core's e2e suite runs against its in-memory fake
-  # server, which validates every request with the same zod contract the
-  # backend validates with, so contract drift fails here before it fails there.
+  # The API's wire contract (@allo/shared-types) and the published
+  # @oxy.so/allo-sdk other apps open Allo with (its build is the root
+  # postinstall's, so `Install` typechecks it). Neither needs Postgres. Branch
+  # protection requires `CI complete`, not this job's name.
   sdk:
-    name: SDK typecheck + tests (@allo/shared-types, @allo/core, @allo/react)
+    name: SDK typecheck + tests (@allo/shared-types, @oxy.so/allo-sdk)
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.sdk == 'true') }}
     runs-on: *seldon-lane
     concurrency:
-      group: seldon-race-${{ github.run_id }}-${{ github.run_attempt }}-seldon-SDK typecheck + tests (@allo/shared-types, @allo/core, @allo/react)
+      group: seldon-race-${{ github.run_id }}-${{ github.run_attempt }}-seldon-SDK typecheck + tests (@allo/shared-types, @oxy.so/allo-sdk)
     permissions: *race-lane-permissions
     timeout-minutes: 15
     steps: &sdk-steps
@@ -353,13 +348,13 @@ jobs:
     # The real job's name only while the race is on: a skipped twin or rescue
     # sharing it would become that name's newest check run and could mask a
     # failed required check.
-    name: ${{ vars.CI_SELDON_RACE == 'true' && 'SDK typecheck + tests (@allo/shared-types, @allo/core, @allo/react)' || 'SDK typecheck + tests (@allo/shared-types, @allo/core, @allo/react) (seldon twin, off)' }}
+    name: ${{ vars.CI_SELDON_RACE == 'true' && 'SDK typecheck + tests (@allo/shared-types, @oxy.so/allo-sdk)' || 'SDK typecheck + tests (@allo/shared-types, @oxy.so/allo-sdk) (seldon twin, off)' }}
     needs: [changes, race]
     if: ${{ !cancelled() && needs.race.outputs.race == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.sdk == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
-      group: seldon-race-${{ github.run_id }}-${{ github.run_attempt }}-hosted-SDK typecheck + tests (@allo/shared-types, @allo/core, @allo/react)
+      group: seldon-race-${{ github.run_id }}-${{ github.run_attempt }}-hosted-SDK typecheck + tests (@allo/shared-types, @oxy.so/allo-sdk)
     permissions: *race-lane-permissions
     steps: *sdk-steps
 
@@ -369,7 +364,7 @@ jobs:
     # The real job's name only while the race is on: a skipped twin or rescue
     # sharing it would become that name's newest check run and could mask a
     # failed required check.
-    name: ${{ vars.CI_SELDON_RACE == 'true' && 'SDK typecheck + tests (@allo/shared-types, @allo/core, @allo/react)' || 'SDK typecheck + tests (@allo/shared-types, @allo/core, @allo/react) (seldon rescue, off)' }}
+    name: ${{ vars.CI_SELDON_RACE == 'true' && 'SDK typecheck + tests (@allo/shared-types, @oxy.so/allo-sdk)' || 'SDK typecheck + tests (@allo/shared-types, @oxy.so/allo-sdk) (seldon rescue, off)' }}
     needs: [changes, sdk]
     if: ${{ !cancelled() && needs.sdk.result == 'failure' && vars.CI_SELDON_RACE == 'true' && github.run_attempt == 1 && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && !github.event.pull_request.head.repo.fork }}
     runs-on: ubuntu-latest
@@ -562,8 +557,8 @@ jobs:
   # --cache-to), loads the image into the runner's daemon and never pushes.
   # Asserted, in order: the runtime user is uid 1000 and owns nothing under
   # /app and can write nothing there, while /tmp stays writable; node_modules is
-  # exactly the production closure (no typescript, no test tools, no SDK
-  # workspaces, no Expo or React Native); the deploy's migration commands run in
+  # exactly the production closure (no typescript, no test tools, no Expo or
+  # React Native); the deploy's migration commands run in
   # the image as that user; and the server boots in production mode and answers
   # the ALB's `GET /` and `/health/ready`.
   image-smoke:

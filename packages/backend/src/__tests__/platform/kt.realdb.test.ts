@@ -157,7 +157,7 @@ describe('Key Transparency', () => {
     expect(proof.proof.length).toBeGreaterThan(0);
 
     // Removing a device is a new epoch, which only appends.
-    await request(h.app).delete(`/v1/instances/${aliceSecond.device.id}`).set(USER_HEADER, alice);
+    await request(h.app).delete(`/v1/devices/${aliceSecond.device.id}`).set(USER_HEADER, alice);
     await drain();
     const after = expectParses(
       ktEpochResponseSchema,

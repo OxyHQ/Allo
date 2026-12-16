@@ -1,9 +1,7 @@
 /**
  * The account backup: `PUT`, `GET`, `DELETE /v1/accounts/me/backup`, all
  * instance-signed. The path says `me` and not an account id because the
- * backup is the caller's own account's and nobody else's; the instances
- * router's `/accounts/:accountId/instances` is a different resource and
- * does not collide.
+ * backup is the caller's own account's and nobody else's.
  */
 
 import { Router, type RequestHandler } from 'express';

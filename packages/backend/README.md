@@ -243,19 +243,17 @@ and a task without it serves correctly in single-instance mode.
 
 The route-by-route contract is [docs/platform/api-v1.md](../../docs/platform/api-v1.md);
 every request and response shape is a zod schema in `@allo/shared-types`, and
-the backend validates with the same schemas the SDK parses with. In short:
+the backend validates with them. In short:
 
 | Area | Routes | Auth |
 | --- | --- | --- |
 | Devices (the one registry, ADR 0003) | `POST /v1/devices` (201, or 200 for a retry of the same registration), `GET /v1/devices`, `DELETE /v1/devices/:id` (atomic) | Oxy |
-| Instances (retired flow) | `POST/GET /v1/instances`, `GET /v1/accounts/:accountId/instances` | Oxy |
-| Enrollment | `GET /v1/instances/pending`, `POST /v1/instances/:id/{approve,reject,revoke}`, `PUT/DELETE /v1/instances/me/push` | instance-signed |
+| Device push | `PUT/DELETE /v1/devices/me/push`, `PUT/DELETE /v1/devices/me/call-push` | instance-signed |
 | Key packages | `PUT /v1/key-packages`, `POST /v1/key-packages/claim` | instance-signed |
 | Conversations | `POST/GET /v1/conversations`, `GET /v1/conversations/:id`, `POST /v1/conversations/:id/leave` | instance-signed |
 | Events | `POST/GET /v1/conversations/:id/events` | instance-signed |
 | Sync | `GET /v1/sync`, `POST /v1/sync/ack` | instance-signed |
 | Blobs | `POST /v1/blobs` (raw octet-stream), `GET /v1/blobs/:id` | instance-signed |
-| Transfer key | `PUT /v1/instances/me/transfer-key` | instance-signed |
 | History offers | `POST /v1/instances/:id/history-offers` (`:id` = recipient), `GET /v1/instances/me/history-offers`, `POST /v1/instances/me/history-offers/:id/consume` | instance-signed |
 | Backup | `PUT/GET/DELETE /v1/accounts/me/backup` | instance-signed |
 
@@ -285,8 +283,7 @@ key material and the signature and can open none of it.
 - **Offer** (`services/platform/historyService.ts`): a donor instance offers
   another instance of the SAME account its archive, with the archive key
   sealed (HPKE) to the recipient's `transferPublicKey`. The recipient must be
-  active and have a transfer key (else 409 `transfer_key_missing`; a Phase 2
-  instance publishes one with `PUT /v1/instances/me/transfer-key`), every
+  active and have a transfer key (else 409 `transfer_key_missing`), every
   chunk must exist and belong to the account, and the manifest signature must
   verify against the donor's key. One pending offer per (donor, recipient): a
   newer one marks the older `expired`. The recipient hears `history.offer` on
@@ -415,7 +412,7 @@ The senders never see message content; what a notification says and who is
 notified is decided by `src/workers/deliveryWorker.ts`: title "Allo", body
 "New message", `data = { conversationId, eventId }`, sent only for an
 `app_message` to an instance with no live socket and a registered token. A
-token lives on the `client_instances` row (`PUT /v1/instances/me/push`), is a
+token lives on the `client_instances` row (`PUT /v1/devices/me/push`), is a
 protected column, and is cleared when a provider rejects it.
 
 ### Workers
@@ -439,7 +436,7 @@ src/app.ts                      createApp(deps): pure HTTP assembly, middleware 
 src/runtimeApp.ts               the concrete deps (Oxy client, CORS, rate limit, auth, routers)
 src/runtime/                    health state, realtime seam, Socket.IO server, Redis adapter, shutdown, global handlers
 src/middleware/                 instanceAuth (Ed25519 request signature), requestObservability
-src/routes/v1/                  one router per contract file: instances, keyPackages, conversations, events, sync, blobs, history, backups
+src/routes/v1/                  one router per contract file: devices, devicePush, kt, keyPackages, conversations, events, sync, blobs, history, backups
 src/routes/                     kept /api routers: directory, profileSettings, reports, crowdSourceWebhook
 src/services/platform/          the rules: instance lifecycle, key packages, conversations, events + sync, blobs, history offers, backups, wire projections
 src/db/schema/                  one file per domain; CONVENTIONS.md is binding
@@ -529,7 +526,7 @@ This package is part of the Allo monorepo and integrates with:
 - **No User Management**: Users are managed by the Oxy platform. The backend only stores Oxy user IDs.
 - **Authentication**: All authenticated endpoints use Oxy's authentication middleware.
 - **Encryption**: the backend stores and relays ciphertext only and never holds
-  a decryption key. See [docs/platform/crypto.md](../../docs/platform/crypto.md).
+  a decryption key. See [docs/encryption.mdx](../../docs/encryption.mdx).
 
 ### Own transport release gate
 

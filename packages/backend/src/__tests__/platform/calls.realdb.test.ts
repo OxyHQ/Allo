@@ -416,7 +416,7 @@ describe('native cold call delivery', () => {
     const { a, b, conversationId } = await dmBetween(h.app);
     expect(
       (
-        await b.signed('put', '/v1/instances/me/push', {
+        await b.signed('put', '/v1/devices/me/push', {
           provider: 'apns',
           token: 'ordinary-token',
         })
@@ -424,7 +424,7 @@ describe('native cold call delivery', () => {
     ).toBe(204);
     expect(
       (
-        await b.signed('put', '/v1/instances/me/call-push', {
+        await b.signed('put', '/v1/devices/me/call-push', {
           provider: 'apns',
           token: 'voip-token',
         })
@@ -469,7 +469,7 @@ describe('native cold call delivery', () => {
     expect(terminal?.notification.background).toBe(true);
     expect(terminal?.notification.call).toBeUndefined();
     expect(terminal?.devices).toEqual([{ platform: 'ios', token: 'ordinary-token' }]);
-    await a.signed('put', '/v1/instances/me/call-push', { provider: 'apns', token: 'voip-token' });
+    await a.signed('put', '/v1/devices/me/call-push', { provider: 'apns', token: 'voip-token' });
     const [old] = await getDb().select().from(clientInstances).where(eq(clientInstances.id, b.id));
     expect(old.callPushToken).toBeNull();
     expect(old.pushToken).toBe('ordinary-token');
@@ -480,12 +480,12 @@ describe('native cold call delivery', () => {
     expect(
       (
         await request(h.app)
-          .put('/v1/instances/me/call-push')
+          .put('/v1/devices/me/call-push')
           .set(USER_HEADER, b.accountId)
           .send({ provider: 'fcm', token: 'fake' })
       ).status,
     ).toBe(401);
-    await b.signed('put', '/v1/instances/me/call-push', {
+    await b.signed('put', '/v1/devices/me/call-push', {
       provider: 'fcm',
       token: 'retry-native-token',
     });

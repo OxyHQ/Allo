@@ -499,10 +499,16 @@ describe('POST /v1/devices', () => {
     expect(updates.map((u) => u.action)).toEqual(['added', 'revoked']);
   });
 
-  it('an instance of the retired enrollment flow leaves no directory entry when revoked', async () => {
+  it('an instance of the retired enrollment flow is no device: its removal is not_found, and it leaves no directory entry', async () => {
     const account = accountId();
     const old = await TestInstance.retired(h.app, h.db, account);
-    await request(h.app).delete(`/v1/instances/${old.id}`).set(USER_HEADER, account);
+    const removal = await request(h.app).delete(`/v1/devices/${old.id}`).set(USER_HEADER, account);
+    expect(removal.status).toBe(404);
+    const [row] = await h.db
+      .select()
+      .from(schema.clientInstances)
+      .where(eq(schema.clientInstances.id, old.id));
+    expect(row.status).toBe('active');
     const updates = await h.db
       .select()
       .from(schema.deviceDirectoryUpdates)

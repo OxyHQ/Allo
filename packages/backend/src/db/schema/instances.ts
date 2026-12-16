@@ -26,9 +26,8 @@ export type InstancePushProvider = (typeof PUSH_PROVIDERS)[number];
  *
  * `transfer_public_key` is the raw 32-byte X25519 public key, base64, that a
  * donor instance seals an archive key to (`history_offers.sealed_key`). Nullable
- * because Phase 2 rows predate it; such an instance sets it through
- * `PUT /v1/instances/me/transfer-key`, and until then an offer to it is refused
- * with `transfer_key_missing`.
+ * because Phase 2 rows predate it; an offer to such a row is refused with
+ * `transfer_key_missing`. `POST /v1/devices` requires it.
  *
  * `push_token` is a credential for a third party's push service and is
  * registered in `protectedColumns.ts`: it never leaves the process in a

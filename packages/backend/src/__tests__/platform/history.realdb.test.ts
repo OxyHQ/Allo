@@ -199,7 +199,7 @@ describe('POST /v1/instances/:id/history-offers', () => {
     expect(toPending.status).toBe(403);
     expect(toPending.body.error.code).toBe('instance_not_active');
 
-    await donor.signed('post', `/v1/instances/${recipient.id}/revoke`).expect(200);
+    await recipient.remove().expect(200);
     const toRevoked = await donor.signed(
       'post',
       `/v1/instances/${recipient.id}/history-offers`,
@@ -225,12 +225,11 @@ describe('POST /v1/instances/:id/history-offers', () => {
     expect(response.status).toBe(409);
     expect(response.body.error.code).toBe('transfer_key_missing');
 
-    // Publishing the key makes the same offer acceptable.
-    const published = await recipient.signed('put', '/v1/instances/me/transfer-key', {
-      transferPublicKey: recipient.transferKey.publicKeyBase64,
-    });
-    expect(published.status).toBe(200);
-    expect(published.body.instance.transferPublicKey).toBe(recipient.transferKey.publicKeyBase64);
+    // The key back on the row makes the same offer acceptable.
+    await h.db
+      .update(schema.clientInstances)
+      .set({ transferPublicKey: recipient.transferKey.publicKeyBase64 })
+      .where(eq(schema.clientInstances.id, recipient.id));
     const retry = await donor.signed(
       'post',
       `/v1/instances/${recipient.id}/history-offers`,

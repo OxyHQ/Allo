@@ -1,10 +1,10 @@
 # Allo API v1
 
-The wire contract between `@allo/backend` and `@allo/core`. Every shape named
-here is a zod schema in `packages/shared-types/src/`, exported from
-`@allo/shared-types` together with its inferred type (`fooSchema` ↔ `Foo`).
-The backend validates request bodies and query strings with them; the SDK
-types its calls with them and parses every answer through them. This page is
+The wire contract between `@allo/backend` and its clients (the Rust engine and
+AlloSDK's `AlloChat`). Every shape named here is a zod schema in
+`packages/shared-types/src/`, exported from `@allo/shared-types` together with
+its inferred type (`fooSchema` ↔ `Foo`). The backend validates request bodies
+and query strings with them. This page is
 the human index of that package; the schema is the source of truth where the
 two disagree.
 
@@ -112,92 +112,34 @@ A connected socket joins the rooms `instance:<id>` and `account:<accountId>`.
 
 ## Routes
 
-### Instances (`instances.ts`)
+### Devices (`devices.ts`, `devicePush.ts`, `kt.ts`)
 
 | method | path | auth | request | response | errors |
 | --- | --- | --- | --- | --- | --- |
-| POST | `/v1/instances` | oxy | `RegisterInstanceRequest` | `RegisterInstanceResponse` | `validation_failed` |
-| GET | `/v1/instances` | oxy | — | `ListInstancesResponse` | — |
-| GET | `/v1/accounts/:accountId/instances` | oxy | — | `ListAccountInstancesResponse` (`PublicInstance[]`, active and revoked, never pending: a chain whose approver was revoked later must still verify; an account with no instance answers `[]`, never 404) | — |
-| DELETE | `/v1/instances/:id` | oxy | — | `InstanceResponse` | `not_found` |
-| GET | `/v1/instances/pending` | instance-signed | — | `ListPendingEnrollmentsResponse` | — |
-| POST | `/v1/instances/:id/approve` | instance-signed | `ApproveInstanceRequest` | `InstanceResponse` | `not_found`, `forbidden`, `unauthorized` (bad approval signature), `validation_failed` |
-| POST | `/v1/instances/:id/reject` | instance-signed | — | `InstanceResponse` | `not_found`, `forbidden` |
-| POST | `/v1/instances/:id/revoke` | instance-signed | — | `InstanceResponse` | `not_found`, `forbidden` |
-| PUT | `/v1/instances/me/push` | instance-signed | `SetPushTokenRequest` | `204` | `validation_failed` (legacy: `/v1/devices/me/push`) |
-| DELETE | `/v1/instances/me/push` | instance-signed | — | `204` | — (legacy: `/v1/devices/me/push`) |
-| PUT | `/v1/instances/me/transfer-key` | instance-signed | `SetTransferKeyRequest` `{ transferPublicKey }` | `InstanceResponse` | `validation_failed` |
-
-`DELETE /v1/instances/:id` is the ONE instance route the Oxy session alone can
-call, and it is there for the state the signed one cannot reach: an account
-whose last active instance is gone — cleared site data, a lost phone, a key
-that did not survive — has no signing key left, so a newly enrolled device
-waits on an approval nothing can give. Every major messenger has the same door
-(an account credential re-registers a device and signs the others out); the
-trade is written down in `threat-model.md`. Another account's instance answers
-`not_found`, the same as one that does not exist. `client.reclaimAccount()` is
-the SDK's whole move: revoke each active instance, wipe, register again — into
-an account with no active instance, so the bootstrap rule makes it active.
-
-Registration is the bootstrap rule: an account with zero active instances
-gets `enrollment: "active"` at once; otherwise the answer is `"pending"` with
-a `challenge` (32 random bytes, base64url) and the instance waits for an
-approval. `RegisterInstanceResponse` refuses a pending answer without a
-challenge and an active one with one.
-
-`RegisterInstanceRequest` is `{ appId, platform, displayName, signingPublicKey, transferPublicKey }`.
-`transferPublicKey` is the instance's raw 32-byte X25519 public key, base64
-(`x25519PublicKeySchema`, 44 chars), the key a donor seals an archive key to
-when it offers this instance its history (see "History" below). It is
-REQUIRED at registration.
-
-`ClientInstance` (own account's view) carries `enrolledAt`, `revokedAt`,
-`lastSeenAt`, `approvedByInstanceId`, `approvalSignature`, `enrollmentChallenge` (published once approved, `null` before and for the bootstrap instance) and `transferPublicKey` as
-always-present, nullable fields, mirroring the columns behind them.
-`transferPublicKey` is `null` only on an instance registered before the field
-existed; such an instance sets it with `PUT /v1/instances/me/transfer-key`
-(`SetTransferKeyRequest`, answered with the instance after), and until it does
-an offer to it is refused with `transfer_key_missing`.
-`PublicInstance` (another account's view) is the subset needed to verify an
-enrollment chain and address an MLS leaf: id, accountId, appId, platform,
-signingPublicKey, transferPublicKey, approvedByInstanceId, approvalSignature, enrollmentChallenge, status.
-
-`revoke` may be called by any active instance of the account, or by the
-instance on itself. It marks every active leaf of the instance for removal and
-appends a `control` event `{ t: "instance_revoked", instanceId, accountId }` to
-each of those conversations, delivered to every other active leaf; the
-revoked instance's sockets are disconnected and it receives `instance.revoked`
-first.
-
-### Device push (`devicePush.ts`)
-
-| method | path | auth | request | response | errors |
-| --- | --- | --- | --- | --- | --- |
+| POST | `/v1/devices` | oxy + `X-Oxy-App-Assertion` (or, on Android, the app's public `clientId`) | `RegisterDeviceRequest` `{ platform, displayName, signingPublicKey, transferPublicKey, clientId?, replaces? }` | `RegisterDeviceResponse` (`201`, or `200` for a retry of the same registration) | `validation_failed`, `forbidden` (an app outside the first-party list), `not_found` (`replaces` is not the account's) |
+| GET | `/v1/devices` | oxy | — | `{ devices }` | — |
+| DELETE | `/v1/devices/:id` | oxy | — | `{ device }` | `not_found` |
 | PUT | `/v1/devices/me/push` | instance-signed | `SetPushTokenRequest` | `204` (the token is this device's alone: another device holding it loses it) | `validation_failed` |
 | DELETE | `/v1/devices/me/push` | instance-signed | — | `204` (on sign-out, before the Oxy session ends) | — |
+| PUT | `/v1/devices/me/call-push` | instance-signed | `SetPushTokenRequest` (the VoIP token) | `204` | `validation_failed` |
+| DELETE | `/v1/devices/me/call-push` | instance-signed | — | `204` | — |
+| GET | `/v1/kt/epoch`, `/public/kt/epoch` | oxy / none | — | `KtEpochResponse` | `unavailable` |
+| GET | `/v1/kt/lookup/:accountId`, `/v1/kt/history/:accountId` | oxy | — | `KtProofResponse` | `not_found` (no device published) |
+| GET | `/v1/kt/audit?from=&to=` | oxy | — | `KtAuditResponse` `{ proof, epochs }` (at most `KT_AUDIT_MAX_EPOCHS`) | `validation_failed` |
 
-### Enrollment approval message
+One installation is one device, active at once (ADR 0003, B1): there is no pending state and no approval. Every
+registration and removal is appended to the Key Transparency log in the transaction that makes it, and a device's list
+is trusted only from a lookup proof (`docs/agent-rules/the-allo-platform.md`). `replaces` names the device an
+installation was before its state was lost; the server revokes it in the same transaction. `DELETE /v1/devices/:id`
+revokes one of the account's devices with the Oxy session alone: its leaves are marked removed, every conversation it
+was in gets a `control` event `{ t: "instance_revoked", instanceId, accountId, ktEpoch }`, and its sockets are cut. A
+row of the retired enrollment flow (the deleted `/v1/instances`) is no device: it is never listed or removed here.
 
-The approving instance (active, itself instance-signed on the request) signs,
-with its own Ed25519 key, the UTF-8 bytes of the string
-`enrollmentApprovalMessage()` produces — byte for byte:
-
-```
-"allo-enroll-v1\n" + accountId + "\n" + newInstanceId + "\n" + newSigningPublicKey + "\n" + challenge
-```
-
-- `accountId` is the account both instances belong to;
-- `newInstanceId` is the id of the pending instance being approved;
-- `newSigningPublicKey` is the pending instance's raw 32-byte Ed25519 public
-  key in base64, exactly as it was registered;
-- `challenge` is the base64url challenge the server issued to the pending
-  instance, exactly as issued.
-
-The server verifies the signature against the APPROVER's stored key, then
-stores `approvedByInstanceId` and `approvalSignature` on the new instance, sets
-it `active`, clears the challenge, and emits `instance.approved` to
-`instance:<newId>`. The first line differs from the request-signing context
-(`allo-v1`), so neither signature can be replayed as the other.
+`ClientInstance` carries `enrolledAt`, `revokedAt`, `lastSeenAt`, `approvedByInstanceId`, `approvalSignature`,
+`enrollmentChallenge` and `transferPublicKey` as always-present, nullable fields, mirroring the columns behind them;
+the approval fields are set only on rows of the retired flow. `transferPublicKey` (`x25519PublicKeySchema`, 44 chars)
+is the key a donor seals an archive key to when it offers this device its history (see "History" below); it is required
+at registration, and an offer to a row without one is refused with `transfer_key_missing`.
 
 ### Key packages (`keyPackages.ts`)
 
@@ -692,7 +634,7 @@ and `ClientToServerEvents` are the handler maps for Socket.IO's generics.
 | event | direction | payload | meaning |
 | --- | --- | --- | --- |
 | `sync.nudge` | server → client | `SyncNudgeEvent` `{ conversationId? }` | something is waiting in the stream; pull `/v1/sync`. Also sent, with the `conversationId`, to every active leaf of a conversation whose `joined` member had no active leaf when one of its instances becomes `active` (bootstrap registration or approval), so an elector adds it without waiting for its sync interval |
-| `instance.approved` | server → client (`instance:<id>`) | `InstanceApprovedEvent` `{ instanceId }` | this instance is now active |
+| `instance.approved` | server → client (`instance:<id>`) | `InstanceApprovedEvent` `{ instanceId }` | the retired enrollment flow's approval; nothing sends it since `/v1/instances` was deleted |
 | `instance.revoked` | server → client (`account:<id>`) | `InstanceRevokedEvent` `{ instanceId }` | an instance of the account was revoked |
 | `keypackages.low` | server → client | `KeyPackagesLowEvent` `{ available }` | upload more key packages |
 | `typing` | client → server, server → client | `TypingEvent` `{ conversationId, ciphertext }` | an MLS application message carrying a `typing` app message; relayed to the conversation's other leaves, never stored |

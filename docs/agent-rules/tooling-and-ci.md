@@ -11,7 +11,7 @@ those two has its own script (`typecheck:backend`, `test:sdk`, `test:app`, ...),
 (`.github/workflows/ci.yml`) runs on every PR: backend typecheck plus `bun test` against a real Postgres service container, the
 SDK packages' typecheck and tests, and the app (`packages/frontend`, Bloom): `bloom check --platform web,android`, `bloom test` and
 the production web build, against the Bloom and oxy commits `packages/frontend/pins/` names, laid out beside
-the checkout. The SDK jobs still typecheck and test the legacy `@allo/core` and `@allo/react` until they are deleted. `app-android.yml` compiles the
+the checkout. `app-android.yml` compiles the
 app's Android Kotlin; `engine.yml` tests the engine and AlloSDK's Bloom package. Running the backend suite locally needs a Postgres
 server (the `*.realdb.test.ts` suites each create their own throwaway, fully-migrated database on it), `ALLO_KT_BIN` and
 the engine's test build for the web (`build-wasm.sh --test-log`), which the backend job builds too: the `integration/`

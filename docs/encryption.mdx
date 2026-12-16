@@ -103,5 +103,5 @@ plaintext after decryption.
 `packages/engine/src/` (`engine.rs` the MLS rules, `messaging.rs` devices, signing and sealing, `directory.rs` and
 `kt.rs` the verified device lists, `file.rs` the attachment cipher), `packages/engine/kt/` (`allo-kt`),
 `packages/sdk/bloom/state/allo-chat/` (`AlloChat`, `AlloAttachments`), and on the backend
-`middleware/instanceAuth.ts`, `services/platform/deviceService.ts`, `deviceRevocation.ts` and `services/kt/`. The legacy
-TypeScript stack (`packages/core`, `packages/react`) is not used by any app and is being deleted.
+`middleware/instanceAuth.ts`, `services/platform/deviceService.ts`, `deviceRevocation.ts` and `services/kt/`. The
+backend's integration suites (`packages/backend/src/__tests__/integration/`) run the same engine against the real server.

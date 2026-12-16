@@ -21,12 +21,6 @@
       "path": "./packages/shared-types"
     },
     {
-      "path": "./packages/core"
-    },
-    {
-      "path": "./packages/react"
-    },
-    {
       "path": "./packages/backend"
     }
   ]

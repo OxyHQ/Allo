@@ -3,8 +3,8 @@
  *
  * Mounted behind Oxy auth in `app.ts`. Which routes additionally need the
  * instance signature is decided route by route with `instanceAuth`, so the
- * Oxy-only routes (register, list own instances, another account's public
- * instances) sit in the same router as the signed ones and the reader sees the
+ * Oxy-only routes (register a device, list or remove the account's devices, Key
+ * Transparency) sit in the same router as the signed ones and the reader sees the
  * auth of every route beside its handler.
  *
  * `POST /v1/blobs` is NOT here: its body is raw bytes and it must be mounted
@@ -13,7 +13,6 @@
 
 import { createManagedTeamRoutes } from './managedTeams';
 import { Router, type RequestHandler } from 'express';
-import { createInstanceRoutes } from './instances';
 import { createDeviceRoutes } from './devices';
 import { createDevicePushRoutes } from './devicePush';
 import { createKtRoutes } from './kt';
@@ -63,7 +62,6 @@ export function createV1Router(deps: V1RouterDeps): Router {
   router.use(sessionOnly);
   router.use(createChannelReadRoutes(deps.channels));
   router.use(createManagedTeamRoutes(deps));
-  router.use(createInstanceRoutes(deps));
   router.use(createDeviceRoutes(deps.devices ?? {}, deps.writeLimits.devices));
   router.use(createDevicePushRoutes(deps));
   router.use(createKtRoutes());
