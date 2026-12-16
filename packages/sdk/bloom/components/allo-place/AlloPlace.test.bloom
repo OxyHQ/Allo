@@ -1,3 +1,4 @@
+import AlloLinks
 import AlloPlace
 
 test("the web shows the chats in the page, whatever is installed") {
@@ -20,4 +21,10 @@ test("on the web nothing is installed: the chats are the page's, and its device 
   #expect(alloInstalledHere() == false)
   #expect(alloChatPlaceHere() == AlloChatPlace.web)
   #expect(alloChatNotifiesHere() == true)
+}
+
+test("the handoff opens Allo at the channel a host names, else at the conversation or the inbox") {
+  #expect(alloChatsInAlloLinks(conversationId: none, channel: "notasdenate").web == "https://allo.you/ch/notasdenate")
+  #expect(alloChatsInAlloLinks(conversationId: "c1", channel: none).web == "https://allo.you/c/c1")
+  #expect(alloChatsInAlloLinks(conversationId: none, channel: "").web == "https://allo.you/")
 }

@@ -25,7 +25,7 @@ admin screens below are approved. Extends ADR 0003 (private channels are MLS gro
    solicitudes de un canal privado y la página de una publicación) y la app de Allo las aloja. **En Mention, los canales
    son filas de su lista de chats** (con Allo detrás, decisión del dueño, 2026-12-15): los que sigues o diriges salen
    junto a tus conversaciones y se abren en la misma pantalla de conversación, en modo canal, para leer, seguir,
-   reaccionar y silenciar. Mention **no** tiene sección de Canales, ni Descubrir, ni crear, ni publicar: eso es de Allo.
+   reaccionar y silenciar (en un móvil con Allo instalado, se abre en Allo en ese canal). Mention **no** tiene sección de Canales, ni Descubrir, ni crear, ni publicar: eso es de Allo.
 8. **Mudanza del canal de Mention** (`@notasdenate`, 99 publicaciones): cada publicación pasa, en orden y con su fecha,
    a un canal estándar de Allo (aprobada el 2026-12-14, desde el CI de Mention). Borrarlas de Mention necesita otro "sí"
    tuyo después de revisar el canal en Allo; entonces sus enlaces `/p/<id>` dan 404, sin redirecciones. `@notasdenate`
@@ -233,8 +233,12 @@ every verified device of its admins (role `admin`) and of each approved follower
   mode, to read, follow, react and turn notifications on or off. It hosts no Channels section, Discover, creation or
   posting: its `AlloChannelsHost` says `administers: false` (no composer, Edit, Delete, settings or requests for anyone),
   gives no `privateMaker` and no `media`, and its old `/channels` addresses still answer 404. A private channel reads from
-  Mention's own device (`alloPrivateChannelFeed`), as a chat does. No app-specific branch inside the SDK; the screens
-  load lazily.
+  Mention's own device (`alloPrivateChannelFeed`), as a chat does. On a phone with Allo installed the chats are Allo's
+  (ADR 0003, 5.1), so `/chat/ch/<handle>` hands over to Allo at that channel (`AlloChatsInAlloScreen(channel:)`,
+  `alloChannelLinks`: `allo://ch/<handle>`, `https://allo.you/ch/<handle>`), as a conversation's address hands over to
+  that conversation. New posts and messages reach the list on every screen: Allo's socket is kept once for the session
+  by AlloSDK's `AlloChatListener` at the host's root (Mention: its deferred root reader), never by a screen. Built in
+  Mention #3052. No app-specific branch inside the SDK; the screens load lazily.
 - **Built** (2026-12-11): the screens and the logic, 17 `bloom test` cases over a fake host. The create form
   (`AlloChannelCreateForm`, from the list's toolbar): the owner (the reader or an account they operate), name, handle
   checked as typed (`handle_taken` said on the field), about, picture, standard or private; private is offered only
