@@ -603,6 +603,7 @@ public final class AlloChat {
       self.phase = AlloChatPhase.ready
       await self.checkOwnHistoryNow()
       await self.syncNow()
+      await self.joinMissingNow()
       await self.refreshRequestsNow()
       await self.deliverPendingNow()
       return true
@@ -2324,6 +2325,30 @@ public final class AlloChat {
       return AlloReceived.read
     } catch {
       return AlloReceived.read
+    }
+  }
+
+  /// Every 1:1 conversation of the account this device is not in yet, joined by external commit from its stored GroupInfo
+  /// (ADR 0003, 3.1): a device the log has just verified is in all its chats from its first start, as Telegram's are,
+  /// with no prompt. Each member admits it only against its account's verified list. A conversation that cannot be joined
+  /// now (no GroupInfo yet, the log not published) is tried again at the next start.
+  func joinMissingNow() async {
+    guard let listed = try? await self.signed("GET", "/v1/conversations") else {
+      return
+    }
+    for summary in listed["conversations"]?.array ?? [] {
+      guard let id = summary["id"]?.string, let group = summary["mlsGroupId"]?.string, summary["kind"]?.string == "dm" else {
+        continue
+      }
+      if self.record.conversations.contains(where: { $0.id == id }) {
+        continue
+      }
+      let member = alloDirectMember(summary, me: self.host.accountId)
+      do {
+        let _ = try await self.join(AlloConversation(id: id, groupId: group, peer: member.peer, request: member.request))
+      } catch {
+        self.log.warning("\(id) was not joined yet: \(error.localizedDescription)")
+      }
     }
   }
 

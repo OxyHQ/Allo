@@ -1175,6 +1175,40 @@ test("a commit that never arrives: the conversation waits on its own, resyncs fr
 }
 
 @MainActor
+func newDeviceJoinsAll() async -> [String] {
+  let server = FakeAllo()
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.joinall.mention")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.joinall.bob")
+  var out: [String] = ["\(await mention.start()) \(await bob.start())"]
+  out.append(outcomeName(await mention.send("before", to: "bob")))
+  await bob.sync()
+  let conversation = server.conversations[0]
+  // Alice signs in on a new device; once the log lists it, its first start joins her chat by itself.
+  server.later = true
+  let fresh = chat(server, "alice", "a-new", store: "test.chat.joinall.new")
+  out.append("\(await fresh.start()) \(conversation.leaves.keys.sorted().joined(","))")
+  await bob.sync()
+  await mention.sync()
+  out.append(outcomeName(await bob.send("after", to: "alice")))
+  await fresh.sync()
+  await mention.sync()
+  out.append(fresh.thread(conversation.id).map { $0.text }.joined("|"))
+  out.append(mention.thread(conversation.id).map { $0.text }.joined("|"))
+  return out
+}
+
+test("a new device of the account joins every chat of it at its first start, and reads what comes after") {
+  #expect(await newDeviceJoinsAll() == [
+    "true true",
+    "sent",
+    "true a-mention,a-new,b-allo",
+    "sent",
+    "after",
+    "before|after",
+  ])
+}
+
+@MainActor
 func peerLeft() async -> [String] {
   let server = FakeAllo()
   let mention = chat(server, "alice", "a-mention", store: "test.chat.left.mention")
