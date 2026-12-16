@@ -38,7 +38,7 @@ The repo is a Bun workspace monorepo. Everything lives under `packages/`.
 | [`packages/engine`](packages/engine/) | The end-to-end engine (Rust, OpenMLS), for Android, iOS and the web (wasm), and `allo-kt`, the Key Transparency directory (`kt/`) |
 | [`@allo/backend`](packages/backend/) | Express API and Socket.IO server — PostgreSQL via drizzle, for every domain |
 | [`@allo/shared-types`](packages/shared-types/) | The `/v1` wire contract: zod schemas and types |
-| `packages/core`, `packages/react`, `spikes/mls` | Legacy: the retired app's TypeScript SDK and its spike. No app uses them; they are being deleted |
+| `packages/core`, `packages/react` | Legacy: the retired app's TypeScript SDK. No app uses them; they are being deleted |
 
 Identity and sessions come from the Oxy platform rather than from a login system in this
 repo: oxy's Bloom packages (`OxyCore`, `OxyServices`) in the app,

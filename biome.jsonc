@@ -3,15 +3,6 @@
   // The shared Oxy base (oxy docs/engineering/lint-and-format.md); only this
   // repository's exceptions below.
   "extends": ["@oxy.so/doctor/biome"],
-  "files": {
-    // Appended to the base's list (Biome merges an extended `includes`; restating
-    // its `**` is an error, lint/suspicious/noBiomeFirstException).
-    "includes": [
-      // Recorded audit evidence (captured package.json/bun.lock snapshots, logs,
-      // JSON receipts). It documents what was measured and must stay byte-identical.
-      "!docs/audits"
-    ]
-  },
   // Biome 2.6 added Markdown and YAML formatters. Neither was ever formatted here:
   // the YAML formatter moves comments onto anchors in the workflows, and the
   // Markdown one re-pads every table in the docs and ADRs; turning them on is its own change.
