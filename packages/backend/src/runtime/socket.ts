@@ -10,9 +10,7 @@ import {
  * `socket.data.userId`), then the instance signature over `handshake.auth`
  * (`socketAuthSchema`) with the path fixed to `SOCKET_SIGNING_PATH` and an
  * empty body — the same check `requireInstance` makes, through the same
- * function, with ONE difference: a `pending` instance is admitted, because
- * `instance.approved` is delivered to its room and socket.io-client never
- * reconnects after a refused handshake. A connected socket joins
+ * function: a `pending` or `revoked` instance is refused. A connected socket joins
  * `instance:<id>` and `account:<accountId>`; rooms are derived from the
  * verified instance, never from client input.
  *
@@ -139,10 +137,6 @@ export function createSocketServer(server: http.Server, deps: SocketServerDeps):
           method: 'GET',
           pathWithQuery: SOCKET_SIGNING_PATH,
           bodySha256Hex: EMPTY_BODY_SHA256_HEX,
-          // A pending instance is admitted so it can hear `instance.approved`;
-          // it holds no leaf, so typing relays nothing for it, and it is not
-          // announced as present. A revoked one is still refused.
-          allowPending: true,
         },
         deps.instanceAuth,
       );
@@ -163,9 +157,6 @@ export function createSocketServer(server: http.Server, deps: SocketServerDeps):
   const realtime: Realtime = {
     nudge(instanceIds, event) {
       delivery.enqueue('sync.nudge', event, instanceIds.map(instanceRoom));
-    },
-    instanceApproved(instanceId, event) {
-      delivery.enqueue('instance.approved', event, [instanceRoom(instanceId)]);
     },
     instanceRevoked(accountId, event) {
       delivery.enqueue('instance.revoked', event, [accountRoom(accountId)]);

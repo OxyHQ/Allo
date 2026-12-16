@@ -141,6 +141,16 @@ describe('the handshake', () => {
     const revoked = await open(socketAuthFor(first));
     expect(revoked.error).toBe('instance_revoked');
   });
+
+  it('refuses a pending instance: no approval comes over the socket any more', async () => {
+    const me = await TestInstance.register(h.app, accountId());
+    await getDb()
+      .update(schema.clientInstances)
+      .set({ status: 'pending' })
+      .where(eq(schema.clientInstances.id, me.id));
+    const pending = await open(socketAuthFor(me));
+    expect(pending.error).toBe('instance_not_active');
+  });
 });
 
 describe('rooms and relays', () => {

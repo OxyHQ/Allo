@@ -108,12 +108,6 @@ export const syncNudgeEventSchema = z.object({
 });
 export type SyncNudgeEvent = z.infer<typeof syncNudgeEventSchema>;
 
-/** Server → client, to the instance that was approved. */
-export const instanceApprovedEventSchema = z.object({
-  instanceId: instanceIdSchema,
-});
-export type InstanceApprovedEvent = z.infer<typeof instanceApprovedEventSchema>;
-
 /**
  * Server → client, to the account's other instances (and the revoked one, before it is disconnected). `ktEpoch`, for a
  * device of the Key Transparency log: the first epoch whose list can lack it ("not before": an older verified list says
@@ -163,7 +157,6 @@ export type HistoryOfferEvent = z.infer<typeof historyOfferEventSchema>;
 
 export const SERVER_TO_CLIENT_EVENTS = {
   'sync.nudge': syncNudgeEventSchema,
-  'instance.approved': instanceApprovedEventSchema,
   'instance.revoked': instanceRevokedEventSchema,
   'device.added': deviceAddedEventSchema,
   'kt.epoch': ktEpochEventSchema,

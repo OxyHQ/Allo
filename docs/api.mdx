@@ -136,7 +136,6 @@ with the path fixed to `/socket` and an empty body. A connected socket joins
 | Event | Direction | Meaning |
 | --- | --- | --- |
 | `sync.nudge` | server to client | something is waiting in this instance's stream; pull `GET /v1/sync` |
-| `instance.approved` | server to client | this instance is now active |
 | `instance.revoked` | server to client (account room) | an instance of the account was revoked |
 | `keypackages.low` | server to client | upload more key packages |
 | `presence` | server to client | `{ accountId, online }`, best effort, for accounts sharing a conversation |
