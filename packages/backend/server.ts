@@ -57,7 +57,6 @@ import { startCallRingWorker, stopCallRingWorker } from './src/workers/callRingW
 import { startKtPublisher, stopKtPublisher } from './src/workers/ktPublisher';
 import { startBlobGc, stopBlobGc } from './src/workers/blobGc';
 import { startDeliveryWorker, stopDeliveryWorker } from './src/workers/deliveryWorker';
-import { settleChannelAnnouncements } from './src/services/channels/channelPush';
 
 registerGlobalErrorHandlers();
 
@@ -100,8 +99,6 @@ async function stopWorkers(): Promise<void> {
     stopCallRingWorker(),
     stopKtPublisher(),
     closePresenceStore(),
-    // A channel post's push still going out (ADR 0004 §3) finishes before Postgres closes.
-    settleChannelAnnouncements(),
   ]);
 }
 

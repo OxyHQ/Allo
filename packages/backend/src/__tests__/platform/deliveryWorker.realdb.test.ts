@@ -39,7 +39,7 @@ interface FakePush {
   send: (
     devices: readonly PushDevice[],
     notification: PushNotification,
-  ) => Promise<{ rejected: string[]; hasTransientFailure: boolean }>;
+  ) => Promise<{ rejected: string[]; hasTransientFailure: boolean; failed: string[] }>;
 }
 
 function fakePush(outcome: { rejected?: string[]; hasTransientFailure?: boolean } = {}): FakePush {
@@ -51,6 +51,7 @@ function fakePush(outcome: { rejected?: string[]; hasTransientFailure?: boolean 
       return {
         rejected: outcome.rejected ?? [],
         hasTransientFailure: outcome.hasTransientFailure ?? false,
+        failed: outcome.hasTransientFailure ? devices.map((device) => device.token) : [],
       };
     },
   };

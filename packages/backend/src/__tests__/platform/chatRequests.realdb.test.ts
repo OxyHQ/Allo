@@ -180,7 +180,7 @@ describe('message requests', () => {
     const calls: { devices: PushDevice[]; notification: PushNotification }[] = [];
     const push = async (devices: readonly PushDevice[], notification: PushNotification) => {
       calls.push({ devices: [...devices], notification });
-      return { rejected: [] as string[], hasTransientFailure: false };
+      return { rejected: [] as string[], hasTransientFailure: false, failed: [] as string[] };
     };
     await runDeliveryTick({ db: h.db, realtime: h.realtime, push, leaseOwner: 'drain' });
     calls.length = 0;

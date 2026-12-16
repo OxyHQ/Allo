@@ -52,7 +52,7 @@ function recordingPush() {
     calls,
     send: async (devices: readonly PushDevice[], notification: PushNotification) => {
       calls.push({ devices: [...devices], notification });
-      return { rejected: [], hasTransientFailure: false };
+      return { rejected: [], hasTransientFailure: false, failed: [] };
     },
   };
 }

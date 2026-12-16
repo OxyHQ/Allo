@@ -117,6 +117,11 @@ in a push. `muted` on the follow is the one switch ("Turn off notifications"); t
 channel's posts are conversation messages and take the chats' generic push ("New message", ADR 0003 8.4), which also
 skips a follower who muted it.
 
+The push goes through a durable outbox (`push_outbox`, migration 0023, 2026-12-16), as the chats' does: the post's
+fan-out row is written in the transaction that writes the post, and the delivery worker expands it a page of followers
+at a time into one row per device, each retried on its own with the chats' backoff and dead letter. A deploy or a crash
+between the write and the send no longer loses the push; a post deleted before its push goes out is not pushed.
+
 ## 4. The web page (`allo.you/ch/…`)
 
 The allo.you Worker (`packages/frontend/worker`) renders `/ch/<handle>` and `/ch/<handle>/<postId>` itself from the
