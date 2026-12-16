@@ -81,7 +81,13 @@ export async function listConversationEvents(
       const member = await findMember(conversationId, caller.accountId, tx);
       if (member?.state !== 'joined') throw notFound('Conversation not found');
       const participants = await transcriptParticipants([conversationId], tx);
-      const page = await listEvents(conversationId, query.after, query.limit, tx);
+      const page = await listEvents(
+        conversationId,
+        query.after,
+        query.limit,
+        tx,
+        caller.instanceId,
+      );
       return { participants, page };
     },
     { isolationLevel: 'repeatable read', accessMode: 'read only' },

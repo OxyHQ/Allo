@@ -209,8 +209,20 @@ export const submitEventRequestSchema = z
     /** Required for `mls_commit`, forbidden otherwise. */
     commit: commitInfoSchema.optional(),
     blobIds: z.array(blobIdSchema).max(MAX_BLOB_REFS_PER_EVENT).optional(),
+    /**
+     * An `app_message` for one device of the sender's own account only (history for a new device, ADR 0003, 4): the
+     * server delivers it to that instance alone, which must hold an active leaf. Forbidden on every other kind.
+     */
+    to: instanceIdSchema.optional(),
   })
   .superRefine((v, ctx) => {
+    if (v.to !== undefined && v.kind !== 'app_message') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['to'],
+        message: 'only an app_message names one recipient',
+      });
+    }
     if (v.kind === 'mls_commit') {
       if (v.commit === undefined) {
         ctx.addIssue({

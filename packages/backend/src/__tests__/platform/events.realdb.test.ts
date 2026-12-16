@@ -502,6 +502,46 @@ describe('POST /v1/conversations/:id/events', () => {
     expect(malformed.body.error.code).toBe('validation_failed');
   });
 
+  it('an app_message for one device (`to`) reaches only that device of the same account, and only it lists it', async () => {
+    const { a, a2, b, conversationId } = await withSecondDevice();
+    const history = await a.signed('post', `/v1/conversations/${conversationId}/events`, {
+      idempotencyKey: key(),
+      kind: 'app_message',
+      epoch: 2,
+      payload: base64('history-for-a2'),
+      to: a2.id,
+    });
+    expect(history.status).toBe(200);
+    expect(await recipientsOf(history.body.event.id)).toEqual([a2.id]);
+    const listed = async (who: TestInstance) =>
+      (await who.signed('get', `/v1/conversations/${conversationId}/events`)).body.events.map(
+        (e: { id: string }) => e.id,
+      );
+    expect(await listed(a2)).toContain(history.body.event.id);
+    expect(await listed(b)).not.toContain(history.body.event.id);
+    expect(await listed(a)).not.toContain(history.body.event.id);
+
+    // Another account's device, the sender itself, and a stranger instance are refused; `to` only on an app_message.
+    for (const to of [b.id, a.id, 'not-a-device']) {
+      const refused = await a.signed('post', `/v1/conversations/${conversationId}/events`, {
+        idempotencyKey: key(),
+        kind: 'app_message',
+        epoch: 2,
+        payload: base64('x'),
+        to,
+      });
+      expect(refused.status).toBe(403);
+    }
+    const onProposal = await a.signed('post', `/v1/conversations/${conversationId}/events`, {
+      idempotencyKey: key(),
+      kind: 'mls_proposal',
+      epoch: 2,
+      payload: base64('p'),
+      to: a2.id,
+    });
+    expect(onProposal.status).toBe(400);
+  });
+
   it('keeps the blobs an event declares', async () => {
     const { a, conversationId } = await dmBetween(h.app);
     const upload = await a.uploadBlob(Buffer.from('encrypted media bytes'));
