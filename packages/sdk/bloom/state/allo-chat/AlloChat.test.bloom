@@ -102,6 +102,8 @@ final class FakeAllo {
   var audits = 0
   /// True: the audit answers carry another range's proof (a log that rewrote its past).
   var tamperAudit = false
+  /// Devices that never get the commits posted while they are listed (a delivery lost).
+  var dropCommitsTo: [String] = []
   /// Alice removed her Mention device: the log's third stage (`revokedEpoch`, `revokedLookup`).
   var revokedStage = false
   var removed: [String] = []
@@ -463,14 +465,18 @@ final class FakeAllo {
         let others = conversation.leaves.keys.filter { $0 != me }.sorted()
         if kind == "mls_commit" {
           for to in others {
+            if self.dropCommitsTo.contains(to) {
+              continue
+            }
             self.deliver(to, conversation, kind, me, payload)
           }
           conversation.epoch = conversation.epoch + 1
           conversation.groupInfo = request.body?["commit"]?["groupInfo"]?.string ?? conversation.groupInfo
-          conversation.leaves[me] = account
+          // A resync removes the sender's old leaf and adds its new one: removals first.
           for gone in request.body?["commit"]?["removedLeaves"]?.array ?? [] {
             conversation.leaves.removeValue(forKey: gone.string ?? "")
           }
+          conversation.leaves[me] = account
           // A member commit adding devices (`addDevices`): their leaves, and their Welcome.
           for leaf in request.body?["commit"]?["addedLeaves"]?.array ?? [] {
             conversation.leaves[leaf["instanceId"]?.string ?? ""] = leaf["accountId"]?.string ?? ""
@@ -1117,6 +1123,54 @@ test("an audit that does not verify stops the device from trusting the newer epo
     "true 0 0",
     "0 1  ",
     "problem",
+  ])
+}
+
+@MainActor
+func lostCommit() async -> [String] {
+  let server = FakeAllo()
+  let mention = chat(server, "alice", "a-mention", store: "test.chat.lost.mention")
+  let allo = chat(server, "alice", "a-allo", store: "test.chat.lost.allo")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.lost.bob")
+  var out: [String] = ["\(await mention.start()) \(await allo.start()) \(await bob.start())"]
+  out.append(outcomeName(await mention.send("before", to: "bob")))
+  await allo.sync()
+  await bob.sync()
+  let conversation = server.conversations[0]
+  // Bob's device (the elector) commits the Remove of Alice's Mention device, and that commit never reaches her Allo device.
+  server.dropCommitsTo = ["a-allo"]
+  server.revoke("a-mention")
+  await allo.sync()
+  await bob.sync()
+  server.dropCommitsTo = []
+  out.append("\(conversation.epoch)")
+  // What Bob sends next is from an epoch Alice's Allo device never reaches: it waits, then the device resyncs from the
+  // stored GroupInfo (its own external commit), and the message from before the resync is dropped.
+  out.append(outcomeName(await bob.send("lost", to: "alice")))
+  await allo.sync()
+  out.append("\(conversation.epoch) \(conversation.leaves.keys.sorted().joined(","))")
+  // After the resync both read each other again.
+  await bob.sync()
+  out.append(outcomeName(await bob.send("again", to: "alice")))
+  await allo.sync()
+  out.append(allo.thread(conversation.id).map { $0.text }.joined("|"))
+  out.append(outcomeName(await allo.send("back", to: "bob")))
+  await bob.sync()
+  out.append(bob.thread(conversation.id).map { $0.text }.joined("|"))
+  return out
+}
+
+test("a commit that never arrives: the conversation waits on its own, resyncs from the stored GroupInfo, and reads again") {
+  #expect(await lostCommit() == [
+    "true true true",
+    "sent",
+    "2",
+    "sent",
+    "3 a-allo,b-allo",
+    "sent",
+    "before|again",
+    "sent",
+    "before|lost|again|back",
   ])
 }
 
