@@ -269,9 +269,9 @@ jobs:
         uses: aws-actions/amazon-ecr-login@v2
 
       # The builder and the base images come from Google's Docker Hub mirror, never through the
-      # runner's Docker Hub login, so a Docker Hub outage cannot stop a deploy (OxyHQ/oxy#2726).
+      # runner's Docker Hub login, so a Docker Hub outage cannot stop a deploy (OxyHQ/oxy/.github/actions/buildx).
       - name: Set up Docker Buildx
-        uses: OxyHQ/oxy/.github/actions/buildx@a590dacb74e89e937905c847c58bc3d1936198f1
+        uses: OxyHQ/oxy/.github/actions/buildx@main
 
       # `--cache-from/--cache-to type=gha` below need the Actions runtime token
       # and cache URL, which GitHub gives to JavaScript actions and NOT to `run:`
