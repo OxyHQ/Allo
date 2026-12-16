@@ -92,7 +92,16 @@ async function deviceApplication(
 ): Promise<string> {
   if (assertion) {
     const verify = deps.verifyAssertion ?? verifyAppAssertion;
-    const app = await verify(assertion, { session });
+    let app: VerifiedAppAssertion | null;
+    try {
+      app = await verify(assertion, { session });
+    } catch (error) {
+      // Oxy's keys cannot be read (`OxyJwksUnavailableError`, core 7.90.0): the assertion is neither valid nor not.
+      logger.error('[devices] Oxy could not say whether an app assertion is valid', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      throw new AlloHttpError('unavailable', 'Oxy cannot be reached; try again');
+    }
     if (!app) throw forbidden('The app assertion is not valid for this session');
     if (app.authority !== 'first_party') {
       throw forbidden('This app is not a first-party Allo device');

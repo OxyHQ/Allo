@@ -58,6 +58,7 @@ const REGISTRY: Record<string, ClientApplication> = {
 const OUTAGE_CLIENT = 'oxy_dk_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 /** Applications Oxy's registry calls its own; any other one is a third party's. */
 const FIRST_PARTY = new Set([ALLO_APP, MENTION_APP]);
+const OUTAGE_ASSERTION = 'assertion-while-oxy-keys-are-down';
 const signing = generateKeyPairSync('ed25519');
 
 function assertion(
@@ -99,12 +100,15 @@ let h: PlatformHarness;
 beforeAll(async () => {
   h = await createPlatformHarness({
     devices: {
-      verifyAssertion: (token, options) =>
-        verifyAppAssertion(token, {
+      verifyAssertion: (token, options) => {
+        // Oxy's keys cannot be read: core throws `OxyJwksUnavailableError` (7.90.0).
+        if (token === OUTAGE_ASSERTION) throw new Error("Oxy's JWKS cannot be read");
+        return verifyAppAssertion(token, {
           ...options,
           issuer: ISSUER,
           resolvePublicKey: async (kid) => (kid === KEY_ID ? signing.publicKey : undefined),
-        }),
+        });
+      },
       resolveClient: async (clientId) => {
         if (clientId === OUTAGE_CLIENT) throw new Error('Oxy is down');
         return REGISTRY[clientId] ?? null;
@@ -276,6 +280,22 @@ describe('POST /v1/devices', () => {
       .post('/v1/devices')
       .set(USER_HEADER, account)
       .send({ ...body(), clientId: OUTAGE_CLIENT });
+    expect(outage.status).toBe(503);
+    expect(outage.body.error.code).toBe('unavailable');
+    const rows = await h.db
+      .select()
+      .from(schema.clientInstances)
+      .where(eq(schema.clientInstances.accountId, account));
+    expect(rows).toHaveLength(0);
+  });
+
+  it("an assertion Oxy's keys cannot check while Oxy is down is 503 (retried), never a refusal", async () => {
+    const account = accountId();
+    const outage = await request(h.app)
+      .post('/v1/devices')
+      .set(USER_HEADER, account)
+      .set(APP_ASSERTION_HEADER, OUTAGE_ASSERTION)
+      .send(body('web'));
     expect(outage.status).toBe(503);
     expect(outage.body.error.code).toBe('unavailable');
     const rows = await h.db
