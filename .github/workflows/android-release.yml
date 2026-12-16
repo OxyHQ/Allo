@@ -7,10 +7,11 @@ name: Android release
 # oxy docs/engineering/build-and-deploy.md#native-android-releases ("Automatic betas").
 #
 # When: a push to main that touches the app (its frontend, AlloSDK or the engine), a daily cron (GitHub's crons run hours late
-# here, so the push is the main trigger and the cron only catches Bloom or oxy moving while Allo does not), or a dispatch. The
+# here, so the push is the main trigger and the cron is a backstop; Bloom and oxy reach the app only through a commit that moves
+# their pins, packages/frontend/pins/), or a dispatch. The
 # `plan` job (oxy's .github/scripts/plan-android-beta.mjs, on a hosted runner) releases only when the app's paths changed since
-# the last `android-native-v*` tag, or Bloom or oxy moved on the paths the app reads since the commits that release was built
-# with. An automatic run never makes the first native release: with no tag yet it stops, and that one is dispatched by hand.
+# the last `android-native-v*` tag, or a pin of Bloom or oxy moved on the paths the app reads since the commits that release
+# was built with. An automatic run never makes the first native release: with no tag yet it stops, and that one is dispatched by hand.
 #
 # Version: nobody bumps it. The plan computes the last release's patch plus one (bloom.json's `app.version` when someone set it
 # above the last release, for a new minor or major; it starts above the Expo app's 2.2.0) and oxy's workflow writes it with its
@@ -75,16 +76,17 @@ jobs:
           path: .oxy
           sparse-checkout: .github/scripts
           persist-credentials: false
-      # The repositories laid out beside the app: Bloom at the commit main pins (never Bloom's main; bloom-pin.yml moves it),
-      # the others at their lines.
-      - name: The Bloom commit the app pins
+      # The repositories laid out beside the app: Bloom and oxy at the commits main pins (packages/frontend/pins/, read by
+      # .github/scripts/sdk-pins.sh; never a branch head: bloom-pin.yml and dep-pin.yml move them), the others at their lines.
+      - name: The commits the app pins for the repositories it reads by path
         id: pin
         run: |
           set -euo pipefail
-          sha="$(tr -d '[:space:]' <packages/frontend/bloom.pin)"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::packages/frontend/bloom.pin holds no Bloom commit"; exit 1; }
-          echo "bloom=$sha" >>"$GITHUB_OUTPUT"
-          echo "bloom-refs=Bloom=$sha oxy=main Gemies=bloom Allo=main Clarity=main Mention=main" >>"$GITHUB_OUTPUT"
+          declare -A at
+          while IFS='=' read -r repo sha; do at[$repo]=$sha; done < <(bash .github/scripts/sdk-pins.sh .)
+          echo "bloom=${at[Bloom]}" >>"$GITHUB_OUTPUT"
+          echo "oxy=${at[oxy]}" >>"$GITHUB_OUTPUT"
+          echo "bloom-refs=Bloom=${at[Bloom]} oxy=${at[oxy]} Gemies=bloom Allo=main Clarity=main Mention=main" >>"$GITHUB_OUTPUT"
       - name: Whether, at which version, with which notes
         id: plan
         env:
@@ -93,12 +95,13 @@ jobs:
           EVENT: ${{ github.event_name }}
           TAG_PREFIX: android-native
           BLOOM_JSON: packages/frontend/bloom.json
-          # The pin is not one of the app's own changes: Bloom's move is (UPSTREAM), so no pin commit is a line of "What's new".
-          APP_PATHS: packages/frontend :(exclude)packages/frontend/bloom.pin packages/sdk/bloom packages/engine
-          # What the app reads beside Allo (bloom.json's path dependencies and what they reach): Bloom at the pin, oxy at its line.
+          # The pins are not the app's own changes: their repositories' moves are (UPSTREAM), so no pin commit is a line of
+          # "What's new".
+          APP_PATHS: packages/frontend :(exclude)packages/frontend/pins packages/sdk/bloom packages/engine
+          # What the app reads beside Allo (bloom.json's path dependencies and what they reach), each at its pin.
           UPSTREAM: >-
             Bloom@${{ steps.pin.outputs.bloom }}:compiler,runtime,stdlib,ui,Cargo.toml,Cargo.lock
-            oxy@main:packages/core,packages/services
+            oxy@${{ steps.pin.outputs.oxy }}:packages/core,packages/services
           NOTES_EN: ${{ inputs.notes-en }}
           NOTES_ES: ${{ inputs.notes-es }}
         run: node .oxy/.github/scripts/plan-android-beta.mjs

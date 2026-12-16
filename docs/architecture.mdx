@@ -34,7 +34,7 @@ frontend (Bloom)  -->  AlloSDK (packages/sdk/bloom)  -->  MlsEngine (packages/en
 ```
 
 The app depends on Bloom, BloomUI, oxy's `OxyCore` and `OxyServices` and AlloSDK through `bloom.json` (path
-dependencies on the Bloom and oxy checkouts beside this one, Bloom at the commit `packages/frontend/bloom.pin` names). It
+dependencies on the Bloom and oxy checkouts beside this one, each at the commit `packages/frontend/pins/<Repo>.pin` names). It
 has no npm dependencies. The backend consumes `@allo/shared-types` and validates every `/v1` body with it. `packages/core`
 and `packages/react` are not used by any app; the root `postinstall`, `typecheck:sdk` and `test:sdk`
 still build and test them until they are deleted.

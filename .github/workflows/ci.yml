@@ -380,8 +380,8 @@ jobs:
   # The Allo app (packages/frontend, pure Bloom; docs/allo-bloom-app.md): `bloom check` for the web and Android, `bloom test`,
   # and the production web build (deploy/web/build.sh, which deploy-web.yml releases). `bloom.json` reads its siblings by the
   # paths of the owner's tree (OxyHQ/Allo, OxyHQ/Bloom and OxyHQ/oxy side by side), so the job lays them out the same way:
-  # Bloom at the commit `packages/frontend/bloom.pin` names (so bloom-pin.yml's pull request is checked against the new Bloom)
-  # and oxy's `main` (its Bloom packages' line), with a compiler built from
+  # Bloom and oxy at the commits `packages/frontend/pins/<Repo>.pin` names (.github/scripts/sdk-pins.sh; so a pull request
+  # that moves a pin, bloom-pin.yml's or dep-pin.yml's, is checked against the new commit), with a compiler built from
   # that Bloom (cached by its commit). The engine's wasm is built first: the web build bundles it and the tests load it. The
   # Android app's Kotlin is compiled by app-android.yml.
   app:
@@ -398,23 +398,19 @@ jobs:
         with:
           path: Allo
           persist-credentials: false
-      - name: The Bloom commit the app pins
+      - name: The commits the app pins for the repositories it reads by path
         id: pin
-        run: |
-          set -euo pipefail
-          sha="$(tr -d '[:space:]' <Allo/packages/frontend/bloom.pin)"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Allo/packages/frontend/bloom.pin holds no Bloom commit"; exit 1; }
-          echo "bloom=$sha" >>"$GITHUB_OUTPUT"
+        run: bash Allo/.github/scripts/sdk-pins.sh Allo >>"$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
           repository: OxyHQ/Bloom
-          ref: ${{ steps.pin.outputs.bloom }}
+          ref: ${{ steps.pin.outputs.Bloom }}
           path: Bloom
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
           repository: OxyHQ/oxy
-          ref: main
+          ref: ${{ steps.pin.outputs.oxy }}
           path: oxy
           persist-credentials: false
       - name: Record what is built
