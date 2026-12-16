@@ -25,7 +25,9 @@
 //   external commit when this device is not in it yet, then the message, sealed. One conversation per person: a message
 //   waits (pending) only while there is no chat with them, and what waited moves into their chat when it appears.
 // - **Receiving**: the sync stream (`GET /v1/sync`), opened in order and acked; the socket (`/v1`, its handshake signed by
-//   the device on every connect) nudges it.
+//   the device on every connect) nudges it. Each conversation has its own receive queue: a delivery from an epoch not
+//   reached yet waits there with those after it, and the stream goes on for every other conversation; a conversation whose
+//   commit does not apply, or still waits at the stream's end, resyncs from its stored GroupInfo.
 // - **Private channels** (ADR 0004, 5): a `channel` conversation whose group holds every verified device of its admins and
 //   of each approved follower. An admin creates it (`createChannel`), publishes (`publishPost`) and writes Oxy's admins into it
 //   (`syncChannelAdmins`); an approved follower's device joins by itself (`joinChannel`); anyone in it reacts (`react`).
@@ -378,7 +380,26 @@ struct AlloChatRecord: Codable, Equatable {
   var conversations: [AlloConversation] = []
   var messages: [AlloMessage] = []
   var reactions: [AlloSealedReaction] = []
+  /// Each conversation's receive queue: deliveries read from the stream that wait for an epoch this device has not reached
+  /// (a commit not read yet), kept sealed with the state, in order. One conversation waiting never holds up another.
+  var waiting: [AlloWaiting] = []
 }
+
+/// What reading one delivery came to (`AlloChat.receive`).
+enum AlloReceived: Equatable {
+  case read
+  case waits
+  case broken
+}
+
+/// One conversation's deliveries that wait, oldest first (each the delivery's JSON text).
+struct AlloWaiting: Codable, Equatable {
+  let conversationId: String
+  var deliveries: [String]
+}
+
+/// The most deliveries one conversation's queue holds before it resyncs from the stored GroupInfo.
+let ALLO_WAITING_MAX = 200
 
 /// Where the sealed state was kept before it moved to the vault: `KeyValueStore` (the web's `localStorage`). Read once, moved,
 /// removed.
@@ -2077,21 +2098,30 @@ public final class AlloChat {
       do {
         let page = try await self.signed("GET", "/v1/sync", query: ["cursor": self.record.cursor, "limit": "100"])
         var read = self.record.cursor
-        var stopped = false
+        var broken: [String] = []
         for delivery in page["deliveries"]?.array ?? [] {
-          let opened = await self.receive(delivery)
-          if !opened {
-            stopped = true
-            break
+          let conversationId = delivery["conversationId"]?.string ?? ""
+          if self.isWaiting(conversationId) {
+            // Behind a delivery of the same conversation that waits: in order, after it.
+            self.park(conversationId, delivery)
+          } else {
+            let outcome = await self.receive(delivery)
+            if outcome == AlloReceived.waits {
+              self.park(conversationId, delivery)
+            } else if outcome == AlloReceived.broken && !broken.contains(conversationId) {
+              broken.append(conversationId)
+            }
           }
           read = delivery["cursor"]?.string ?? read
         }
+        more = page["hasMore"]?.bool == true
+        // Read once the stream is at its end: what still waits then waits for a commit that will not come.
+        await self.drainWaiting(streamDone: !more, broken: broken)
         if read != self.record.cursor {
           self.record.cursor = read
           try await self.save()
           let _ = try? await self.signed("POST", "/v1/sync/ack", body: jsonObject(["cursor": String.encode(read)]))
         }
-        more = !stopped && page["hasMore"]?.bool == true
       } catch {
         more = false
       }
@@ -2103,13 +2133,96 @@ public final class AlloChat {
     self.syncing = false
   }
 
-  /// One delivery: false when it must wait (a message from an epoch not reached yet), true when it was read or skipped.
-  func receive(_ delivery: JSONValue) async -> Bool {
-    guard let engine = self.engine else {
+  /// Whether `conversationId`'s queue holds deliveries that wait.
+  func isWaiting(_ conversationId: String) -> Bool {
+    self.record.waiting.contains { $0.conversationId == conversationId && !$0.deliveries.isEmpty }
+  }
+
+  /// `delivery` at the end of its conversation's queue.
+  func park(_ conversationId: String, _ delivery: JSONValue) {
+    let text = JSON.stringify(delivery)
+    if self.record.waiting.contains(where: { $0.conversationId == conversationId }) {
+      self.record.waiting = self.record.waiting.map { queue in
+        queue.conversationId == conversationId ? AlloWaiting(conversationId: conversationId, deliveries: queue.deliveries + [text]) : queue
+      }
+    } else {
+      self.record.waiting = self.record.waiting + [AlloWaiting(conversationId: conversationId, deliveries: [text])]
+    }
+  }
+
+  /// Each conversation's queue, read in order up to the first delivery that still waits. A conversation resyncs from its
+  /// stored GroupInfo (`resync`) when a commit of it could not be read (`broken`), when its queue is past `ALLO_WAITING_MAX`,
+  /// or when the stream is at its end and it still waits: the commit it waits for will not come. What waited from an epoch
+  /// before the resync cannot be read any more and is dropped, counted in the log.
+  func drainWaiting(streamDone: Bool, broken: [String]) async {
+    var resynced: [String] = []
+    for conversationId in broken {
+      if await self.resync(conversationId) {
+        resynced.append(conversationId)
+      }
+    }
+    var kept: [AlloWaiting] = []
+    for queue in self.record.waiting {
+      var left = await self.readQueue(queue.deliveries)
+      let stuck = !left.isEmpty && (streamDone || left.count > ALLO_WAITING_MAX)
+      if stuck && !resynced.contains(queue.conversationId) {
+        if await self.resync(queue.conversationId) {
+          resynced.append(queue.conversationId)
+          let before = left.count
+          left = await self.readQueue(left, afterResync: true)
+          self.log.warning("\(queue.conversationId) resynced; \(before - left.count) waiting deliveries from before it were dropped or read")
+        }
+      }
+      if !left.isEmpty {
+        kept.append(AlloWaiting(conversationId: queue.conversationId, deliveries: left))
+      }
+    }
+    self.record.waiting = kept
+  }
+
+  /// Reads `deliveries` in order; returns those from the first that still waits on. After a resync nothing waits for an
+  /// older epoch: a delivery from before it is dropped.
+  func readQueue(_ deliveries: [String], afterResync: Bool = false) async -> [String] {
+    var left: [String] = []
+    for delivery in deliveries {
+      if !left.isEmpty {
+        left.append(delivery)
+        continue
+      }
+      let outcome = await self.receive(JSON.parse(delivery))
+      if outcome == AlloReceived.waits && !afterResync {
+        left.append(delivery)
+      }
+    }
+    return left
+  }
+
+  /// Joins `conversationId`'s group again from its stored GroupInfo (an external commit that replaces this device's own
+  /// leaf), throwing away a group state that can no longer follow it. False when it could not (it is tried again at the
+  /// next sync).
+  func resync(_ conversationId: String) async -> Bool {
+    guard let engine = self.engine, let conversation = self.record.conversations.first(where: { $0.id == conversationId }) else {
       return false
     }
-    guard let event = delivery["event"] else {
+    do {
+      try? await engine.deleteGroup(conversation.groupId)
+      let _ = try await self.join(conversation)
+      self.log.warning("\(conversationId) could not follow its group and resynced from the stored GroupInfo")
       return true
+    } catch {
+      self.log.error("\(conversationId) could not resync yet: \(error.localizedDescription)")
+      return false
+    }
+  }
+
+  /// One delivery: `read` (opened, or skipped for good), `waits` (from an epoch this device has not reached: its commit
+  /// comes first), or `broken` (a commit this device could not apply: its group state no longer follows; it resyncs).
+  func receive(_ delivery: JSONValue) async -> AlloReceived {
+    guard let engine = self.engine else {
+      return AlloReceived.waits
+    }
+    guard let event = delivery["event"] else {
+      return AlloReceived.read
     }
     let conversationId = delivery["conversationId"]?.string ?? ""
     let kind = event["kind"]?.string ?? ""
@@ -2128,11 +2241,11 @@ public final class AlloChat {
             let _ = try? await self.lookUp(account)
           }
         }
-        return true
+        return AlloReceived.read
       }
       if conversation == none {
         // A conversation this device is not in yet (a commit before its Welcome): nothing to open.
-        return true
+        return AlloReceived.read
       }
       let opened = try await engine.open(conversation?.groupId, event: event)
       if opened.kind == "application" {
@@ -2187,10 +2300,15 @@ public final class AlloChat {
         self.publish()
       }
       conversation = none
-      return true
+      return AlloReceived.read
     } catch let failure as MlsEngineError {
       if failure.code == "future_epoch" {
-        return false
+        return AlloReceived.waits
+      }
+      if kind == "mls_commit" && (failure.code == "decrypt" || failure.code == "invalid_state") {
+        // A commit for this epoch that does not apply: every later message of the group would fail too.
+        self.log.error("\(conversationId): a commit could not be applied (\(failure.code)); the group resyncs")
+        return AlloReceived.broken
       }
       if failure.code == "join_refused" {
         // An external joiner this device could not vouch for: look its account up once and try again.
@@ -2200,14 +2318,12 @@ public final class AlloChat {
         let sender = event["senderAccountId"]?.string ?? ""
         if !sender.isEmpty {
           let _ = try? await self.lookUp(sender)
-          if let again = try? await engine.open(conversation?.groupId, event: event) {
-            return again.kind != ""
-          }
+          let _ = try? await engine.open(conversation?.groupId, event: event)
         }
       }
-      return true
+      return AlloReceived.read
     } catch {
-      return true
+      return AlloReceived.read
     }
   }
 
