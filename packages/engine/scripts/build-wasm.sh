@@ -15,12 +15,12 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 target="${CARGO_TARGET_DIR:-$here/target}"
 features=wasm
 if [[ "${1:-}" == "--test-log" ]]; then
-  features=wasm,test-log
+  features=wasm,test-log,cleartext-state
 fi
 cd "$here"
 cargo build --lib --release --target wasm32-unknown-unknown --features "$features"
-if [[ "$features" == wasm ]] && grep -q ktUseLog "$target/wasm32-unknown-unknown/release/allo_engine.wasm"; then
-  echo "allo_engine.wasm can take another Key Transparency log (test-log): refusing an app's build" >&2
+if [[ "$features" == wasm ]] && grep -qE 'ktUseLog|exportState' "$target/wasm32-unknown-unknown/release/allo_engine.wasm"; then
+  echo "allo_engine.wasm can take another Key Transparency log or export its state in the clear (a test build): refusing an app's build" >&2
   exit 1
 fi
 cargo run --quiet --release -p xtask -- bindgen "$target/wasm32-unknown-unknown/release/allo_engine.wasm" "$here/pkg"

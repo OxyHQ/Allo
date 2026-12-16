@@ -22,7 +22,7 @@ pub extern "system" fn Java_so_oxy_allo_engine_AlloEngineNative_create(_env: JNI
     handles::keep(Session::new()) as jlong
 }
 
-/// An engine from a state `exportState` returned (base64), or 0 when it does not decode.
+/// An engine from a state in the clear (base64; only a test build exports one), or 0 when it does not decode.
 #[no_mangle]
 pub extern "system" fn Java_so_oxy_allo_engine_AlloEngineNative_fromState(
     mut env: JNIEnv,

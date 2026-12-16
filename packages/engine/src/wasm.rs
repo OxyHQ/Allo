@@ -21,7 +21,7 @@ impl AlloEngine {
         }
     }
 
-    /// An engine from a state `exportState` returned (base64).
+    /// An engine from a state in the clear (base64; only a test build exports one).
     #[wasm_bindgen(js_name = fromState)]
     pub fn from_state(state_base64: &str) -> Result<AlloEngine, JsError> {
         use base64::Engine as _;

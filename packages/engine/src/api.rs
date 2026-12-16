@@ -24,7 +24,7 @@
 //! | `members` | `groupId` | `[{leafIndex, accountId, instanceId, signaturePublicKey}]` |
 //! | `epoch` / `ownLeafIndex` / `isActive` | `groupId` | number / number / bool |
 //! | `groups` | | `[base64]` |
-//! | `exportState` | | base64 |
+//! | `exportState` | | base64: the state in the clear; tests and the bench only (built with `cleartext-state`) |
 //! | `prepareDevice` | | `{signingPublicKey, transferPublicKey}`: the device's keys before `POST /v1/devices` names it |
 //! | `transferKey` | | the X25519 transfer public key (base64) |
 //! | `signRequest` | `method`, `target` (path and query), `timestampMs`, optional `body` (the exact text) | the three `X-Allo-*` headers |
@@ -183,7 +183,7 @@ impl Session {
         Self { engine: Engine::new() }
     }
 
-    /// A session over a state from `exportState`.
+    /// A session over a state in the clear (`Engine::export_state`; only a test build exports one).
     pub fn from_state(state: &[u8]) -> Result<Self, EngineError> {
         Ok(Self {
             engine: Engine::import_state(state)?,
@@ -345,6 +345,7 @@ impl Session {
             "ownLeafIndex" => Ok(json!(e.own_leaf_index(&bytes(req, "groupId")?)?)),
             "isActive" => Ok(json!(e.is_active(&bytes(req, "groupId")?)?)),
             "groups" => Ok(Value::Array(e.group_ids().iter().map(|g| b64(g)).collect())),
+            #[cfg(feature = "cleartext-state")]
             "exportState" => Ok(b64(&e.export_state())),
             "setAppData" => {
                 e.app_data = text(req, "data")?.as_bytes().to_vec();
