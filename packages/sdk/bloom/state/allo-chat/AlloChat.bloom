@@ -937,7 +937,7 @@ public final class AlloChat {
   // MARK: Trust
 
   /// The log's newest signed epoch, trusted. Its keys must be Allo's, compiled into the engine; an epoch past the one this
-  /// device trusts is reached only through the log's append-only proof (`catchUp`).
+  /// device trusts is reached only through the log's append-only proof (`auditLog`).
   func trustEpoch() async throws {
     guard let engine = self.engine else {
       throw AlloStepError(code: "not_started")
@@ -946,26 +946,26 @@ public final class AlloChat {
       try await engine.ktUseLog(vrfPublicKey: log.0, signingPublicKey: log.1)
     }
     let answer = try await self.plain("GET", "/v1/kt/epoch")
-    self.trustedEpoch = try await self.audited { try await engine.ktTrustEpoch(answer) }
-  }
-
-  /// `work`, after auditing the log up to the epoch it needs when the engine answers `kt_behind`: the append-only proof from
-  /// the epoch it trusts (`GET /v1/kt/audit`, at most `KT_AUDIT_STEP` epochs a call). Once.
-  func audited<T>(_ work: () async throws -> T) async throws -> T {
     do {
-      return try await work()
-    } catch let behind as MlsEngineError {
-      if behind.code != "kt_behind" {
-        throw behind
-      }
-      try await self.catchUp(from: behind.head, to: behind.wanted)
-      return try await work()
+      self.trustedEpoch = try await engine.ktTrustEpoch(answer)
+    } catch let failure as MlsEngineError {
+      try await self.auditAfter(failure)
+      self.trustedEpoch = try await engine.ktTrustEpoch(answer)
     }
   }
 
-  /// Moves the trusted epoch from `from` to `to` along the log's append-only proofs; a proof that does not verify throws
-  /// (`decrypt`), and nothing newer is trusted.
-  func catchUp(from: Int, to: Int) async throws {
+  /// After an engine call failed: when it was `kt_behind`, audits the log up to the epoch it needs (the caller then tries
+  /// once more); any other failure is thrown again.
+  func auditAfter(_ failure: MlsEngineError) async throws {
+    if failure.code != "kt_behind" {
+      throw failure
+    }
+    try await self.auditLog(failure.head, failure.wanted)
+  }
+
+  /// Moves the trusted epoch from `from` to `to` along the log's append-only proofs (`GET /v1/kt/audit`, at most
+  /// `KT_AUDIT_STEP` epochs a call); a proof that does not verify throws (`decrypt`), and nothing newer is trusted.
+  func auditLog(_ from: Int, _ to: Int) async throws {
     guard let engine = self.engine else {
       throw AlloStepError(code: "not_started")
     }
@@ -988,7 +988,12 @@ public final class AlloChat {
     }
     do {
       let answer = try await self.plain("GET", "/v1/kt/lookup/\(percentEncoded(account))")
-      return try await self.audited { try await engine.ktAcceptLookup(account: account, answer) }
+      do {
+        return try await engine.ktAcceptLookup(account: account, answer)
+      } catch let failure as MlsEngineError {
+        try await self.auditAfter(failure)
+        return try await engine.ktAcceptLookup(account: account, answer)
+      }
     } catch let failure as AlloStepError {
       if failure.code == "not_found" || failure.code == "status_404" {
         return none
@@ -1013,7 +1018,13 @@ public final class AlloChat {
     do {
       try await self.trustEpoch()
       let answer = try await self.plain("GET", "/v1/kt/history/\(percentEncoded(account))")
-      let versions = try await self.audited { try await engine.ktAcceptHistory(account: account, answer) }
+      var versions: [MlsVerifiedList] = []
+      do {
+        versions = try await engine.ktAcceptHistory(account: account, answer)
+      } catch let failure as MlsEngineError {
+        try await self.auditAfter(failure)
+        versions = try await engine.ktAcceptHistory(account: account, answer)
+      }
       try await self.save()
       self.ownDeviceHistory = versions
       self.ktProblem = none
