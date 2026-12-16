@@ -33,16 +33,21 @@ impl Device {
         json!({ "id": self.id, "app": self.app, "platform": self.platform, "sign": self.sign, "transfer": self.transfer })
     }
 
+    /// An entry in `allo-kt-wire`'s keys, as the log publishes it and this engine keeps it.
     fn from_json(v: &Value) -> Option<Device> {
-        let o = v.as_object()?;
-        let s = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_string);
-        Some(Device {
-            id: s("id")?,
-            app: s("app")?,
-            platform: s("platform")?,
-            sign: s("sign")?,
-            transfer: s("transfer")?,
-        })
+        allo_kt_wire::DeviceEntry::from_json(v).map(Device::from)
+    }
+}
+
+impl From<allo_kt_wire::DeviceEntry> for Device {
+    fn from(e: allo_kt_wire::DeviceEntry) -> Device {
+        Device {
+            id: e.instance_id,
+            app: e.application_id,
+            platform: e.platform,
+            sign: e.signing_public_key,
+            transfer: e.transfer_public_key,
+        }
     }
 }
 
@@ -89,15 +94,11 @@ fn bad(what: &str) -> EngineError {
     EngineError::Decrypt(format!("key transparency: {what}"))
 }
 
-/// A device list as `allo-kt` publishes it (a JSON array of entries).
+/// A device list as `allo-kt` publishes it (`allo-kt-wire`'s format, the one definition).
 pub fn parse_devices(value: &[u8]) -> Result<Vec<Device>, EngineError> {
-    let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(value) else {
-        return Err(bad("the device list is not a JSON array"));
-    };
-    items
-        .iter()
-        .map(|v| Device::from_json(v).ok_or_else(|| bad("a device entry is malformed")))
-        .collect()
+    let entries =
+        allo_kt_wire::parse_device_list(value).ok_or_else(|| bad("the device list is not a JSON array of entries"))?;
+    Ok(entries.into_iter().map(Device::from).collect())
 }
 
 impl Directory {

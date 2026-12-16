@@ -12,14 +12,8 @@ use crate::engine::EngineError;
 
 type Config = akd_core::WhatsAppV1Configuration;
 
-/// The message an epoch signature covers (`allo-kt`'s `epoch_message`).
-pub fn epoch_message(epoch: u64, root_hash: &[u8]) -> Vec<u8> {
-    let mut m = b"allo-kt-epoch-v1\n".to_vec();
-    m.extend_from_slice(epoch.to_string().as_bytes());
-    m.push(b'\n');
-    m.extend_from_slice(root_hash);
-    m
-}
+/// The message an epoch signature covers, as `allo-kt` signs it (the one definition, `allo-kt-wire`).
+pub use allo_kt_wire::epoch_message;
 
 fn bad(what: &str) -> EngineError {
     EngineError::Decrypt(format!("key transparency: {what}"))

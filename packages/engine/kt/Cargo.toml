@@ -21,6 +21,8 @@ async-trait = "0.1"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 serde_json = "1"
 base64 = "0.22"
+# The bytes the log signs and publishes, shared with allo-engine (wire/).
+allo-kt-wire = { path = "wire" }
 tokio = { version = "1", features = ["rt", "macros", "io-std", "io-util"] }
 
 [dev-dependencies]

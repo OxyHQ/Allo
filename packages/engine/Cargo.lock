@@ -87,6 +87,7 @@ dependencies = [
  "akd_core",
  "allo-engine",
  "allo-kt",
+ "allo-kt-wire",
  "base64",
  "ed25519-dalek",
  "getrandom 0.2.17",
@@ -109,12 +110,20 @@ version = "0.1.0"
 dependencies = [
  "akd",
  "akd_core",
+ "allo-kt-wire",
  "async-trait",
  "base64",
  "ed25519-dalek",
  "protobuf",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "allo-kt-wire"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

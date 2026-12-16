@@ -7,11 +7,11 @@
 //! | --- | --- | --- |
 //! | `init` | `vrfKey`, `signingKey` (32-byte seeds) | `{vrfPublicKey, signingPublicKey}` |
 //! | `head` | | `{epoch, rootHash, signature}` |
-//! | `publish` | `updates: [{account, value}]` | `{epoch, rootHash, signature}` |
+//! | `publish` | `updates: [{account, devices: [{id, app, platform, sign, transfer}]}]` | `{epoch, rootHash, signature}` |
 //! | `lookup` / `history` | `account` | `{proof, epoch, rootHash, signature}` |
 //! | `audit` | `from`, `to` | `{proof}` |
 
-use allo_kt::{Kt, SignedEpoch};
+use allo_kt::{device_list_value, DeviceEntry, Kt, SignedEpoch};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -54,8 +54,17 @@ async fn handle(kt: &mut Option<Kt>, req: Value) -> Result<Value, String> {
                 .and_then(Value::as_array)
                 .ok_or("missing `updates`")?;
             let mut updates = Vec::with_capacity(list.len());
+            // Each account's list as the directory's value, in the one canonical form (`allo-kt-wire`): the backend hands the
+            // entries, never bytes of its own.
             for u in list {
-                updates.push((text(u, "account")?.to_string(), bytes(u, "value")?));
+                let devices = u
+                    .get("devices")
+                    .and_then(Value::as_array)
+                    .ok_or("missing `devices`")?
+                    .iter()
+                    .map(|d| DeviceEntry::from_json(d).ok_or_else(|| "a device entry is malformed".to_string()))
+                    .collect::<Result<Vec<_>, _>>()?;
+                updates.push((text(u, "account")?.to_string(), device_list_value(&devices)));
             }
             Ok(epoch_json(&kt.publish(updates).await?))
         }
