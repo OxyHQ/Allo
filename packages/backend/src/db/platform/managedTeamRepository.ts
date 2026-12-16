@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
+import type { ManagedTeamResponse } from '@allo/shared-types';
 import { createHash } from 'node:crypto';
-import { managedTeams } from '../schema';
+import { conversationMembers, conversations, managedTeams } from '../schema';
 import { getDb, type AlloDatabaseOrTransaction } from '..';
 import { listMembers, findConversationById } from './conversationRepository';
 import type { TeamSnapshot } from '@oxy.so/allo-contracts';
@@ -62,4 +63,36 @@ export async function releaseTeam(
     .update(managedTeams)
     .set({ frozen: false })
     .where(and(eq(managedTeams.id, conversationId), eq(managedTeams.operationId, operationId)));
+}
+/**
+ * The team `source`/`reference` names, as `accountId` may see it: only while that account is a joined member of its
+ * conversation. No team and no seat in it are the same `null`, so the answer never says whether a team exists.
+ */
+export async function findMemberTeam(
+  source: string,
+  reference: string,
+  accountId: string,
+  db: AlloDatabaseOrTransaction = getDb(),
+): Promise<ManagedTeamResponse | null> {
+  const [row] = await db
+    .select({
+      conversationId: managedTeams.id,
+      source: managedTeams.source,
+      sourceReference: managedTeams.sourceReference,
+      ownerAccountId: conversations.createdByAccountId,
+      frozen: managedTeams.frozen,
+    })
+    .from(managedTeams)
+    .innerJoin(conversations, eq(conversations.id, managedTeams.id))
+    .innerJoin(
+      conversationMembers,
+      and(
+        eq(conversationMembers.conversationId, managedTeams.id),
+        eq(conversationMembers.accountId, accountId),
+        eq(conversationMembers.state, 'joined'),
+      ),
+    )
+    .where(and(eq(managedTeams.source, source), eq(managedTeams.sourceReference, reference)))
+    .limit(1);
+  return row ?? null;
 }

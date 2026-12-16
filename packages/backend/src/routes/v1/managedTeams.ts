@@ -6,11 +6,13 @@ import { TEAM_CAPABILITY_HEADER, teamOperationRequestSchema } from '@oxy.so/allo
 import { HOMIIO_TEAM_OPERATION_HEADER } from '@oxy.so/homiio-contracts';
 import { callerOf } from './conversations';
 import { asyncRoute } from './asyncRoute';
-import { parseBody } from './validate';
+import { parseBody, parseParam } from './validate';
+import { managedTeamReferenceSchema, managedTeamSourceSchema } from '@allo/shared-types';
 import {
   authorizeTeamOperation,
   prepareTeam,
   finishTeam,
+  memberTeam,
 } from '../../services/platform/managedTeamService';
 import { teamCapabilityHash, teamSnapshot } from '../../db/platform/managedTeamRepository';
 /**
@@ -45,6 +47,19 @@ export function createTeamAccessRoutes(): Router {
 export function createManagedTeamRoutes(deps: { instanceAuth: RequestHandler }): Router {
   const router = Router();
   router.use('/teams', deps.instanceAuth);
+  router.use('/managed-teams', deps.instanceAuth);
+  /**
+   * `allo.you/team/<source>/<ref>`'s conversation, for a member of it (`managedTeamResponseSchema`). The owner reaches a
+   * team still being made through its source's operation (`/teams/prepare`), never here.
+   */
+  router.get(
+    '/managed-teams/:source/:ref',
+    asyncRoute(async (req, res) => {
+      const source = parseParam(managedTeamSourceSchema, req.params.source, 'source');
+      const reference = parseParam(managedTeamReferenceSchema, req.params.ref, 'ref');
+      res.json(await memberTeam(callerOf(req), source, reference));
+    }),
+  );
   for (const [path, action] of [
     ['prepare', prepareTeam],
     ['finish', finishTeam],
