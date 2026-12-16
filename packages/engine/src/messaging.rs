@@ -158,7 +158,7 @@ pub fn prepare_direct(
             Ok(leaf) => {
                 leaf.instance_id == instance
                     && (leaf.account_id == peer || leaf.account_id == me.account_id)
-                    && leaf.instance_id != me.instance_id
+                    && !is_me(&leaf, &me)
                     && engine.directory.verifies(&leaf)
                     && !recipients.contains(&leaf.instance_id)
             }
@@ -249,7 +249,7 @@ pub fn prepare_channel(
         let leaf = engine.key_package_identity(&data).ok().filter(|leaf| {
             leaf.instance_id == instance
                 && channel.is_admin(&leaf.account_id)
-                && leaf.instance_id != me.instance_id
+                && !is_me(leaf, &me)
                 && engine.directory.verifies(leaf)
                 && !recipients.contains(&leaf.instance_id)
         });
@@ -390,7 +390,10 @@ pub fn add_devices(
 ) -> Result<Value, EngineError> {
     let members = engine.members(group_id)?;
     let admitted = engine.admitted(group_id)?;
-    let held: Vec<&str> = members.iter().map(|m| m.instance_id.as_str()).collect();
+    let held: Vec<(&str, &str)> = members
+        .iter()
+        .map(|m| (m.account_id.as_str(), m.instance_id.as_str()))
+        .collect();
     let mut tree_accounts: Vec<String> = members.iter().map(|m| m.account_id.clone()).collect();
     tree_accounts.sort();
     tree_accounts.dedup();
@@ -419,7 +422,7 @@ pub fn add_devices(
             };
             leaf.instance_id == instance
                 && account_ok
-                && !held.contains(&leaf.instance_id.as_str())
+                && !held.contains(&(leaf.account_id.as_str(), leaf.instance_id.as_str()))
                 && engine.directory.verifies(leaf)
                 && !recipients.contains(&leaf.instance_id)
         });
@@ -466,7 +469,13 @@ pub fn add_devices(
 /// join stays pending until the server answers (`mergePending`, or `clearPending` on `epoch_conflict`).
 pub fn join_group(engine: &mut Engine, group_info: &[u8], key: Option<&str>) -> Result<Value, EngineError> {
     let me = engine.identity().ok_or(EngineError::NoIdentity)?;
-    let (_, _, leaves) = engine.group_info_leaves(group_info)?;
+    let (group_id, _, leaves) = engine.group_info_leaves(group_info)?;
+    // An external join of this group made before and never merged (the app stopped between making it and the server's
+    // answer, or its post failed and nothing cleared it): drop it and join from this GroupInfo. If that earlier commit was
+    // accepted after all, the tree holds this device's leaf and this join is a resync.
+    if engine.has_pending_join(&group_id) {
+        engine.clear_pending(&group_id)?;
+    }
     if !engine.may_join(group_info)? {
         return Err(EngineError::JoinRefused(
             "this account is not one the conversation admits".into(),
@@ -681,6 +690,11 @@ pub fn commit_json(
     })
 }
 
+/// Whether `leaf` is this device: its account and its instance, both (an instance id alone names no device across accounts).
+fn is_me(leaf: &Leaf, me: &crate::engine::IdentityInfo) -> bool {
+    leaf.account_id == me.account_id && leaf.instance_id == me.instance_id
+}
+
 fn sender_json(leaf: &Leaf) -> Value {
     json!({ "leafIndex": leaf.leaf_index, "accountId": leaf.account_id, "instanceId": leaf.instance_id })
 }
@@ -719,9 +733,6 @@ pub fn open(
         return Ok(json!({ "kind": "control", "control": control }));
     }
     let me = engine.identity().ok_or(EngineError::NoIdentity)?;
-    if kind != "mls_welcome" && event.get("senderInstanceId").and_then(Value::as_str) == Some(me.instance_id.as_str()) {
-        return Ok(json!({ "kind": "own" }));
-    }
     if kind == "mls_welcome" {
         let joined = engine.join_welcome(&payload)?;
         if let Some(expected) = group_id {
@@ -739,7 +750,21 @@ pub fn open(
     }
     let group_id = group_id.ok_or_else(|| bad("a group event needs the conversation's groupId"))?;
     let rule = admission(engine, extra);
-    Ok(match engine.process(group_id, &payload, Some(&rule))? {
+    // "Own" is what the message itself says, never the server's `senderInstanceId`: a message is this device's when its
+    // sender data names this device's own leaf (`Processed::Own`). A handshake from an epoch already left is stale whoever
+    // sent it; it is only called `own` when the server's labels name this very device, account and instance, since this
+    // device merged its own commits when they were accepted.
+    let processed = match engine.process(group_id, &payload, Some(&rule)) {
+        Err(EngineError::StaleEpoch { .. })
+            if event.get("senderInstanceId").and_then(Value::as_str) == Some(me.instance_id.as_str())
+                && event.get("senderAccountId").and_then(Value::as_str) == Some(me.account_id.as_str()) =>
+        {
+            return Ok(json!({ "kind": "own" }));
+        }
+        other => other?,
+    };
+    Ok(match processed {
+        Processed::Own { epoch } => json!({ "kind": "own", "epoch": epoch }),
         Processed::Application {
             plaintext,
             epoch,

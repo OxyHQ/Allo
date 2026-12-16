@@ -343,6 +343,8 @@ Server rules, one transaction under `FOR UPDATE` on the conversation:
   transaction and recipients are nudged after it commits.
 
 `ConversationEvent` is `{ id, conversationId, seq, kind, epoch, senderAccountId, senderInstanceId | null, payload: base64, blobIds, createdAt }`.
+`senderAccountId` and `senderInstanceId` are the server's labels, for routing only: a client takes who sent a message
+from its MLS credential, and whether it is its own from its sender data (`allo-engine`'s `open`), never from them.
 A `control` event has `senderAccountId` = `SERVER_SENDER_ID` (`allo:server`),
 `senderInstanceId: null`, and a payload that is the base64 of a `ControlEvent`
 JSON: `{ t: "instance_revoked", instanceId, accountId }`,

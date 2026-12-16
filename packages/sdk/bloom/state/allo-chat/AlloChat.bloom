@@ -2136,8 +2136,9 @@ public final class AlloChat {
       }
       let opened = try await engine.open(conversation?.groupId, event: event)
       if opened.kind == "application" {
-        if let message = opened.message {
-          let sender = opened.sender?.accountId ?? (event["senderAccountId"]?.string ?? "")
+        // Who wrote it is the MLS credential of the leaf that sent it, never the server's `senderAccountId`: a message
+        // with no member sender is not shown.
+        if let message = opened.message, let sender = opened.sender?.accountId {
           if message["t"]?.string == "text" {
             let at = Date.parse(iso8601: event["createdAt"]?.string ?? "")?.millisecondsSince1970 ?? Date.now.millisecondsSince1970
             self.remember(AlloMessage(id: event["id"]?.string ?? "", conversationId: conversationId, sender: sender, text: message["body"]?.string ?? "", at: at), unread: sender != self.host.accountId)

@@ -7,7 +7,7 @@ object AlloEngineNative {
     System.loadLibrary("allo_engine")
   }
 
-  /** A new engine: its pointer, owned by the caller until [free]. */
+  /** A new engine: its handle (a number, never a pointer), until [free]. A freed handle answers "no engine". */
   @JvmStatic external fun create(): Long
 
   /** An engine from a saved state (base64), or 0 when it does not decode. */

@@ -460,6 +460,10 @@ pub enum Processed {
         epoch: u64,
         sender: Option<Leaf>,
     },
+    /// This device's own message coming back: its sender data, under the epoch's key, names this device's own leaf.
+    Own {
+        epoch: u64,
+    },
 }
 
 /// Who may join by external commit: the verified chain of an account, as the host lists it.
@@ -1014,6 +1018,12 @@ impl Engine {
         Ok(group.epoch().as_u64())
     }
 
+    /// Whether the group is an external join this engine made and never merged (its post failed, or the app stopped
+    /// before the server's answer).
+    pub fn has_pending_join(&self, group_id: &[u8]) -> bool {
+        self.pending_joins.contains(group_id)
+    }
+
     /// The server refused the pending commit (an epoch conflict): drop it. A refused external join
     /// drops its group; join again from a fresh GroupInfo.
     pub fn clear_pending(&mut self, group_id: &[u8]) -> Result<(), EngineError> {
@@ -1461,6 +1471,7 @@ impl Engine {
                     .map_err(invalid("proposal"))?;
                 Ok(Processed::Proposal { epoch })
             }
+            ProcessedMessageContent::OwnPrivateMessage => Ok(Processed::Own { epoch }),
             other => Err(EngineError::Decrypt(format!("unexpected message: {other:?}"))),
         }
     }
