@@ -37,20 +37,33 @@ export interface KtProof extends SignedEpoch {
 
 type UpdateRow = typeof deviceDirectoryUpdates.$inferSelect;
 
-/** An account's device list after `updates` (oldest first): the value `allo-kt` publishes for it. */
-export function deviceListValue(updates: readonly UpdateRow[]): string {
+/** One device as `allo-kt` takes it (`allo-kt-wire`'s keys); `allo-kt` writes the list's canonical bytes itself. */
+export interface DeviceListEntry {
+  id: string;
+  app: string;
+  platform: string;
+  sign: string;
+  transfer: string;
+}
+
+/**
+ * An account's device list after `updates` (oldest first), as `allo-kt` publishes it: the entries only. The bytes the
+ * log signs (sorted, fixed keys, no spaces) are written once, in Rust (`packages/engine/kt/wire`), for the log and the
+ * engine that verifies it, never here.
+ */
+export function deviceList(updates: readonly UpdateRow[]): DeviceListEntry[] {
   const devices = new Map<string, UpdateRow>();
   for (const u of updates) {
     if (u.action === 'added') devices.set(u.instanceId, u);
     else devices.delete(u.instanceId);
   }
-  const items = [...devices.values()]
-    .sort((a, b) => (a.instanceId < b.instanceId ? -1 : a.instanceId > b.instanceId ? 1 : 0))
-    .map(
-      (d) =>
-        `{"id":${JSON.stringify(d.instanceId)},"app":${JSON.stringify(d.applicationId)},"platform":${JSON.stringify(d.platform)},"sign":${JSON.stringify(d.signingPublicKey)},"transfer":${JSON.stringify(d.transferPublicKey)}}`,
-    );
-  return Buffer.from(`[${items.join(',')}]`).toString('base64');
+  return [...devices.values()].map((d) => ({
+    id: d.instanceId,
+    app: d.applicationId,
+    platform: d.platform,
+    sign: d.signingPublicKey,
+    transfer: d.transferPublicKey,
+  }));
 }
 
 const PUBLISH_LOCK = sql`select pg_try_advisory_xact_lock(hashtextextended('allo-kt-publish', 0)) as locked`;
@@ -170,7 +183,7 @@ export class KtDirectory {
             ),
           )
           .orderBy(asc(deviceDirectoryUpdates.createdAt), asc(deviceDirectoryUpdates.id));
-        updates.push({ account, value: deviceListValue(history) });
+        updates.push({ account, devices: deviceList(history) });
       }
       const out = await child.call<SignedEpoch>({ op: 'publish', updates });
       if (out.epoch !== row.epoch || out.rootHash !== row.rootHash) {
@@ -215,7 +228,7 @@ export class KtDirectory {
             .orderBy(asc(deviceDirectoryUpdates.createdAt), asc(deviceDirectoryUpdates.id));
           // Everything published before, plus this batch; a queued change beyond the batch waits for the next epoch.
           const known = history.filter((u) => u.publishedEpoch !== null || queuedIds.has(u.id));
-          updates.push({ account, value: deviceListValue(known) });
+          updates.push({ account, devices: deviceList(known) });
         }
         const epoch = await child.call<SignedEpoch>({ op: 'publish', updates });
         await tx.insert(ktEpochs).values(epoch);

@@ -1,0 +1,13 @@
+[package]
+name = "allo-kt-wire"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "The bytes Allo's Key Transparency log and its clients must agree on: the signed epoch message and an account's device list, written once for allo-kt (which signs and publishes) and allo-engine (which verifies)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1"

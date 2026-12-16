@@ -21,45 +21,7 @@ use protobuf::Message;
 
 pub type Config = akd::WhatsAppV1Configuration;
 
-/// The message an epoch signature covers: the format, the epoch and the root hash.
-pub fn epoch_message(epoch: u64, root_hash: &[u8]) -> Vec<u8> {
-    let mut m = b"allo-kt-epoch-v1\n".to_vec();
-    m.extend_from_slice(epoch.to_string().as_bytes());
-    m.push(b'\n');
-    m.extend_from_slice(root_hash);
-    m
-}
-
-/// One device of an account as the directory states it.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct DeviceEntry {
-    pub instance_id: String,
-    pub application_id: String,
-    pub platform: String,
-    pub signing_public_key: String,
-    pub transfer_public_key: String,
-}
-
-/// An account's device list as the directory's value: a JSON array sorted by instance id, keys in a fixed order, no
-/// spaces, so the same list is always the same bytes.
-pub fn device_list_value(devices: &[DeviceEntry]) -> Vec<u8> {
-    let mut sorted = devices.to_vec();
-    sorted.sort();
-    let items: Vec<String> = sorted
-        .iter()
-        .map(|d| {
-            format!(
-                "{{\"id\":{},\"app\":{},\"platform\":{},\"sign\":{},\"transfer\":{}}}",
-                serde_json::Value::String(d.instance_id.clone()),
-                serde_json::Value::String(d.application_id.clone()),
-                serde_json::Value::String(d.platform.clone()),
-                serde_json::Value::String(d.signing_public_key.clone()),
-                serde_json::Value::String(d.transfer_public_key.clone()),
-            )
-        })
-        .collect();
-    format!("[{}]", items.join(",")).into_bytes()
-}
+pub use allo_kt_wire::{device_list_value, epoch_message, DeviceEntry};
 
 #[derive(Clone)]
 struct VrfKey(Vec<u8>);
