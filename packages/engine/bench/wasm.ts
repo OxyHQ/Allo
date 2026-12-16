@@ -3,7 +3,7 @@
  * 100 messages, the saved state reopened. `bun bench/wasm.ts` (JavaScriptCore, Safari's engine) or
  * `node bench/wasm.ts` (V8, Chrome's), after `bun run build:wasm`.
  */
-import { engineCreate, engineFromState, engineHandle } from '../web/index.js';
+import { engineCreate, engineHandle } from '../web/index.js';
 
 const now = () => performance.now();
 const fmt = (ms: number) => `${ms.toFixed(1)} ms`;
@@ -43,9 +43,12 @@ for (let i = 0; i < 100; i++)
   sealed.push(await call<string>(alice, { op: 'encrypt', groupId: group, text: body }));
 console.log(`encrypt 100: ${fmt(now() - t)}`);
 
-const state = await call<string>(bob, { op: 'exportState' });
+// What an app keeps: the state sealed under its storage key (an app's engine exports nothing in the clear).
+const storageKey = Buffer.alloc(32, 1).toString('base64');
+const saved = await call<string>(bob, { op: 'exportSealed', storageKey });
 t = now();
-const reopened = await engineFromState(state);
+const reopened = await engineCreate();
+await call(reopened, { op: 'restoreSealed', storageKey, sealed: saved });
 await call(reopened, { op: 'process', groupId: group, message: sealed[0] });
 const first = now() - t;
 for (const message of sealed.slice(1))

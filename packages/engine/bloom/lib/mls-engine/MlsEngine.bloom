@@ -13,8 +13,8 @@
 //
 // The engine's rules hold as code: a message from a future epoch fails with `future_epoch` and leaves
 // the group as it was (queue it); a commit stays pending until `mergePending` or `clearPending`; an external joiner is
-// admitted only when `trusted` lists it with its enrolled key. `exportState` is the whole state in the clear, for the
-// host to keep encrypted (in a `SecretVault`-wrapped store).
+// admitted only when `trusted` lists it with its enrolled key. What leaves the engine to be kept is `exportSealed`, the
+// state sealed under the device's storage key; an app's engine has no way to export it in the clear.
 //
 // The messaging core (ADR 0003, milestone 3, step 2) builds what a device sends Allo's API and reads what it receives,
 // with no I/O of its own: `prepareDevice` (the keys `POST /v1/devices` registers), `signRequest` / `signSocket` (the
@@ -448,13 +448,6 @@ public struct MlsEngine: Equatable {
   /// The group's epoch.
   public func epoch(_ groupId: String) async throws -> Int {
     let reply = try JSON.decode(NumberReply.self, from: try await self.groupCall("epoch", groupId))
-    guard let ok = reply.ok else { throw failed(reply.error) }
-    return ok
-  }
-
-  /// The whole state (base64), in the clear: keep it encrypted.
-  public func exportState() async throws -> String {
-    let reply = try JSON.decode(TextReply.self, from: try await self.call(JSON.encode(OpRequest.self, OpRequest(op: "exportState"))))
     guard let ok = reply.ok else { throw failed(reply.error) }
     return ok
   }

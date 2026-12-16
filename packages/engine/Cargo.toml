@@ -19,6 +19,9 @@ wasm = ["dep:wasm-bindgen", "openmls/js"]
 # Tests only: `ktUseLog` lets a test name the log it runs (a real `allo-kt` under test seeds) instead of Allo's, compiled
 # in from `kt-log.json`. Never in an app's build: `build-wasm.sh` and `build-android.sh` refuse an artifact that has it.
 test-log = []
+# Tests and the bench only: `exportState`, the whole state in the clear. Never in an app's build (the build scripts refuse an
+# artifact that has it): what leaves an app's engine is `exportSealed`, under the device's storage key.
+cleartext-state = []
 
 [dependencies]
 openmls = "=0.9.2"
@@ -45,7 +48,7 @@ jni = "0.21"
 
 [dev-dependencies]
 # The integration tests run against their own `allo-kt`, so they build the engine with `test-log` (dev builds only).
-allo-engine = { path = ".", features = ["test-log"] }
+allo-engine = { path = ".", features = ["test-log", "cleartext-state"] }
 allo-kt = { path = "kt" }
 tokio = { version = "1", features = ["rt", "macros"] }
 sha2 = "0.10"

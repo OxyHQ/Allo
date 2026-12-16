@@ -81,7 +81,9 @@ test("a saved state reopens and keeps reading") {
   let first = try await alice.commit(GROUP, add: [try await bob.keyPackages(1)[0].wire])
   let _ = try await alice.mergePending(GROUP)
   let _ = try await bob.joinWelcome(first.welcome ?? "")
-  let reopened = try await MlsEngine.restore(try await bob.exportState())
+  let key = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+  let reopened = try await MlsEngine.create()
+  try await reopened.restoreSealed(storageKey: key, sealed: try await bob.exportSealed(storageKey: key))
   let again = try await alice.encrypt(GROUP, text: "otra vez")
   #expect(try await reopened.process(GROUP, message: again).text == "otra vez")
   try await bob.close()

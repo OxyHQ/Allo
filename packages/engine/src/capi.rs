@@ -18,7 +18,7 @@ pub extern "C" fn allo_engine_new() -> *mut Session {
     Box::into_raw(Box::new(Session::new()))
 }
 
-/// An engine from a state `exportState` returned (base64), or null when it does not decode.
+/// An engine from a state in the clear (base64; only a test build exports one), or null when it does not decode.
 ///
 /// # Safety
 /// `state_base64` is a valid NUL-terminated string.
