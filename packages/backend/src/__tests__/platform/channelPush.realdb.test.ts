@@ -136,7 +136,7 @@ async function followerWithDevice(channelId: string, provider: 'fcm' | 'apns' = 
   const account = accountId('follower');
   const device = await TestInstance.register(h.app, account, { platform: 'android' });
   await device
-    .signed('put', '/v1/instances/me/push', { provider, token: `tok-${device.id}` })
+    .signed('put', '/v1/devices/me/push', { provider, token: `tok-${device.id}` })
     .expect(204);
   expect((await as(account).post(`/v1/channels/${channelId}/follow`)).status).toBe(200);
   return { account, device };
@@ -180,7 +180,7 @@ describe('a new standard post is pushed to followers', () => {
     // The writer follows their own channel too: they never hear of their own post.
     const writerDevice = await TestInstance.register(h.app, editor, { platform: 'android' });
     await writerDevice
-      .signed('put', '/v1/instances/me/push', { provider: 'fcm', token: `tok-${writerDevice.id}` })
+      .signed('put', '/v1/devices/me/push', { provider: 'fcm', token: `tok-${writerDevice.id}` })
       .expect(204);
     await as(editor).post(`/v1/channels/${channelId}/follow`);
 
