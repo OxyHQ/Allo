@@ -10,6 +10,7 @@ pub mod api;
 pub mod directory;
 pub mod engine;
 pub mod file;
+pub mod handles;
 pub mod kt;
 pub mod kt_log;
 pub mod messaging;

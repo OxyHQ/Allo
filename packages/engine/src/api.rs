@@ -331,6 +331,7 @@ impl Session {
                         "epoch": epoch,
                         "sender": sender.as_ref().map(leaf_json),
                     }),
+                    Processed::Own { epoch } => json!({ "kind": "own", "epoch": epoch }),
                 })
             }
             "deleteGroup" => {
