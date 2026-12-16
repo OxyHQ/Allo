@@ -176,6 +176,13 @@
       "when": 1797450100351,
       "tag": "0024_event_target",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797454764377,
+      "tag": "0025_managed_team_source",
+      "breakpoints": true
     }
   ]
 }

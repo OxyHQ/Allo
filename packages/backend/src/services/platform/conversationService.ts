@@ -236,6 +236,7 @@ export async function createConversation(
       if (deps.managed)
         await tx.insert(managedTeams).values({
           id: row.id,
+          source: deps.managed.source,
           sourceReference: deps.managed.operation.caseId,
           readCapabilityHash: deps.managed.capabilityHash,
           operationId: deps.managed.operation.id,

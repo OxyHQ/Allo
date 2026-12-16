@@ -4,6 +4,7 @@ import { oxy } from '../../oxy';
 import { getDb } from '../../db';
 import { lockConversation } from '../../db/platform/conversationRepository';
 import {
+  findMemberTeam,
   findTeamByHash,
   releaseTeam,
   setTeamOperation,
@@ -16,7 +17,12 @@ import type { Caller } from './conversationService';
 /** Homiio's team operations, over the one `OxyServer`'s workload transport. */
 const homiioTeams = homiioTeamForOxyService(oxy);
 
+/** The one source that manages teams today: a Homiio case (`managed_teams.source`; the team's address is `/team/homiio/<caseId>`). */
+export const HOMIIO_TEAM_SOURCE = 'homiio';
+
 export interface ManagedTeamAuthorization {
+  /** The product whose record owns the team's policy (`managed_teams.source`). */
+  source: string;
   operation: TeamOperation;
   capabilityHash: string;
 }
@@ -35,7 +41,7 @@ export async function authorizeTeamOperation(
     operation.teamReferenceHash !== capabilityHash
   )
     throw forbidden('Only the Homiio case creator can manage this group');
-  return { operation, capabilityHash };
+  return { source: HOMIIO_TEAM_SOURCE, operation, capabilityHash };
 }
 export async function prepareTeam(caller: Caller, auth: ManagedTeamAuthorization) {
   return getDb().transaction(async (tx) => {
@@ -44,6 +50,7 @@ export async function prepareTeam(caller: Caller, auth: ManagedTeamAuthorization
     const conversation = await lockConversation(team.id, tx);
     if (
       conversation?.createdByAccountId !== caller.accountId ||
+      team.source !== auth.source ||
       team.sourceReference !== auth.operation.caseId
     )
       throw forbidden('Team owner mismatch');
@@ -67,6 +74,7 @@ export async function finishTeam(caller: Caller, auth: ManagedTeamAuthorization)
     if (
       conversation?.createdByAccountId !== caller.accountId ||
       !snapshot ||
+      team.source !== auth.source ||
       team.sourceReference !== auth.operation.caseId
     )
       throw forbidden('Team owner mismatch');
@@ -82,4 +90,11 @@ export async function finishTeam(caller: Caller, auth: ManagedTeamAuthorization)
     await releaseTeam(team.id, auth.operation.id, tx);
     return teamSnapshot(auth.capabilityHash, tx);
   });
+}
+
+/** The team `source`/`reference` names, for a joined member of it; anyone else (and no team) is the same 404. */
+export async function memberTeam(caller: Caller, source: string, reference: string) {
+  const team = await findMemberTeam(source, reference, caller.accountId);
+  if (!team) throw notFound('Team chat not found');
+  return team;
 }

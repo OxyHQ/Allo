@@ -215,6 +215,27 @@ export const conversationResponseSchema = z.object({
 export type ConversationResponse = z.infer<typeof conversationResponseSchema>;
 
 /**
+ * A managed team's address (`allo.you/team/<source>/<ref>`, `docs/platform/managed-teams.md`): the product whose record
+ * owns the team's policy (`homiio`) and that record's id there (a Homiio case id). Neither is a conversation id.
+ */
+export const managedTeamSourceSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+export const managedTeamReferenceSchema = z.string().min(1).max(200);
+
+/**
+ * `GET /v1/managed-teams/:source/:ref`: the team a member is in, answered to its members only (anyone else, and a team
+ * that does not exist, is the same 404). `ownerAccountId` manages it through its source; `frozen` is true while an
+ * operation of the source is unfinished (the owner resumes it, messages wait).
+ */
+export const managedTeamResponseSchema = z.object({
+  conversationId: conversationIdSchema,
+  source: managedTeamSourceSchema,
+  sourceReference: managedTeamReferenceSchema,
+  ownerAccountId: accountIdSchema,
+  frozen: z.boolean(),
+});
+export type ManagedTeamResponse = z.infer<typeof managedTeamResponseSchema>;
+
+/**
  * The `dm_key` a DM is unique on: `dm:${a}:${b}` with the two account ids in
  * lexical order, so both ends compute the same key. It names no app: one 1:1
  * conversation per pair of people, whether Allo or Mention started it. A
