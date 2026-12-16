@@ -360,6 +360,11 @@ export class TestInstance<R = RegisterDeviceResponse> {
     return test;
   }
 
+  /** `DELETE /v1/devices/:id` with the account's Oxy session (Settings → Devices): the device is revoked. */
+  remove(): Test {
+    return request(this.app).delete(`/v1/devices/${this.id}`).set(USER_HEADER, this.accountId);
+  }
+
   /** A signed blob upload. */
   uploadBlob(bytes: Buffer, declaredSha256 = sha256Hex(bytes)): Test {
     return request(this.app)
@@ -371,7 +376,7 @@ export class TestInstance<R = RegisterDeviceResponse> {
   }
 
   /**
-   * A row as the retired enrollment flow (`POST /v1/instances`) left one: in the `allo` space, with no verified app
+   * A row as the retired enrollment flow (the deleted `POST /v1/instances`) left one: in the `allo` space, with no verified app
    * (`client_application_id` null). What production still holds from before the switch, for suites that check such a row
    * is refused or ignored. `status` `pending` is that flow's device awaiting approval.
    */

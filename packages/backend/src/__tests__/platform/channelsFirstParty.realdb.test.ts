@@ -238,7 +238,7 @@ describe('a first-party service acting for a person (the Mention channel move)',
     const account = accountId('person');
     for (const answer of [
       await service(account).get('/v1/conversations'),
-      await service(account).get('/v1/instances'),
+      await service(account).get('/v1/devices'),
       await service(account).get('/api/profile'),
     ]) {
       expect(answer.status).toBe(403);

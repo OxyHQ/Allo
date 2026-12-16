@@ -2,8 +2,9 @@
 
 The Allo platform's API v1 wire contract, as zod schemas with their inferred
 TypeScript types. `@allo/backend` validates request bodies and queries with
-them; `@allo/core` types its calls and parses every answer through the same
-ones. One definition, both sides.
+them, and its tests parse the answers through the same ones. The clients are
+the Rust engine and AlloSDK's Bloom code (`packages/engine`, `packages/sdk/bloom`),
+which build these shapes from `docs/platform/api-v1.md`.
 
 `docs/platform/api-v1.md` is the route-by-route reference generated from
 these modules by hand; the schema wins where the two disagree.

@@ -1,4 +1,11 @@
-# Allo Platform cryptography, as built
+# Allo Platform cryptography, as built (historical)
+
+> **Historical.** This page describes the retired TypeScript stack (`@allo/core` on `ts-mls`) and its enrollment flow
+> (`/v1/instances`), both deleted in December 2026. Allo's cryptography today is the Rust engine
+> (`packages/engine`, OpenMLS): its rules are in [`docs/agent-rules/the-allo-platform.md`](../agent-rules/the-allo-platform.md)
+> and [ADR 0003](../adr/0003-e2e-every-app-key-transparency.md), its operations in `packages/engine/src/api.rs`, and
+> [`docs/encryption.mdx`](../encryption.mdx) explains it. What follows is kept as the record of what the retired app did;
+> the ADRs cite its sections.
 
 This page describes the protocol the tree implements: MLS groups relayed by
 the Allo backend, an instance model that binds every leaf to an enrolled

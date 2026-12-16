@@ -44,8 +44,6 @@ const FORBIDDEN = [
   'bun-types',
   '@types/express',
   '@types/supertest',
-  '@allo/core',
-  '@allo/react',
   '@allo/frontend',
   'expo',
   'react-native',

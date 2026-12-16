@@ -149,13 +149,13 @@ describe('the blob route sits ahead of the JSON parser', () => {
   it('a JSON body over the JSON limit is also payload_too_large, and a broken one validation_failed', async () => {
     const { app } = appWith();
     const big = await request(app)
-      .post('/v1/instances')
+      .post('/v1/devices')
       .set(USER_HEADER, 'acct-00000001')
       .set('content-type', 'application/json')
       .send(`{"pad":"${'x'.repeat(5 * 1024 * 1024)}"}`);
     expect(big.status).toBe(413);
     const broken = await request(app)
-      .post('/v1/instances')
+      .post('/v1/devices')
       .set(USER_HEADER, 'acct-00000001')
       .set('content-type', 'application/json')
       .send('{not json');
@@ -197,7 +197,7 @@ describe('the error envelope', () => {
     expect(missing.status).toBe(404);
     expect(expectError(missing.body).code).toBe('not_found');
 
-    const noSession = await request(app).get('/v1/instances');
+    const noSession = await request(app).get('/v1/devices');
     expect(noSession.status).toBe(401);
   });
 
@@ -206,15 +206,13 @@ describe('the error envelope', () => {
     // SDK, against the external Oxy fixture.
     safetyFixture.reset();
     const { app } = appWith({ v1Auth: [createMessagingAuth(fixtureOxy)] });
-    const anonymous = await request(app).get('/v1/instances');
+    const anonymous = await request(app).get('/v1/devices');
     expect(anonymous.status).toBe(401);
     expect(expectError(anonymous.body)).toEqual({
       code: 'unauthorized',
       message: 'An Oxy session is required',
     });
-    const forged = await request(app)
-      .get('/v1/instances')
-      .set('Authorization', 'Bearer not-a-token');
+    const forged = await request(app).get('/v1/devices').set('Authorization', 'Bearer not-a-token');
     expect(forged.status).toBe(401);
     expect(expectError(forged.body).code).toBe('unauthorized');
     const blob = await request(app)
@@ -253,13 +251,13 @@ describe('the error envelope', () => {
   it('sets no-store on API answers and echoes a request id', async () => {
     const { app } = appWith();
     const response = await request(app)
-      .get('/v1/instances')
+      .get('/v1/devices')
       .set(USER_HEADER, 'acct-00000001')
       .set('x-request-id', 'req-12345678');
     expect(response.headers['cache-control']).toContain('no-store');
     expect(response.headers['x-request-id']).toBe('req-12345678');
     const minted = await request(app)
-      .get('/v1/instances')
+      .get('/v1/devices')
       .set(USER_HEADER, 'acct-00000001')
       .set('x-request-id', 'bad id!');
     expect(minted.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);

@@ -111,7 +111,7 @@ describe('the blob collector', () => {
       .set({ expiresAt: new Date(Date.now() - 1_000) })
       .where(eq(schema.blobs.id, old));
     await h.db.update(schema.blobs).set({ expiresAt: null }).where(eq(schema.blobs.id, kept));
-    await revoked.signed('post', `/v1/instances/${revoked.id}/revoke`).expect(200);
+    await revoked.remove().expect(200);
 
     const deleted = await runBlobGc({ db: h.db });
     expect(deleted).toBeGreaterThanOrEqual(2);

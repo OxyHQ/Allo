@@ -12,8 +12,8 @@
 # server runs as its child process (ADR 0003, 3.2); `deps` installs the
 # backend's PRODUCTION dependency closure and nothing else; `runtime` is a fresh
 # base holding that node_modules, the TypeScript sources bun runs and the one
-# `allo-kt` binary. No dev dependency, no SDK workspace (@allo/core,
-# @allo/react), no frontend package and no compiler reaches the runtime image.
+# `allo-kt` binary. No dev dependency, no frontend package and no compiler
+# reaches the runtime image.
 #
 # There is no TypeScript build stage because nothing is built. Bun runs the backend's
 # TypeScript directly, and it loads @allo/shared-types from its SOURCE: the
@@ -78,8 +78,6 @@ COPY packages/contracts/package.json ./packages/contracts/
 COPY packages/sdk/package.json ./packages/sdk/
 COPY packages/backend/package.json ./packages/backend/
 COPY packages/shared-types/package.json ./packages/shared-types/
-COPY packages/core/package.json ./packages/core/
-COPY packages/react/package.json ./packages/react/
 COPY packages/frontend/package.json ./packages/frontend/
 COPY packages/engine/package.json ./packages/engine/
 
@@ -96,7 +94,7 @@ COPY patches ./patches/
 # bun.lock verbatim.
 #
 # --production drops devDependencies (typescript, drizzle-kit, supertest,
-# bun-types, @allo/core and every @types/* the workspaces declare).
+# bun-types, socket.io-client and every @types/* the workspaces declare).
 #
 # --omit=peer: bun otherwise installs every peer the LOCKFILE resolved, and the
 # lockfile resolves them for the frontend. @oxy.so/core's optional peers

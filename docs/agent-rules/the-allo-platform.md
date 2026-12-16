@@ -117,12 +117,13 @@ chats (§6), group chats in AlloSDK, the calls and status clients, push previews
 A screen for any of them waits for the code under it. Why: a page that promises something the device does not do
 misleads the person who trusts it.
 
-**The legacy TypeScript stack is not the app.** `packages/core` (`@allo/core`, on `ts-mls`) and `packages/react`
-(`@allo/react`) are still in the tree and still built and tested by the root scripts, but no app uses
-them, and they are being deleted. On the backend the retired enrollment flow is the same: `/v1/instances` (register,
-approve, reject, pending), history offers (`/v1/instances/me/history-offers`), the account backup
-(`/v1/accounts/me/backup`), their tables (`history_offers`, `account_backups`) and the enrollment columns of
-`client_instances` are kept only until that cleanup. Never build on them, and never describe them as how Allo works.
+**What the retired app left on the backend is not how Allo works.** The legacy TypeScript stack (`@allo/core` on
+`ts-mls`, `@allo/react`) and its enrollment routes (`/v1/instances`: register, approve, reject, pending) are deleted.
+History offers (`/v1/instances/me/history-offers`), the account backup (`/v1/accounts/me/backup`), `/v1/blobs`, their
+tables (`history_offers`, `account_backups`) and the enrollment columns of `client_instances` remain only until the
+engine's history sync (ADR 0003 §4) decides what replaces them. Never build on them, and never describe them as how Allo
+works. The backend's integration suites drive it with the real engine (`packages/backend/src/__tests__/integration/`,
+`AlloChat`'s flows), never with a second client.
 
 **A web device is only as safe as its page.** On the web the vault's wrapping key is a non-extractable `CryptoKey`, so a
 script cannot export the keys, but a script running in the origin can use them while it runs and read what the page

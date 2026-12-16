@@ -68,7 +68,7 @@ async function deliveriesFor(instanceId: string) {
 async function messageToB(provider: 'fcm' | 'apns' = 'fcm') {
   const dm = await dmBetween(h.app);
   await dm.b
-    .signed('put', '/v1/instances/me/push', { provider, token: `tok-${dm.b.id}` })
+    .signed('put', '/v1/devices/me/push', { provider, token: `tok-${dm.b.id}` })
     .expect(204);
   // Drain b's welcome delivery so only the message is due.
   await runDeliveryTick({
@@ -142,7 +142,7 @@ describe('runDeliveryTick', () => {
 
   it('never pushes for a non-app_message kind, and marks it notified without a socket', async () => {
     const dm = await dmBetween(h.app);
-    await dm.b.signed('put', '/v1/instances/me/push', { provider: 'fcm', token: 't' }).expect(204);
+    await dm.b.signed('put', '/v1/devices/me/push', { provider: 'fcm', token: 't' }).expect(204);
     // b's only pending delivery is the mls_welcome from the create.
     const push = fakePush();
     const result = await runDeliveryTick({
@@ -241,7 +241,7 @@ describe('runDeliveryTick', () => {
 
   it('kills the deliveries of a revoked instance', async () => {
     const { b, delivery } = await messageToB();
-    await b.signed('post', `/v1/instances/${b.id}/revoke`).expect(200);
+    await b.remove().expect(200);
     await runDeliveryTick({
       db: h.db,
       realtime: h.realtime,

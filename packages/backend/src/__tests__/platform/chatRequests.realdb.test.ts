@@ -175,7 +175,7 @@ describe('message requests', () => {
     safetyFixture.followAll = false;
     const { a, b, conversationId } = await dmBetween(h.app);
     await b
-      .signed('put', '/v1/instances/me/push', { provider: 'fcm', token: `tok-${b.id}` })
+      .signed('put', '/v1/devices/me/push', { provider: 'fcm', token: `tok-${b.id}` })
       .expect(204);
     const calls: { devices: PushDevice[]; notification: PushNotification }[] = [];
     const push = async (devices: readonly PushDevice[], notification: PushNotification) => {

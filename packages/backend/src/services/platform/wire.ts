@@ -13,7 +13,6 @@ import type {
   ConversationSummary,
   HistoryOffer,
   Call,
-  PublicInstance,
   Status,
 } from '@allo/shared-types';
 import type { ConversationRow, LeafRow, MemberRow } from '../../db/platform/conversationRepository';
@@ -47,32 +46,14 @@ export function toClientInstance(row: InstanceRow): ClientInstance {
 }
 
 /**
- * The challenge is published once it has been SIGNED — after approval, so any
- * client can verify the enrollment chain — and is null for the bootstrap
- * instance and while an enrollment is pending. A pending challenge is returned
- * to the owner only, through `GET /v1/instances/pending` and the registration
- * answer, never through this projection.
+ * The challenge of a row the retired enrollment flow approved: published once it was SIGNED, null otherwise (a device
+ * registered through `POST /v1/devices` has none).
  */
 export function publishedChallenge(
   row: Pick<InstanceRow, 'status' | 'enrollmentChallenge' | 'approvalSignature'>,
 ): string | null {
   if (row.status === 'pending' || row.approvalSignature === null) return null;
   return row.enrollmentChallenge;
-}
-
-export function toPublicInstance(row: InstanceRow): PublicInstance {
-  return {
-    id: row.id,
-    accountId: row.accountId,
-    appId: row.appId,
-    platform: row.platform,
-    signingPublicKey: row.signingPublicKey,
-    transferPublicKey: row.transferPublicKey,
-    approvedByInstanceId: row.approvedByInstanceId,
-    approvalSignature: row.approvalSignature,
-    enrollmentChallenge: publishedChallenge(row),
-    status: row.status,
-  };
 }
 
 /**
