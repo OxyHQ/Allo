@@ -49,6 +49,8 @@ export const conversationEvents = pgTable(
     idempotencyKey: text(),
     payload: bytea().notNull(),
     blobIds: text().array().notNull().default([]),
+    /** An app message for one device of the sender's own account (history, ADR 0003, 4): only it receives or lists it. */
+    targetInstanceId: text(),
     createdAt: createdAt(),
   },
   (t) => [

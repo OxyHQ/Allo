@@ -40,7 +40,7 @@
  */
 
 import { findManagedTeam } from './managedTeamRepository';
-import { and, asc, eq, gt, inArray } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, or } from 'drizzle-orm';
 import { uuidv7 } from '@oxy.so/db';
 import {
   CHANNEL_FOLLOWER_MAX_PAYLOAD_BASE64,
@@ -111,6 +111,8 @@ interface InsertEventInput {
   idempotencyKey: string | null;
   payload: Buffer;
   blobIds: string[];
+  /** One recipient device (`to`), for an app message the sender's own other device alone reads. */
+  targetInstanceId?: string | null;
 }
 
 async function insertEvent(input: InsertEventInput, tx: AlloTransaction): Promise<EventRow> {
@@ -295,9 +297,16 @@ export async function appendClientEvent(
   // a commit that is exactly who must learn the epoch moved — the leaves it
   // removes included, whatever their account's row says.
   const removing = request.kind === 'mls_commit' ? (request.commit?.removedLeaves ?? []) : [];
-  const recipients = deliveredLeaves(leaves, members, removing)
+  let recipients = deliveredLeaves(leaves, members, removing)
     .filter((leaf) => leaf.instanceId !== sender.instanceId)
     .map((leaf) => leaf.instanceId);
+  // An app message for one device (`to`): another active leaf of the sender's own account, and nobody else receives it.
+  if (request.to !== undefined) {
+    const target = deliveredLeaves(leaves, members).find((leaf) => leaf.instanceId === request.to);
+    if (target?.accountId !== sender.accountId || target.instanceId === sender.instanceId)
+      throw forbidden('`to` names no other active device of this account in the conversation');
+    recipients = [target.instanceId];
+  }
 
   let seq = conversation.lastSeq + 1;
   let epoch = conversation.currentEpoch;
@@ -314,6 +323,7 @@ export async function appendClientEvent(
         idempotencyKey: request.idempotencyKey,
         payload,
         blobIds,
+        targetInstanceId: request.to ?? null,
       },
       tx,
     );
@@ -650,18 +660,33 @@ export type EventReadRow = {
   [K in keyof typeof EVENT_COLUMNS]: (typeof conversationEvents.$inferSelect)[K];
 };
 
-/** `seq > after`, ascending, `limit + 1` rows so the caller can say `hasMore`. */
+/**
+ * `seq > after`, ascending, `limit + 1` rows so the caller can say `hasMore`. An event for one device (`to`) is listed to
+ * that device alone (`forInstanceId`); with none given, to nobody.
+ */
 export async function listEvents(
   conversationId: string,
   after: number,
   limit: number,
   db: AlloDatabaseOrTransaction = getDb(),
+  forInstanceId: string | null = null,
 ): Promise<{ events: EventReadRow[]; hasMore: boolean }> {
+  const visible =
+    forInstanceId === null
+      ? isNull(conversationEvents.targetInstanceId)
+      : or(
+          isNull(conversationEvents.targetInstanceId),
+          eq(conversationEvents.targetInstanceId, forInstanceId),
+        );
   const rows = await db
     .select(EVENT_COLUMNS)
     .from(conversationEvents)
     .where(
-      and(eq(conversationEvents.conversationId, conversationId), gt(conversationEvents.seq, after)),
+      and(
+        eq(conversationEvents.conversationId, conversationId),
+        gt(conversationEvents.seq, after),
+        visible,
+      ),
     )
     .orderBy(asc(conversationEvents.seq))
     .limit(limit + 1);
