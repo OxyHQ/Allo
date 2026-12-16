@@ -1,0 +1,154 @@
+name: Key Transparency public keys
+
+# The log's two PUBLIC keys (ADR 0003, 3.2), derived from its seeds out of band, so the keys compiled into the engine
+# (`packages/engine/kt-log.json`) come from the seeds themselves and never from the server they pin.
+#
+# Runs `allo-kt keys` as an ECS one-shot of the LIVE backend task definition: the deployed image, on the service's role,
+# secrets and network. The seeds (`/oxy/allo/ALLO_KT_*`) are injected into that task by ECS as they are into every
+# backend task, and never leave it: the job never reads SSM, and `allo-kt keys` prints only the two public keys.
+#
+# Then it checks that production serves those same keys (`GET /public/kt/epoch`, no session) and, once the engine pins
+# them, that `kt-log.json` holds the same two. Any mismatch fails the run.
+#
+# OUTPUT: the two public keys (public data), in the step summary and the job log.
+#
+# AUTHORIZATION: only from `main`, by an actor in the gate step's `OPERATORS`.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: allo-kt-public-keys
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-west-2
+  CLUSTER: oxy-cluster
+  SERVICE: allo
+  API: https://api.allo.you
+
+jobs:
+  keys:
+    if: github.ref == 'refs/heads/main' && github.triggering_actor == github.actor
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Authorize the dispatcher
+        env:
+          # Who may dispatch this: comma-separated GitHub logins, changed by review.
+          OPERATORS: 'NateIsern'
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          [[ ",${OPERATORS//[[:space:]]/}," == *",$ACTOR,"* ]] || { echo "::error::$ACTOR is not listed in this workflow's OPERATORS."; exit 1; }
+
+      - uses: actions/checkout@v7
+
+      - name: Configure AWS credentials (OIDC, no stored keys)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::237343248947:role/oxy-github-deploy
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Derive the public keys in a one-shot of the live task
+        id: derive
+        run: |
+          set -euo pipefail
+          service_json="$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" --query 'services[0]' --output json)"
+          if [[ "$(jq -r '.status // "NONE"' <<<"$service_json")" != "ACTIVE" ]]; then
+            echo "::error::The production ECS service is not active."
+            exit 1
+          fi
+          task_definition="$(jq -r '.taskDefinition' <<<"$service_json")"
+          subnets="$(jq -r '.networkConfiguration.awsvpcConfiguration.subnets | join(",")' <<<"$service_json")"
+          security_groups="$(jq -r '.networkConfiguration.awsvpcConfiguration.securityGroups | join(",")' <<<"$service_json")"
+          assign_ip="$(jq -r '.networkConfiguration.awsvpcConfiguration.assignPublicIp' <<<"$service_json")"
+          definition_json="$(aws ecs describe-task-definition --task-definition "$task_definition" --query 'taskDefinition' --output json)"
+          container="$(jq -r '.containerDefinitions[0].name' <<<"$definition_json")"
+          echo "live task definition: $task_definition"
+
+          overrides="$(jq -nc --arg name "$container" '{containerOverrides:[{name:$name, command:["allo-kt","keys"]}]}')"
+          strategy="$(jq -c '.capacityProviderStrategy // []' <<<"$service_json")"
+          if [[ "$strategy" != "[]" ]]; then
+            placement=(--capacity-provider-strategy "$strategy")
+          else
+            placement=(--launch-type "$(jq -r '.launchType // "FARGATE"' <<<"$service_json")")
+          fi
+          run_json="$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$task_definition" "${placement[@]}" \
+            --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$security_groups],assignPublicIp=$assign_ip}" \
+            --overrides "$overrides" --started-by "gh-kt-public-keys")"
+          if [[ "$(jq '.failures | length' <<<"$run_json")" != "0" ]]; then
+            echo "::error::ECS refused to start the task."
+            jq '.failures' <<<"$run_json"
+            exit 1
+          fi
+          task_arn="$(jq -r '.tasks[0].taskArn // empty' <<<"$run_json")"
+          [[ -n "$task_arn" ]] || { echo "::error::ECS returned no task ARN."; exit 1; }
+          log_group="$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-group"]' <<<"$definition_json")"
+          log_prefix="$(jq -r '.containerDefinitions[0].logConfiguration.options["awslogs-stream-prefix"]' <<<"$definition_json")"
+          log_stream="$log_prefix/$container/${task_arn##*/}"
+          echo "task: $task_arn"
+
+          for round in 1 2 3; do
+            aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$task_arn" && break
+            [[ "$round" != 3 ]] || { echo "::error::The task did not stop in time."; exit 1; }
+          done
+          exit_code="$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$task_arn" --query 'tasks[0].containers[0].exitCode' --output text)"
+          echo "exit code: $exit_code"
+          [[ "$exit_code" == "0" ]] || { echo "::error::allo-kt keys failed (exit code $exit_code). Read $log_group / $log_stream."; exit 1; }
+
+          # Only the keys line, and only its two public keys. CloudWatch may trail the task's stop.
+          keys=''
+          for attempt in 1 2 3 4 5; do
+            page="$(aws logs get-log-events --log-group-name "$log_group" --log-stream-name "$log_stream" --start-from-head --output json)" || page='{"events":[]}'
+            keys="$(jq -c '[.events[].message | fromjson? | select(.msg? == "allo-kt public keys") | {vrfPublicKey, signingPublicKey}] | last // empty' <<<"$page")"
+            [[ -z "$keys" ]] || break
+            sleep 3
+          done
+          [[ -n "$keys" ]] || { echo "::error::No keys line. Read $log_group / $log_stream."; exit 1; }
+          # Each is a 32-byte key, base64 (44 characters): anything else is not what this step expects to print.
+          jq -e '[.vrfPublicKey, .signingPublicKey] | all(type == "string" and test("^[A-Za-z0-9+/]{43}=$"))' <<<"$keys" >/dev/null \
+            || { echo "::error::The keys line is not two 32-byte public keys."; exit 1; }
+          jq . <<<"$keys"
+          echo "keys=$keys" >>"$GITHUB_OUTPUT"
+          {
+            echo '### The Key Transparency log'"'"'s public keys'
+            echo ''
+            echo '```json'
+            jq . <<<"$keys"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Production serves the same keys
+        env:
+          KEYS: ${{ steps.derive.outputs.keys }}
+        run: |
+          set -euo pipefail
+          served="$(curl -fsS "$API/public/kt/epoch")" || { echo "::error::$API/public/kt/epoch did not answer."; exit 1; }
+          if ! jq -e --argjson want "$KEYS" '.vrfPublicKey == $want.vrfPublicKey and .signingPublicKey == $want.signingPublicKey' <<<"$served" >/dev/null; then
+            echo "::error::$API serves other keys than its own seeds give: $(jq -c '{vrfPublicKey, signingPublicKey}' <<<"$served")"
+            exit 1
+          fi
+          echo "$API/public/kt/epoch serves the same keys (epoch $(jq -r .epoch <<<"$served"))."
+          echo "- \`$API/public/kt/epoch\` serves the same keys." >>"$GITHUB_STEP_SUMMARY"
+
+      - name: The engine pins the same keys
+        env:
+          KEYS: ${{ steps.derive.outputs.keys }}
+        run: |
+          set -euo pipefail
+          pinned=packages/engine/kt-log.json
+          if [[ ! -f "$pinned" ]]; then
+            echo "$pinned does not exist yet: put these two keys in it."
+            echo "- \`$pinned\` does not exist yet." >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! jq -e --argjson want "$KEYS" '.vrfPublicKey == $want.vrfPublicKey and .signingPublicKey == $want.signingPublicKey' "$pinned" >/dev/null; then
+            echo "::error::$pinned pins other keys than production's seeds give."
+            exit 1
+          fi
+          echo "- \`$pinned\` pins the same keys." >>"$GITHUB_STEP_SUMMARY"

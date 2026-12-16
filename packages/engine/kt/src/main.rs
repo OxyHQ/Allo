@@ -1,3 +1,5 @@
+//! `allo-kt keys`: the log's public keys from the seeds in the environment (see [`print_public_keys`]).
+//!
 //! `allo-kt serve`: the directory as a child process of the backend. One JSON request per line on stdin, one JSON
 //! reply per line on stdout (`{"ok": …}` or `{"error": "…"}`); bytes are standard base64. The first request is `init`.
 //!
@@ -77,11 +79,42 @@ async fn handle(kt: &mut Option<Kt>, req: Value) -> Result<Value, String> {
     }
 }
 
+/// `allo-kt keys`: the log's two PUBLIC keys, derived from the seeds in `ALLO_KT_VRF_KEY` and `ALLO_KT_SIGNING_KEY` (the
+/// backend task's own secrets), printed as one JSON line. The seeds never leave the process. The `kt-public-keys`
+/// workflow runs it as a one-shot of the live task, so the keys compiled into the engine come from the seeds themselves,
+/// never from the server they pin.
+async fn print_public_keys() -> Result<Value, String> {
+    let seed = |name: &str| -> Result<Vec<u8>, String> {
+        let text = std::env::var(name).map_err(|_| format!("`{name}` is not set"))?;
+        B64.decode(text.trim()).map_err(|_| format!("`{name}` is not base64"))
+    };
+    let kt = Kt::new(&seed("ALLO_KT_VRF_KEY")?, &seed("ALLO_KT_SIGNING_KEY")?).await?;
+    Ok(json!({
+        "msg": "allo-kt public keys",
+        "vrfPublicKey": B64.encode(kt.vrf_public_key().await?),
+        "signingPublicKey": B64.encode(kt.signing_public_key()),
+    }))
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    if std::env::args().nth(1).as_deref() != Some("serve") {
-        eprintln!("usage: allo-kt serve   (JSON requests on stdin, one per line)");
-        std::process::exit(2);
+    match std::env::args().nth(1).as_deref() {
+        Some("serve") => {}
+        Some("keys") => match print_public_keys().await {
+            Ok(out) => {
+                println!("{out}");
+                return;
+            }
+            Err(e) => {
+                eprintln!("allo-kt keys: {e}");
+                std::process::exit(1);
+            }
+        },
+        _ => {
+            eprintln!("usage: allo-kt serve   (JSON requests on stdin, one per line)");
+            eprintln!("       allo-kt keys    (the public keys of ALLO_KT_VRF_KEY and ALLO_KT_SIGNING_KEY)");
+            std::process::exit(2);
+        }
     }
     let mut kt: Option<Kt> = None;
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
