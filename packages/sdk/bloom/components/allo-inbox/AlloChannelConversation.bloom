@@ -50,6 +50,11 @@ public func alloChannelComposes(_ channel: AlloChannel, administers: Bool = true
   administers && channel.viewer.admin && channel.state == "live"
 }
 
+/// Whether a conversation still has to take its thread to `focus` (a link's message or post): there is one, and it was not reached.
+public func alloScrollsTo(_ focus: String, reached: String) -> Bool {
+  !focus.isEmpty && focus != reached
+}
+
 /// A channel's address on the web (its page at allo.you), and a post's.
 public func alloChannelAddress(_ channel: AlloChannel, postId: String = "") -> String {
   let base = channel.url ?? "\(ALLO_CHANNELS_WEB_URL)/\(percentEncoded(channel.handle))"
@@ -79,6 +84,10 @@ struct AlloChannelConversation: View {
   @State private var sheet: String = ""
   /// The post an admin is rewriting in the composer.
   @State private var editing: AlloChannelPost? = none
+  /// Takes the screen's list to a row (Bloom's `\.scrollTo`): the post a link or a notification opened the channel at.
+  @Environment(\.scrollTo) private var scrollTo
+  /// The post the list was taken to; once there, rows arriving later do not pull the reader back.
+  @State private var reached: String = ""
 
   func toolbar(_ found: AlloChannel?) -> View {
     guard let channel = found else {
@@ -235,6 +244,10 @@ struct AlloChannelConversation: View {
       if let channel = channels.channel(handle), channels.post(channel, focus) == none {
         let _ = await channels.openPost(channel, focus)
       }
+    }
+    // …and the thread is taken to it once its row is there (asked again as the rows arrive; once reached, never again).
+    .task(id: "\(focus)|\(found.map { posts($0).count } ?? 0)") {
+      if alloScrollsTo(focus, reached: reached) && scrollTo(focus) { reached = focus }
     }
   }
 }

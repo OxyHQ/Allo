@@ -1,0 +1,10 @@
+/// A message's link (`/c/<id>/<messageId>`, where a "New message" notification opens): the conversation, as at `/c/<id>`, with
+/// that message highlighted and the thread taken to it (AlloSDK's `focus`, Bloom's `\.scrollTo`).
+struct ConversationMessageScreen: View {
+  let id: String
+  let messageId: String
+
+  var body: some View {
+    ConversationScreen(id: id, text: none, focus: messageId)
+  }
+}

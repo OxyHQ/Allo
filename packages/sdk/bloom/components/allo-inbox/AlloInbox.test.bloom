@@ -191,3 +191,10 @@ test("a host that only reads channels gives no admin the composer, Edit, Delete 
   #expect(!alloChannelComposes(deleted, administers: true))
   #expect(AlloChannelsHost.http(readerId: "me", authorization: { none }).administers)
 }
+
+test("a conversation opened at a message or a post takes its thread there once, and only when there is one") {
+  #expect(alloScrollsTo("m1", reached: ""))
+  #expect(!alloScrollsTo("m1", reached: "m1"))
+  #expect(alloScrollsTo("m2", reached: "m1"))
+  #expect(!alloScrollsTo("", reached: ""))
+}

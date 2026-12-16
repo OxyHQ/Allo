@@ -219,7 +219,8 @@ every verified device of its admins (role `admin`) and of each approved follower
   channel's conversation takes no `reply` or attachment from the chats' bar, and its engine seals a follower's reactions
   only); for everyone else the channel's state, Following with its notifications or Follow. A standard channel has no
   conversation in the engine: the mode hands the API's posts to the thread as its messages (no conversation is made on
-  the server). `/ch/<handle>/<postId>` opens the channel's conversation with that post read and highlighted.
+  the server). `/ch/<handle>/<postId>` opens the channel's conversation with that post read and highlighted, and the thread taken to it
+  once its row is there (Bloom's `\.scrollTo`, Bloom #2135; a chat's `/c/<id>/<messageId>` does the same for a message).
 - **Admin screens** (approved 2026-12-14): `AlloChannelSettingsScreen` (name, about and picture, `PATCH`; delete the
   channel behind a confirmation, `DELETE`, then the host goes back to the list), `AlloChannelRequestsScreen` (a
   private channel's follow requests, approve or decline; an approved account's devices join the group by themselves,

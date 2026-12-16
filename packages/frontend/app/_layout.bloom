@@ -102,6 +102,8 @@ private func openPush(_ target: AlloPushTarget) {
     push(Route.channelPost(handle: handle, postId: postId))
   case .conversation(let id):
     push(Route.conversation(id: id, text: none))
+  case .message(let conversationId, let messageId):
+    push(Route.conversationMessage(id: conversationId, messageId: messageId))
   case .nothing:
     break
   }
