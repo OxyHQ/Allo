@@ -86,6 +86,18 @@ export const ktEpochResponseSchema = ktSignedEpochSchema.extend({
 });
 export type KtEpochResponse = z.infer<typeof ktEpochResponseSchema>;
 
+/**
+ * `GET /v1/kt/audit?from&to`: the append-only proof (protobuf, base64) from epoch `from` to `to`, and every signed epoch
+ * from `from` to `to` inclusive (oldest first), whose root hashes the proof chains. At most `KT_AUDIT_MAX_EPOCHS` apart:
+ * a client further behind asks again from where the last answer ended.
+ */
+export const KT_AUDIT_MAX_EPOCHS = 1000;
+export const ktAuditResponseSchema = z.object({
+  proof: z.base64(),
+  epochs: z.array(ktSignedEpochSchema),
+});
+export type KtAuditResponse = z.infer<typeof ktAuditResponseSchema>;
+
 /** `GET /v1/kt/lookup/:accountId` and `/history/:accountId`: the proof (protobuf, base64) at a signed epoch. */
 export const ktProofResponseSchema = ktSignedEpochSchema.extend({ proof: z.base64() });
 export type KtProofResponse = z.infer<typeof ktProofResponseSchema>;

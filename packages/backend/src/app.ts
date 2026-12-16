@@ -47,6 +47,7 @@ import { createWebDocumentRoutes } from './routes/webDocuments';
 import { BLOOM_DOCUMENT_HEADER } from './services/web/edgeDocuments';
 import { apiRobotsTxt } from './services/web/robots';
 import { createPublicChannelRoutes, type ChannelRouteDeps } from './routes/channels';
+import { createPublicKtRoutes } from './routes/v1/kt';
 import type { DeviceServiceDeps } from './services/platform/deviceService';
 import { deviceWebOrigins } from './config/firstPartyDevices';
 import { AlloHttpError, STATUS_BY_CODE } from './utils/httpErrors';
@@ -278,6 +279,8 @@ export function createApp(deps: CreateAppDependencies): Express {
 
   // Standard channels to anyone, no session (ADR 0004): allo.you's `/ch/…` pages read these.
   app.use('/public/channels', createPublicChannelRoutes());
+  // The log's latest signed root and public keys to anyone (ADR 0003, 3.2).
+  app.use('/public/kt', createPublicKtRoutes());
 
   app.get('/v1/openapi.json', (_req, res) => res.json(generateTeamOpenApi()));
   app.use('/v1/team-access', deps.serviceAuth, createTeamAccessRoutes());

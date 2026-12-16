@@ -11,12 +11,14 @@ import { isNull } from 'drizzle-orm';
 import { signOxyAppAssertion, verifyAppAssertion } from '@oxy.so/core/server';
 import {
   APP_ASSERTION_HEADER,
+  KT_AUDIT_MAX_EPOCHS,
+  ktAuditResponseSchema,
   ktEpochResponseSchema,
   ktProofResponseSchema,
   registerDeviceResponseSchema,
 } from '@allo/shared-types';
 import * as schema from '../../db/schema';
-import { KtDirectory, setKtDirectory } from '../../services/kt/ktDirectory';
+import { assertKtReady, KtDirectory, setKtDirectory } from '../../services/kt/ktDirectory';
 import {
   accountId,
   createPlatformHarness,
@@ -166,7 +168,28 @@ describe('Key Transparency', () => {
       .get(`/v1/kt/audit?from=${head.epoch}&to=${after.epoch}`)
       .set(USER_HEADER, alice);
     expect(audit.status).toBe(200);
-    expect(typeof audit.body.proof).toBe('string');
+    const chain = expectParses(ktAuditResponseSchema, audit.body);
+    expect(chain.proof.length).toBeGreaterThan(0);
+    // Every epoch the proof chains, signed, from `from` to `to`: a client checks each signature and the proof over them.
+    expect(chain.epochs.map((e) => e.epoch)).toEqual(
+      Array.from({ length: after.epoch - head.epoch + 1 }, (_, i) => head.epoch + i),
+    );
+    expect(chain.epochs[0].rootHash).toBe(head.rootHash);
+    expect(chain.epochs[chain.epochs.length - 1].rootHash).toBe(after.rootHash);
+    for (const e of chain.epochs) {
+      expect(signedBy(head.signingPublicKey, e.epoch, e.rootHash, e.signature)).toBe(true);
+    }
+    const tooFar = await request(h.app)
+      .get(`/v1/kt/audit?from=1&to=${2 + KT_AUDIT_MAX_EPOCHS}`)
+      .set(USER_HEADER, alice);
+    expect(tooFar.status).toBe(400);
+
+    // The same latest root and keys in public, with no session (ADR 0003, 3.2).
+    const open = expectParses(
+      ktEpochResponseSchema,
+      (await request(h.app).get('/public/kt/epoch')).body,
+    );
+    expect(open).toEqual(after);
     const history = expectParses(
       ktProofResponseSchema,
       (await request(h.app).get(`/v1/kt/history/${alice}`).set(USER_HEADER, alice)).body,
@@ -192,6 +215,50 @@ describe('Key Transparency', () => {
     expect(stored.map((e) => e.epoch).sort((a, b) => a - b)).toEqual(
       Array.from({ length: after.epoch }, (_, i) => i + 1),
     );
+  });
+
+  it('starts allo-kt again after it dies, rebuilding the same root', async () => {
+    const supervised = new KtDirectory(KT_KEYS, { db: h.db, binary: BIN });
+    const before = await supervised.head();
+    const pid = supervised.childPid();
+    expect(pid).not.toBeNull();
+    process.kill(pid as number, 'SIGKILL');
+    for (let i = 0; i < 50 && supervised.childPid() !== null; i++) await Bun.sleep(20);
+    expect(supervised.childPid()).toBeNull();
+    expect(supervised.restarts).toBe(1);
+
+    const after = await supervised.head();
+    expect(after).toEqual(before);
+    expect(supervised.childPid()).not.toBe(pid);
+    // Closing on purpose is not a crash.
+    await supervised.close();
+    expect(supervised.restarts).toBe(1);
+  });
+
+  it('refuses to boot in production without the keys, and proves allo-kt runs when they are set', async () => {
+    const saved = { ...process.env };
+    const logged: string[] = [];
+    const log = { info: (m: string) => logged.push(m), warn: (m: string) => logged.push(m) };
+    try {
+      setKtDirectory(null);
+      delete process.env.ALLO_KT_VRF_KEY;
+      delete process.env.ALLO_KT_SIGNING_KEY;
+      await expect(assertKtReady(true, log)).rejects.toThrow(
+        'Key Transparency is required in production',
+      );
+      await assertKtReady(false, log);
+      expect(logged.some((m) => m.startsWith('[KT] off'))).toBe(true);
+
+      setKtDirectory(new KtDirectory(KT_KEYS, { db: h.db, binary: '/nonexistent/allo-kt' }));
+      await expect(assertKtReady(true, log)).rejects.toThrow();
+
+      setKtDirectory(directory);
+      await assertKtReady(true, log);
+      expect(logged).toContain('[KT] directory ready');
+    } finally {
+      process.env = saved;
+      setKtDirectory(directory);
+    }
   });
 
   it('answers unavailable when the directory is not configured', async () => {

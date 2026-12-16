@@ -5,6 +5,7 @@
  *
  *   validate env → not ready → connect Postgres (and prove it) →
  *   (production) assert the migration ledger is current → migrations complete →
+ *   (production) Key Transparency keys present and allo-kt rebuilt →
  *   Socket.IO (+ Redis adapter, optional) → workers → listen → READY.
  *
  * Anything failing before `listen` marks `boot_failed` and exits 1.
@@ -55,6 +56,7 @@ import { blobMaxBytes } from './src/services/platform/blobService';
 import { logger } from './src/utils/logger';
 import { startCallRingWorker, stopCallRingWorker } from './src/workers/callRingWorker';
 import { startKtPublisher, stopKtPublisher } from './src/workers/ktPublisher';
+import { assertKtReady } from './src/services/kt/ktDirectory';
 import { startBlobGc, stopBlobGc } from './src/workers/blobGc';
 import { startDeliveryWorker, stopDeliveryWorker } from './src/workers/deliveryWorker';
 import { settleChannelAnnouncements } from './src/services/channels/channelPush';
@@ -127,6 +129,8 @@ export async function bootServer(): Promise<void> {
     // A half-configured relay fails the boot rather than every call.
     setIceConfig(readIceConfig());
     reportPushAvailability(logger, process.env.NODE_ENV === 'production');
+    // Production refuses to boot without Key Transparency, or with an allo-kt that does not start and rebuild its roots.
+    await assertKtReady(process.env.NODE_ENV === 'production');
     setPresenceStore(await createPresenceStore());
 
     const sockets = createSocketServer(server, { oxy });

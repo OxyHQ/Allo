@@ -7,10 +7,11 @@
  * added devices in, revoked ones out. One publisher at a time across tasks (an advisory lock); a task whose directory
  * is behind the table catches up by publishing the stored epochs it lacks, checking each root hash, before it answers.
  *
- * Keys: `ALLO_KT_VRF_KEY` and `ALLO_KT_SIGNING_KEY` (base64 32-byte seeds, secrets). Without them the directory is
- * off: registration still works, the KT routes answer `unavailable`, and nothing is published.
+ * Keys: `ALLO_KT_VRF_KEY` and `ALLO_KT_SIGNING_KEY` (base64 32-byte seeds, secrets). Production refuses to boot
+ * without them (`assertKtReady`). Elsewhere the directory is then off: registration still works, the KT routes answer
+ * `unavailable`, and nothing is published.
  */
-import { and, asc, eq, inArray, isNull, lte, max, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, lte, max, sql } from 'drizzle-orm';
 import { getDb, type AlloDatabase, type AlloDatabaseOrTransaction } from '../../db';
 import { deviceDirectoryUpdates, ktEpochs } from '../../db/schema/deviceDirectory';
 import { getRealtime } from '../../runtime/realtime';
@@ -97,13 +98,42 @@ export class KtDirectory {
     return next;
   }
 
+  /**
+   * The running child, started when there is none. Supervised: a child that exits on its own (a crash, the OOM killer)
+   * is dropped when it goes, so the next call starts a new one and rebuilds the directory from the tables, checking
+   * every root; nothing keeps answering from a dead process.
+   */
   private async start(): Promise<KtProcess> {
     if (this.process) return this.process;
     const child = new KtProcess(this.binary);
-    this.publicKeys = await child.call({ op: 'init', ...this.secrets });
+    try {
+      this.publicKeys = await child.call({ op: 'init', ...this.secrets });
+    } catch (error) {
+      await child.close();
+      throw error;
+    }
     this.process = child;
     this.epoch = 0;
+    void child.exited.then((code) => {
+      if (this.process !== child) return; // closed on purpose (`reset`, `close`)
+      this.process = null;
+      this.epoch = 0;
+      this.restarts += 1;
+      logger.error('allo-kt exited; the next call starts it again and rebuilds the directory', {
+        code,
+        pid: child.pid,
+        restarts: this.restarts,
+      });
+    });
     return child;
+  }
+
+  /** How many times the child died on its own and was replaced (for the log and the tests). */
+  restarts = 0;
+
+  /** The running child's pid, or null when none runs (it starts on the next call). */
+  childPid(): number | null {
+    return this.process?.pid ?? null;
   }
 
   /** Throws the directory away; the next call rebuilds it from the tables. */
@@ -226,10 +256,22 @@ export class KtDirectory {
     );
   }
 
-  audit(from: number, to: number): Promise<{ proof: string }> {
-    return this.serial(async () =>
-      (await this.catchUp()).call<{ proof: string }>({ op: 'audit', from, to }),
-    );
+  /** The append-only proof from `from` to `to` and the signed epochs it chains (`from` to `to`, oldest first). */
+  audit(from: number, to: number): Promise<{ proof: string; epochs: SignedEpoch[] }> {
+    return this.serial(async () => {
+      const child = await this.catchUp();
+      const { proof } = await child.call<{ proof: string }>({ op: 'audit', from, to });
+      const epochs = await this.db
+        .select({
+          epoch: ktEpochs.epoch,
+          rootHash: ktEpochs.rootHash,
+          signature: ktEpochs.signature,
+        })
+        .from(ktEpochs)
+        .where(and(gte(ktEpochs.epoch, from), lte(ktEpochs.epoch, to)))
+        .orderBy(asc(ktEpochs.epoch));
+      return { proof, epochs };
+    });
   }
 
   async latestStoredEpoch(): Promise<number> {
@@ -255,6 +297,32 @@ async function absentIsNotFound<T>(call: Promise<T>): Promise<T> {
     }
     throw error;
   }
+}
+
+/**
+ * At boot (`server.ts`), before the task takes traffic. In production the log is not optional: without its keys no
+ * device list could be proved, so the boot fails; with them, `allo-kt` must start and rebuild every stored epoch to the
+ * same roots, or the boot fails too. Outside production a server without the keys is allowed and says so.
+ */
+export async function assertKtReady(
+  isProduction: boolean,
+  log: Pick<typeof logger, 'info' | 'warn'> = logger,
+): Promise<void> {
+  const found = getKtDirectory();
+  if (!found) {
+    if (isProduction) {
+      throw new Error(
+        'Key Transparency is required in production: ALLO_KT_VRF_KEY and ALLO_KT_SIGNING_KEY are not set ' +
+          '(SSM /oxy/allo/ALLO_KT_*), so no device list could be proved',
+      );
+    }
+    log.warn(
+      '[KT] off: ALLO_KT_VRF_KEY and ALLO_KT_SIGNING_KEY are not set; /v1/kt answers unavailable',
+    );
+    return;
+  }
+  const head = await found.head();
+  log.info('[KT] directory ready', { epoch: head.epoch });
 }
 
 let directory: KtDirectory | null = null;
