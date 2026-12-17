@@ -198,3 +198,27 @@ test("a conversation opened at a message or a post takes its thread there once, 
   #expect(alloScrollsTo("m2", reached: "m1"))
   #expect(!alloScrollsTo("", reached: ""))
 }
+
+test("a group is called by its name, else by its other members (three, then +N), and its row says who wrote last") {
+  let names = AlloInboxPeople()
+  var group = AlloConversation(id: "g1", groupId: "G", peer: "", group: true, members: ["me", "ana", "bob"], admins: ["me"])
+  // Oxy has not answered for anyone yet: the ids.
+  #expect(alloGroupTitle(group, names: names, me: "me") == "ana, bob")
+  group.name = "Viaje"
+  #expect(alloGroupTitle(group, names: names, me: "me") == "Viaje")
+  let many = AlloConversation(id: "g2", groupId: "G2", peer: "", group: true, members: ["me", "a", "b", "c", "d", "e"])
+  #expect(alloGroupTitle(many, names: names, me: "me") == "a, b, c +2")
+  let alone = AlloConversation(id: "g3", groupId: "G3", peer: "", group: true, members: ["me"])
+  #expect(alloGroupTitle(alone, names: names, me: "me") == "Group")
+  #expect(alloGroupLastLine([], me: "me", names: names) == "")
+  #expect(alloGroupLastLine([message("1", "ana", "hola")], me: "me", names: names) == "ana: hola")
+  #expect(alloGroupLastLine([message("1", "ana", "hola"), message("2", "me", "qué tal")], me: "me", names: names) == "You: qué tal")
+}
+
+test("a group's admins are badged and manage it; a member does not") {
+  let group = AlloConversation(id: "g1", groupId: "G", peer: "", group: true, members: ["me", "ana"], admins: ["ana"])
+  #expect(alloGroupRole(group, "ana") == "Admin")
+  #expect(alloGroupRole(group, "me") == none)
+  #expect(!alloGroupManages(group, me: "me"))
+  #expect(alloGroupManages(group, me: "ana"))
+}

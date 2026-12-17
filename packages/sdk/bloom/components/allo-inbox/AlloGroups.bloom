@@ -1,0 +1,436 @@
+// Group chats as screens (the engine's rule 8, AlloChat's `createGroup`), ported from Allo's original app: its `/new` picker
+// (pick people; a group gets a name, and `?addTo=` is the same picker adding people to an existing group), its conversation
+// info for a group (`ConversationInfo`: the name, the roster, Leave) and its members screen (`/c/:id/members`: the roster an
+// owner or admin manages, each removal confirmed). Here they are the SDK's, so Mention and Allo draw the same: the picker opens
+// from New message, the info from the group's toolbar, both as sheets, on Bloom's pieces only (`Search`, `ListItem` with a
+// check mark, `TextField`, `Badge`, `Button`).
+
+import AlloChannels
+import AlloChannelScreens
+import AlloChat
+import AlloLinks
+import AlloShare
+import Conversation
+import FileUpload
+import SettingsDialog
+
+/// The most characters a group's name holds (the engine's `MAX_GROUP_NAME`).
+public let ALLO_GROUP_NAME_MAX = 100
+
+/// What a group is called in the chats and its toolbar: its name, else its other members' names ("Bob, Dana"), at most three
+/// and "+N" for the rest; "Group" when nobody else is in it.
+@MainActor
+public func alloGroupTitle(_ conversation: AlloConversation, names: AlloInboxPeople, me: String) -> String {
+  if !conversation.name.isEmpty {
+    return conversation.name
+  }
+  let others = conversation.members.filter { $0 != me }
+  if others.isEmpty {
+    return String(localized: "allo.group.untitled", defaultValue: "Group")
+  }
+  let shown = others.prefix(3).map { names.name($0) }.joined(", ")
+  if others.count > 3 {
+    return "\(shown) +\(others.count - 3)"
+  }
+  return shown
+}
+
+/// A group's last line in the chats: who wrote it before what ("You: …", "Bob: …").
+@MainActor
+public func alloGroupLastLine(_ messages: [AlloMessage], me: String, names: AlloInboxPeople) -> String {
+  guard let last = messages.last else {
+    return ""
+  }
+  let who = last.sender == me ? String(localized: "allo.inbox.you", defaultValue: "You") : names.name(last.sender)
+  return "\(who): \(alloMessageLine(last))"
+}
+
+/// A member's role, as the roster badges it: Admin for an admin, none for anyone else.
+public func alloGroupRole(_ conversation: AlloConversation, _ account: String) -> String? {
+  conversation.admins.contains(account) ? String(localized: "allo.group.admin", defaultValue: "Admin") : none
+}
+
+/// Whether the reader may change who is in the group and its name: they are one of its admins.
+public func alloGroupManages(_ conversation: AlloConversation, me: String) -> Bool {
+  conversation.admins.contains(me)
+}
+
+/// The picker of `/new`: pick people (Oxy's directory, the ones written to lately first) and make a group of them with a name,
+/// or, with `addTo`, add them to that group (its members are not offered). The toolbar's button does it once someone is picked.
+struct AlloGroupPicker: View {
+  let chat: AlloChat
+  let people: AlloPeople
+  /// The group people are added to; empty: a new group.
+  var addTo: String = ""
+  /// The group made (its conversation's id), or the one added to.
+  let onDone: (String) -> Void
+
+  @State private var model = AlloSendModel(recents: AlloRecents.shared)
+  @State private var query: String = ""
+  @State private var picked: [AlloRecipient] = []
+  @State private var name: String = ""
+  @State private var busy: Bool = false
+  @State private var failed: Bool = false
+
+  func excluded() -> [String] {
+    let members = chat.conversation(named: addTo)?.members ?? []
+    return members + [chat.accountId]
+  }
+
+  func toggle(_ person: AlloRecipient) {
+    let next = picked.contains(where: { $0.id == person.id }) ? picked.filter { $0.id != person.id } : picked + [person]
+    picked = next
+  }
+
+  func submit() {
+    if picked.isEmpty || busy { return }
+    busy = true
+    failed = false
+    let ids = picked.map { $0.id }
+    Task {
+      if addTo.isEmpty {
+        do {
+          let made = try await chat.createGroup(ids, name: name.trimmed())
+          busy = false
+          onDone(made.id)
+        } catch {
+          busy = false
+          failed = true
+        }
+        return
+      }
+      let members = chat.conversation(named: addTo)?.members ?? []
+      let done = await chat.setGroupMembers(addTo, accounts: members + ids)
+      busy = false
+      failed = !done
+      if done { onDone(addTo) }
+    }
+  }
+
+  var body: some View {
+    let offered = model.people.filter { !excluded().contains($0.id) }
+    ScrollView {
+      VStack(alignment: .leading, spacing: .md) {
+        if addTo.isEmpty {
+          TextField($name, String(localized: "allo.group.name", defaultValue: "Group name"))
+          .placeholder(String(localized: "allo.group.namePlaceholder", defaultValue: "Name it (optional)"))
+          .maxLength(ALLO_GROUP_NAME_MAX)
+          .testID("allo-group-name")
+          .frame(width: .full)
+        }
+        if !picked.isEmpty {
+          // Who is picked, each removable: the form's members (the original's `NewGroupForm`).
+          Text(String(localized: "allo.group.selected", args: ["count": "\(picked.count)"], defaultValue: "{count} selected")).font(.headline)
+          VStack(alignment: .leading, spacing: .none) {
+            for person in picked {
+              ListItem(person.name)
+              .supporting(person.handle.isEmpty ? "" : "@\(person.handle)")
+              .prefix(Avatar(people.picture(person.avatar), { name: person.name }))
+              .trailing(
+                Button(Icon(.close))
+                .style(.plain)
+                .size(.compact)
+                .label(String(localized: "allo.group.removePicked", args: ["name": person.name], defaultValue: "Remove {name}"))
+                .onPress { toggle(person) },
+              )
+              .id("picked-\(person.id)")
+            }
+          }
+          .frame(width: .full)
+        }
+        Search($query)
+        .placeholder(String.common(.search))
+        .label(String.common(.search))
+        .autocapitalize(.none)
+        .autocorrect(false)
+        .onClearText { query = "" }
+        .frame(width: .full)
+        if failed {
+          Text(
+            addTo.isEmpty
+              ? String(localized: "allo.group.createFailed", defaultValue: "Couldn't make the group. Try again.")
+              : String(localized: "allo.group.addFailed", defaultValue: "Couldn't add them. Try again."),
+          )
+          .font(.caption1)
+          .foreground(.destructive)
+        }
+        if model.phase == AlloSendPhase.loading && offered.isEmpty {
+          ListSkeleton()
+        } else if offered.isEmpty {
+          EmptyState(model.searched.isEmpty ? String(localized: "allo.group.nobody", defaultValue: "Search for people to add") : String.common(.noResults))
+          .style(.compact)
+        } else {
+          VStack(alignment: .leading, spacing: .none) {
+            for person in offered {
+              ListItem(person.name)
+              .supporting(person.handle.isEmpty ? "" : "@\(person.handle)")
+              .prefix(Avatar(people.picture(person.avatar), { name: person.name }))
+              .trailing(
+                picked.contains(where: { $0.id == person.id })
+                  ? Icon(.checkboxCircleFill).foreground(.accent).label(String(localized: "allo.group.picked", defaultValue: "Picked"))
+                  : Icon(.checkboxBlankCircleLine).foreground(.muted),
+              )
+              .label(person.name)
+              .testID("allo-group-person-\(person.id)")
+              .onPress { toggle(person) }
+              .id(person.id)
+            }
+          }
+          .frame(width: .full)
+        }
+      }
+      .padding(.horizontal, .md)
+      .padding(.vertical, .sm)
+      .frame(width: .full)
+    }
+    .frame(width: .full)
+    .topToolbar(
+      TopToolbar(addTo.isEmpty ? String(localized: "allo.group.new", defaultValue: "New group") : String(localized: "allo.group.addMembers", defaultValue: "Add members"))
+      .toolbar(
+        Button(addTo.isEmpty ? String(localized: "allo.group.create", defaultValue: "Create group") : String(localized: "allo.group.add", defaultValue: "Add"))
+        .disabled(picked.isEmpty)
+        .loading(busy)
+        .testID("allo-group-submit")
+        .onPress { submit() },
+      ),
+    )
+    .task(id: people.readerId ?? "") { await model.load(people) }
+    .task(id: query) {
+      do { try await sleep(for: .milliseconds(300.0)) } catch { return }
+      await model.search(people, query)
+    }
+  }
+}
+
+/// A group's info, a screen (the original's `ConversationInfo` for a group, with its members screen in it): its name (an admin
+/// renames it), its members with their roles (an admin adds people and takes someone out, each removal confirmed), and Leave.
+struct AlloGroupInfo: View {
+  let chat: AlloChat
+  let people: AlloPeople
+  let names: AlloInboxPeople
+  let conversationId: String
+  /// The reader left the group: the host leaves its screen.
+  var onLeft: () -> Void = {}
+
+  @State private var name: String = ""
+  @State private var named: String = ""
+  @State private var adding: Bool = false
+  @State private var query: String = ""
+  @State private var busy: Bool = false
+  @State private var failed: Bool = false
+
+  // Not `run`: Kotlin's scope function of that name is what the Android backend writes for an `if let`, and a member would shadow it.
+  func perform(_ action: () async -> Bool) {
+    busy = true
+    failed = false
+    Task {
+      let done = await action()
+      busy = false
+      failed = !done
+    }
+  }
+
+  func rename(_ group: AlloConversation) {
+    let next = name.trimmed()
+    if next == group.name { return }
+    perform({ await chat.renameGroup(conversationId, name: next) })
+  }
+
+  func remove(_ group: AlloConversation, _ account: String) {
+    Task {
+      let sure = await confirm(
+        title: String(localized: "allo.group.removeTitle", args: ["name": names.name(account)], defaultValue: "Remove {name}?"),
+        message: String(localized: "allo.group.removeMessage", defaultValue: "Their devices leave the group, and nothing sent after reaches them."),
+        confirmLabel: String(localized: "allo.group.remove", defaultValue: "Remove"),
+        cancelLabel: String.common(.cancel),
+        destructive: true,
+      )
+      if sure {
+        perform({ await chat.setGroupMembers(conversationId, accounts: group.members.filter { $0 != account }) })
+      }
+    }
+  }
+
+  func leave() {
+    Task {
+      let sure = await confirm(
+        title: String(localized: "allo.group.leaveTitle", defaultValue: "Leave this group?"),
+        message: String(localized: "allo.group.leaveMessage", defaultValue: "You stop getting its messages, and it goes from your chats."),
+        confirmLabel: String(localized: "allo.group.leave", defaultValue: "Leave group"),
+        cancelLabel: String.common(.cancel),
+        destructive: true,
+      )
+      if !sure { return }
+      busy = true
+      let done = await chat.leaveGroup(conversationId)
+      busy = false
+      failed = !done
+      if done { onLeft() }
+    }
+  }
+
+  var body: some View {
+    if adding {
+      AlloGroupPicker(chat: chat, people: people, addTo: conversationId, onDone: { _ in adding = false })
+    } else if let group = chat.conversation(named: conversationId) {
+      let me = chat.accountId
+      let manages = alloGroupManages(group, me: me)
+      let title = alloGroupTitle(group, names: names, me: me)
+      let needle = query.trimmed().lowercased()
+      let shown = group.members.filter { needle.isEmpty || names.name($0).lowercased().contains(needle) }
+      ScrollView {
+        VStack(alignment: .leading, spacing: .md) {
+          VStack(alignment: .center, spacing: .xs) {
+            Avatar(none, { name: title }).size(.xl)
+            Text(title).font(.title2).testID("allo-group-title")
+            Text(String(localized: "allo.group.count", args: ["count": "\(group.members.count)"], defaultValue: "{count} members")).font(.caption1).foreground(.muted)
+          }
+          .frame(width: .full)
+          if manages {
+            TextField($name, String(localized: "allo.group.name", defaultValue: "Group name"))
+            .placeholder(String(localized: "allo.group.namePlaceholder", defaultValue: "Name it (optional)"))
+            .maxLength(ALLO_GROUP_NAME_MAX)
+            .testID("allo-group-rename")
+            .frame(width: .full)
+            Button(String(localized: "allo.group.saveName", defaultValue: "Save name"))
+            .disabled(name.trimmed() == group.name || busy)
+            .testID("allo-group-rename-save")
+            .onPress { rename(group) }
+          }
+          HStack(alignment: .center, spacing: .sm) {
+            Text(String(localized: "allo.group.members", defaultValue: "Members")).font(.headline).grow()
+            if manages {
+              Button(String(localized: "allo.group.addMembers", defaultValue: "Add members"))
+              .style(.plain)
+              .testID("allo-group-add")
+              .onPress { adding = true }
+            }
+          }
+          .frame(width: .full)
+          if group.members.count > 8 {
+            Search($query)
+            .placeholder(String.common(.search))
+            .label(String.common(.search))
+            .onClearText { query = "" }
+            .frame(width: .full)
+          }
+          VStack(alignment: .leading, spacing: .none) {
+            for account in shown {
+              ListItem(account == me ? String(localized: "allo.inbox.you", defaultValue: "You") : names.name(account))
+              .supporting(names.known[account].map { $0.handle.isEmpty ? "" : "@\($0.handle)" } ?? "")
+              .prefix(Avatar(people.picture(names.known[account]?.avatar), { name: names.name(account) }))
+              .trailing(
+                HStack(alignment: .center, spacing: .xs) {
+                  if let role = alloGroupRole(group, account) {
+                    Badge(role).style(.subtle)
+                  }
+                  // Your own row never offers removal: leaving has its own confirmation.
+                  if manages && account != me {
+                    Button(String(localized: "allo.group.remove", defaultValue: "Remove"))
+                    .style(.plain)
+                    .size(.compact)
+                    .disabled(busy)
+                    .testID("allo-group-remove-\(account)")
+                    .onPress { remove(group, account) }
+                  }
+                },
+              )
+              .testID("allo-group-member-\(account)")
+              .id(account)
+            }
+          }
+          .frame(width: .full)
+          if failed {
+            Text(String(localized: "allo.group.failed", defaultValue: "Couldn't do that. Try again.")).font(.caption1).foreground(.destructive)
+          }
+          Button(String(localized: "allo.group.leave", defaultValue: "Leave group"))
+          .style(.subtle)
+          .tint(.danger)
+          .fullWidth()
+          .disabled(busy)
+          .testID("allo-group-leave")
+          .onPress { leave() }
+        }
+        .padding(.horizontal, .md)
+        .padding(.vertical, .md)
+        .frame(width: .full)
+      }
+      .frame(width: .full)
+      .topToolbar(TopToolbar(String(localized: "allo.group.info", defaultValue: "Group info")))
+      .task(id: group.name) {
+        // The field follows the name until it is edited, and again whenever the name changes.
+        if named != group.name {
+          named = group.name
+          name = group.name
+        }
+      }
+      .task(id: group.members.count) { await names.load(people, group.members) }
+    } else {
+      EmptyState(String(localized: "allo.conversation.missing", defaultValue: "This chat isn't here"))
+    }
+  }
+}
+
+/// A group's conversation (the engine's rule 8): its name in the toolbar (a press opens its info), every member's messages with
+/// their name over each of their runs, and the messaging bar, which seals into the group.
+struct AlloGroupConversation: View {
+  let chat: AlloChat
+  let people: AlloPeople
+  let names: AlloInboxPeople
+  let conversationId: String
+  var onClosed: (() -> Void)? = none
+  var draft: String = ""
+  var focus: String = ""
+
+  @Environment(\.scrollTo) private var scrollTo
+  @State private var reached: String = ""
+  @State private var showingInfo: Bool = false
+
+  var body: some View {
+    let group = chat.conversation(named: conversationId)
+    let members = group?.members ?? []
+    let me = chat.accountId
+    let title = group.map { alloGroupTitle($0, names: names, me: me) } ?? ""
+    let messages = chat.thread(conversationId)
+    AlloConversationFrame(
+      toolbar: alloConversationTitle(title, subtitle: String(localized: "allo.group.count", args: ["count": "\(members.count)"], defaultValue: "{count} members"), picture: none, pictured: true, opens: true, onTitle: { showingInfo = true }),
+      bar: AlloMessageBar(chat: chat, conversationId: conversationId, initialDraft: draft),
+      thread: {
+        AlloThread(
+          lines: alloThreadLines(messages, me: me, today: String(localized: "allo.thread.today", defaultValue: "Today"), yesterday: String(localized: "allo.thread.yesterday", defaultValue: "Yesterday")),
+          row: { line in AlloThreadRow(chat: chat, line: line, messages: messages, me: me, focus: focus, authors: names) },
+        )
+      },
+    )
+    .sheet(
+      showingInfo,
+      {
+        BottomSheet {
+          AlloGroupInfo(
+            chat: chat,
+            people: people,
+            names: names,
+            conversationId: conversationId,
+            onLeft: {
+              showingInfo = false
+              onClosed?()
+            },
+          )
+        }
+        .presentationDetents([.large])
+        .label(String(localized: "allo.group.info", defaultValue: "Group info"))
+      },
+      { onDismiss: { showingInfo = false } },
+    )
+    .task {
+      defer { chat.releaseAttachments() }
+      let _ = await chat.start()
+      await Task.cancellation
+    }
+    .task(id: "\(conversationId)|\(messages.count)") { chat.markRead(conversationId) }
+    .task(id: "\(focus)|\(messages.count)") {
+      if alloScrollsTo(focus, reached: reached) && scrollTo(focus) { reached = focus }
+    }
+    .task(id: members.count) { await names.load(people, members) }
+  }
+}
