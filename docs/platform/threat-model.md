@@ -176,6 +176,14 @@ historical membership set includes removed senders: approving the remaining memb
 a removed, unapproved sender. A denied historical participant withholds the entire conversation; Allo does not filter
 individual MLS commits or advance a conversation's sequence past denied ciphertext.
 
+A delivery the live decision refuses when the device syncs is held, not skipped: `GET /v1/sync` moves it out of the
+device's stream into `instance_held_deliveries` before it names a cursor past it, together with whatever follows it in
+that conversation, and on each later sync asks again. Once allowed, the held deliveries go back into the stream as new
+rows after the device's cursor, in their order, followed by anything that arrived in that conversation meanwhile. So
+the device acks its cursor without losing a message, reads each delivery once and follows every commit in order; a
+refusal that never lifts is never delivered and ends with the delivery's 30-day deadline; one held conversation never
+stalls the others (`syncHeld.realdb.test.ts`, `supervisedCache.realdb.test.ts`).
+
 The retired app hid cached conversations while authority was unknown or denied; AlloSDK's screens have no such
 presentation gate yet, so a supervised account's device shows what it already decrypted. No central policy request
 contains message plaintext or attachment keys.

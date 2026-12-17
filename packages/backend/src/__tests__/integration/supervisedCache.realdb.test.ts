@@ -73,7 +73,7 @@ it('withholds a revoked contact’s deliveries over sync and in an outage, then 
   await waitForText(restored, conversation.id, 'after the restart');
 }, 60_000);
 
-it('advances past whole withheld sync pages to an approved conversation, and resyncs the one it fell behind in once it is approved', async () => {
+it('advances past whole withheld sync pages to an approved conversation, and gets the held conversation whole, in order, once it is approved', async () => {
   const aId = h.account('paged-child');
   const bId = h.account('historical-contact');
   const cId = h.account('allowed-contact');
@@ -111,24 +111,33 @@ it('advances past whole withheld sync pages to an approved conversation, and res
   expect(await supervised.epoch(withB.id)).toBe(originalEpoch);
   await supervised.stop();
 
-  // B approved: the child's device is a commit behind in that conversation. Its next delivery there waits for a
-  // commit that will not come, so at the stream's end it resyncs from the stored GroupInfo (one commit of its own) and
-  // reads what follows.
+  // B approved: the deliveries the policy held (the 205 messages, the commit, the message after it) come back into the
+  // child's stream after its cursor, in their order, so its device follows the commit like any other member: nothing is
+  // lost and it never has to resync from the stored GroupInfo.
   safetyFixture.contacts.add(safetyFixture.pair(aId, bId));
   const restored = await h.reopen(await supervised.saved());
   devices.push(restored);
   await b.reply('after reauthorization', withB.id);
   await waitFor(async () => {
     await restored.sync();
-    return (await restored.epoch(withB.id)) === originalEpoch + 2;
+    return restored.texts(withB.id).includes('after reauthorization');
   }, 30_000);
+  const texts = restored.texts(withB.id);
+  for (const text of ['withheld-0', 'withheld-204', 'after unseen membership commit'])
+    expect(texts).toContain(text);
+  expect(texts.indexOf('withheld-204')).toBeLessThan(
+    texts.indexOf('after unseen membership commit'),
+  );
+  expect(texts.indexOf('after unseen membership commit')).toBeLessThan(
+    texts.indexOf('after reauthorization'),
+  );
   const resyncs = (await h.eventsOf(withB.id)).filter(
     (e) => e.kind === 'mls_commit' && e.senderInstanceId === restored.deviceId,
   );
-  expect(resyncs).toHaveLength(1);
+  expect(resyncs).toHaveLength(0);
   const epoch = await waitSameEpoch(withB.id, [b, b2, restored]);
-  expect(epoch).toBe(originalEpoch + 2);
+  expect(epoch).toBe(originalEpoch + 1);
   await waitHeld(restored, withB.id);
-  await b.reply('after the resync', withB.id);
-  await waitForText(restored, withB.id, 'after the resync');
+  await b.reply('after the release', withB.id);
+  await waitForText(restored, withB.id, 'after the release');
 }, 120_000);

@@ -25,7 +25,7 @@ import {
   type ExpirySweepTarget,
 } from '@oxy.so/db/expiry';
 import type { AlloDatabase } from './index';
-import { instanceDeliveries } from './schema/deliveries';
+import { instanceDeliveries, instanceHeldDeliveries } from './schema/deliveries';
 import { pushOutbox } from './schema/pushOutbox';
 import { moderationEvents, moderationOutbox } from './schema/moderation';
 import { callParticipants, calls } from './schema/calls';
@@ -66,6 +66,16 @@ export const EXPIRY_SWEEP_TARGETS: readonly ExpirySweepTarget[] = [
       'through `GET /v1/conversations/:id/events`. The row is what makes the ' +
       'cursor dense, so the deadline is the bound on how far behind a device ' +
       'may fall before it has to resync rather than catch up.',
+  },
+  {
+    table: instanceHeldDeliveries,
+    column: instanceHeldDeliveries.expiresAt,
+    retentionSeconds: 0,
+    reason:
+      'Deliveries the messaging policy refused when read, held out of the sync ' +
+      'stream until it allows them. Each keeps the deadline of the delivery it ' +
+      'was (30 days from the event), so a refusal that never lifts ends there, ' +
+      'as an unacked delivery would; the event stays in `conversation_events`.',
   },
   {
     table: pushOutbox,

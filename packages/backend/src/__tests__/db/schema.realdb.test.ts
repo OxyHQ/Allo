@@ -120,6 +120,7 @@ describe('the expiry sweep', () => {
       'call_participants',
       'calls',
       'instance_deliveries',
+      'instance_held_deliveries',
       'moderation_events',
       'moderation_outbox',
       'push_outbox',

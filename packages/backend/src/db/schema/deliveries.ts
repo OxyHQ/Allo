@@ -27,7 +27,16 @@
  */
 
 import { sql } from 'drizzle-orm';
-import { bigserial, check, index, integer, pgTable, text, uniqueIndex } from 'drizzle-orm/pg-core';
+import {
+  bigint,
+  bigserial,
+  check,
+  index,
+  integer,
+  pgTable,
+  text,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
 import { createdAt, timestamptz } from '@oxy.so/db';
 import { checkOneOf } from './columns';
 import { conversationEvents } from './events';
@@ -70,5 +79,45 @@ export const instanceDeliveries = pgTable(
     index('instance_deliveries_expires_at_idx').on(t.expiresAt),
     checkOneOf('instance_deliveries_status_check', t.status, DELIVERY_STATUSES),
     check('instance_deliveries_attempts_check', sql`${t.attempts} >= 0`),
+  ],
+);
+
+/**
+ * `instance_held_deliveries` — deliveries Oxy's live messaging policy does not allow yet, kept OUT of the sync stream.
+ *
+ * A delivery to a supervised account can be refused when it is read (`transcriptDecisions`: a contact not approved yet,
+ * an approval required, Oxy unavailable). It used to stay in the stream, skipped, and the cursor moved past it: the
+ * client acked it and the message was gone for that device when the guardian allowed it. Now `readSync` moves a refused
+ * delivery here, so it holds no stream position, and the next `readSync` of that instance asks the policy again: allowed,
+ * it goes back into the stream as a NEW `instance_deliveries` row (a new, higher `id`, so it lands after the client's
+ * cursor and is delivered once); still refused, it stays here and is never delivered. It expires with the delivery it
+ * was (`expires_at`, 30 days, `db/expiry.ts`). `original_delivery_id` keeps the order a release puts them back in.
+ */
+export const instanceHeldDeliveries = pgTable(
+  'instance_held_deliveries',
+  {
+    id: text().primaryKey(),
+    eventId: text()
+      .notNull()
+      .references(() => conversationEvents.id, { onDelete: 'cascade' }),
+    conversationId: text().notNull(),
+    instanceId: text()
+      .notNull()
+      .references(() => clientInstances.id, { onDelete: 'cascade' }),
+    originalDeliveryId: bigint({ mode: 'number' }).notNull(),
+    /** The policy's last refusal (`SafetyDecision.reason`), for operators; never sent to the client. */
+    reason: text().notNull(),
+    expiresAt: timestamptz().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('instance_held_deliveries_event_id_instance_id_key').on(t.eventId, t.instanceId),
+    /** A release: an instance's held rows by conversation, in their original order. */
+    index('instance_held_deliveries_instance_id_conversation_id_idx').on(
+      t.instanceId,
+      t.conversationId,
+      t.originalDeliveryId,
+    ),
+    index('instance_held_deliveries_expires_at_idx').on(t.expiresAt),
   ],
 );
