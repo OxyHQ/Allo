@@ -1,5 +1,9 @@
 # Allo on Bloom
 
+> **Historical in part.** This is the plan of 2026-12-10. The TypeScript SDK it describes as today's (`@allo/core`,
+> `@allo/react`, `packages/core`, `packages/react`) and the Expo app were deleted (#475), and its questions 1 to 3 were
+> answered by ADR 0003. The SDK today is AlloSDK: [`platform/sdk.md`](./platform/sdk.md).
+
 Status: plan, 2026-12-10. The app itself is built: [`allo-bloom-app.md`](./allo-bloom-app.md) (2026-12-11). Branch `bloom` (created from `main` on 2026-12-10; Allo keeps only `main` and `bloom`).
 Owner decisions this plan follows (binding):
 
@@ -11,7 +15,7 @@ Owner decisions this plan follows (binding):
 Nothing here changes Allo's API, MLS, key handling or chat transport. Each point that would is listed under
 [Questions for the owner](#questions-for-the-owner) and waits for an answer.
 
-## What Allo is today (main)
+## What Allo was on 2026-12-10 (main)
 
 | Part | What it is |
 | --- | --- |

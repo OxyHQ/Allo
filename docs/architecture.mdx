@@ -17,7 +17,7 @@ Transparency log, and stores and relays ciphertext. The decisions are
 ```
 packages/
   frontend/      @allo/frontend       the app: 100% Bloom (bloom.json), web and Android
-  sdk/           @oxy.so/allo-sdk     links and the team snapshot for other apps (TypeScript);
+  sdk/           @oxy.so/allo-sdk     the managed-team snapshot read for backends (TypeScript);
                                       bloom/: AlloSDK, the Bloom library with AlloChat and the screens
   engine/        @allo/engine         allo-engine (Rust, OpenMLS) and its bindings; kt/: allo-kt; bloom/: MlsEngine
   backend/       @allo/backend        Express, drizzle, Socket.IO
@@ -36,7 +36,8 @@ dependencies on the Bloom and oxy checkouts beside this one, each at the commit 
 has no npm dependencies. The backend consumes `@allo/shared-types` and validates every `/v1` body with it. Its
 integration suites (`packages/backend/src/__tests__/integration/`) drive it with devices over the real engine, running
 `AlloChat`'s flows. The retired TypeScript stack (`@allo/core`, `@allo/react`, on `ts-mls`) and its enrollment routes
-(`/v1/instances`) were deleted in December 2026.
+(`/v1/instances`) were deleted in December 2026. What a host imports and provides, and how AlloSDK changes without
+breaking Mention: [AlloSDK](./platform/sdk).
 
 Root scripts:
 

@@ -2,6 +2,10 @@
 
 Date: 2026-09-19. Status: accepted, being built.
 
+> **The SDK this ADR builds on is gone.** `@allo/core` was deleted in #475, and with it the client half described here
+> (Decision 5); the backend's routes remain. The SDK today is AlloSDK ([`docs/platform/sdk.md`](../platform/sdk.md)),
+> which has no calls or status client yet.
+
 Supersedes nothing. Extends `0001-clean-break-platform.md`, and is bound by
 `docs/platform/threat-model.md`: anything here that the server can see is
 listed there in the same change that builds it.
