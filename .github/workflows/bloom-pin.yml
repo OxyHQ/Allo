@@ -8,6 +8,9 @@ name: Bloom pin
 # merges that commit only when all passed, and only when no Bloom changelog fragment since the pin says it changes what apps
 # already see; otherwise it waits for a person and names each change and its opt-in.
 #
+# The `oxy` job moves the app's oxy pin (`packages/frontend/pins/oxy.pin`) to oxy's `main` the same way, through ONE pull
+# request, `pin-oxy/main` (OxyHQ/oxy dep-pin.yml; oxy docs/engineering/build-and-deploy.md#the-sdk-pins).
+#
 # Why: Bloom #2066 changed the existing bottom bar in place and mention.org's mobile bottom bar broke with no change of
 # Mention's, because every app built against Bloom's moving `main`.
 #
@@ -40,6 +43,25 @@ jobs:
       # Without the App, a pull request opened with GITHUB_TOKEN starts no workflow: these are dispatched on its branch.
       ci-workflows: ci.yml app-android.yml
       # A merge made with GITHUB_TOKEN starts no push workflow: allo.you's deploy is dispatched on main after it.
+      after-merge: deploy-web.yml
+    secrets:
+      BUN_BOT_CLIENT_ID: ${{ secrets.BUN_BOT_CLIENT_ID }}
+      BUN_BOT_PRIVATE_KEY: ${{ secrets.BUN_BOT_PRIVATE_KEY }}
+
+  # oxy's OxyCore and OxyServices, at oxy's `main`.
+  oxy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push'
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      checks: read
+      statuses: read
+    uses: OxyHQ/oxy/.github/workflows/dep-pin.yml@main
+    with:
+      repo: oxy
+      pin-file: packages/frontend/pins/oxy.pin
+      ci-workflows: ci.yml app-android.yml
       after-merge: deploy-web.yml
     secrets:
       BUN_BOT_CLIENT_ID: ${{ secrets.BUN_BOT_CLIENT_ID }}
