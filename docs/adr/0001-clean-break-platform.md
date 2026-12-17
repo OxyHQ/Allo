@@ -4,6 +4,10 @@ Status: Accepted, 2026-09-17
 Source: OxyHQ/Allo issue #139 ("Allo Platform, CLEAN BREAK"), sections 0, 21 and 24.
 Implementation brief: the lead's target design for branch `feat/allo-platform-clean-break`.
 
+> **The SDK this ADR decided is gone.** `@allo/core` and `@allo/react` were replaced by ADR 0003's engine and AlloSDK,
+> and deleted in #475. What follows is kept as the record; today's SDK is described in
+> [`docs/platform/sdk.md`](../platform/sdk.md).
+
 ## Context
 
 Allo has no real users whose data, clients or protocol must be preserved. What

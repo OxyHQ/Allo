@@ -1,4 +1,9 @@
-# Allo Platform roadmap
+# Allo Platform roadmap (historical)
+
+> **Historical.** This was the roadmap of the retired TypeScript SDK (`@allo/core`, `@allo/react`, on `ts-mls`), deleted
+> in December 2026 (#475). Its phases are not Allo's plan today: that is ADR 0003's phases and
+> [`allo-bloom-app.md`](../allo-bloom-app.md). Today's SDK is AlloSDK, described in [`sdk.md`](./sdk.md), with what is
+> not built yet. What follows is kept as the record.
 
 Phases from issue #139 section 22. "This change" is branch
 `feat/allo-platform-clean-break` as specified by the lead's design; the lead

@@ -131,6 +131,7 @@ Describing the system as it runs today:
 | [Encryption](docs/encryption.mdx) | The engine, devices, Key Transparency, and what is not built |
 | [Threat model](docs/platform/threat-model.md) | What the server sees, who is defended against, and what is not |
 | [The app](docs/allo-bloom-app.md) | The Bloom app's routes, phases and deploy (in Spanish) |
+| [AlloSDK](docs/platform/sdk.md) | What an app imports and provides to show Allo's chats and channels, and how the SDK changes |
 
 Per package detail lives in [`packages/backend/README.md`](packages/backend/README.md) and
 [`packages/sdk/README.md`](packages/sdk/README.md).

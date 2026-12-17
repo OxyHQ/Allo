@@ -1,4 +1,10 @@
-# Allo Platform concepts
+# Allo Platform concepts (historical)
+
+> **Historical.** This page is the conceptual contract of the retired TypeScript SDK (`@allo/core`, `@allo/react`) and
+> its enrollment model (instances, approvals, backups), deleted in December 2026 (#475, #493). That SDK is gone; today's is
+> AlloSDK, described in [`sdk.md`](./sdk.md), with its rules in
+> [`the-allo-platform.md`](../agent-rules/the-allo-platform.md) and [ADR 0003](../adr/0003-e2e-every-app-key-transparency.md).
+> What follows is kept because the ADRs cite its sections.
 
 The conceptual contract from issue #139 sections 5, 6, 8, 9 and 15 to 20. Each
 section states the rule and its status: `built in this change` means the

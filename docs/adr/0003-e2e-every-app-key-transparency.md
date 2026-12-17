@@ -63,7 +63,7 @@ the device; push carries no content; media is AES-256-GCM blobs with the key ins
 **Decision (owner, 2026-12-10): OpenMLS**, with the libcrux or RustCrypto provider chosen by measurement. The audit decides
 it: Allo's own docs list "`ts-mls` is unaudited" as a known gap, and swapping one unaudited library for another closes
 nothing. OpenMLS's `StagedCommit` lets the admission check of an external joiner run on the parsed commit before
-`merge_staged_commit`, which is cleaner than the wire peek `@allo/core` needs around `ts-mls`. The FFI is ours in any
+`merge_staged_commit`, which is cleaner than the wire peek `@allo/core` needed around `ts-mls` (that SDK was deleted in #475). The FFI is ours in any
 case (a narrow bytes-in/bytes-out API, 2.2), so mls-rs's uniffi wrapper is no advantage. mls-rs stays the fallback if
 the phase-0 spike finds OpenMLS's WASM too large or too slow on a mid-range Android (budgets in 2.3).
 

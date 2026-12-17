@@ -112,8 +112,9 @@ message.
 its posts and allo.you serves them. A private channel is an MLS group (`AlloChat.createChannel`, `joinChannel`) whose
 admins publish and whose followers can only react; the engine refuses a follower's post.
 
-**Do not build UI for what is not built.** The optional backup (ADR 0003 §4.3), secret chats (§6), group chats in
-AlloSDK, the calls and status clients, push previews and the iOS app are planned, not built. A screen for any of them
+**Do not build UI for what is not built.** The optional backup (ADR 0003 §4.3), secret chats (§6), the calls and
+status clients, push previews and the iOS app are planned, not built. Group chats are built in `AlloChat` (#496) but no
+screen draws one yet ([`sdk.md`](../platform/sdk.md#what-is-not-built-yet)). A screen for any of them
 waits for the code under it. Why: a page that promises something the device does not do misleads the person who trusts
 it.
 

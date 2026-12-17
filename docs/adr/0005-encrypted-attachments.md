@@ -106,7 +106,7 @@ A new kind of the Bloom path's application message (`AlloChat.bloom`), JSON, `v:
 
 **Older clients.** A Bloom client before this one drops an application message whose `t` it does not know without a
 word (no "could not decrypt" row): it ignores the attachment and loses nothing it could have shown. The legacy
-TypeScript client (`@allo/core`) never reads the Bloom path's conversations. So the kind is additive: no change to the
+TypeScript client (`@allo/core`, since deleted in #475) never read the Bloom path's conversations. So the kind is additive: no change to the
 engine's ABI (three new ops on the same JSON boundary), to Allo's API, or to an existing message.
 
 A whole message stays far below the event cap (`MAX_EVENT_PAYLOAD_BASE64_LENGTH`, 1 MiB of base64): the thumbnail is
