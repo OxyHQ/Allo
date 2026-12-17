@@ -3,7 +3,13 @@
  * 100 messages, the saved state reopened. `bun bench/wasm.ts` (JavaScriptCore, Safari's engine) or
  * `node bench/wasm.ts` (V8, Chrome's), after `bun run build:wasm`.
  */
-import { engineCreate, engineHandle } from '../web/index.js';
+import {
+  engineCreate,
+  engineHandle,
+  engineHandleKeyed,
+  makeStorageKey,
+  useVault,
+} from '../web/index.js';
 
 const now = () => performance.now();
 const fmt = (ms: number) => `${ms.toFixed(1)} ms`;
@@ -43,12 +49,30 @@ for (let i = 0; i < 100; i++)
   sealed.push(await call<string>(alice, { op: 'encrypt', groupId: group, text: body }));
 console.log(`encrypt 100: ${fmt(now() - t)}`);
 
-// What an app keeps: the state sealed under its storage key (an app's engine exports nothing in the clear).
-const storageKey = Buffer.alloc(32, 1).toString('base64');
-const saved = await call<string>(bob, { op: 'exportSealed', storageKey });
+// What an app keeps: the state sealed under its storage key, which the engine reads from the vault itself (an app's engine exports
+// nothing in the clear, and takes no key from the page). The bench's vault is memory.
+const kept = new Map<string, number[]>();
+useVault({
+  secretVaultGet: async (vault, key) => [
+    ...(kept.has(`${vault}/${key}`) ? [0, ...(kept.get(`${vault}/${key}`) ?? [])] : [1]),
+  ],
+  secretVaultPut: async (vault, key, bytes) => {
+    kept.set(`${vault}/${key}`, [...bytes]);
+    return 0;
+  },
+});
+await makeStorageKey('bench', 'storage-key');
+async function keyed<T>(engine: number, request: Record<string, unknown>): Promise<T> {
+  const reply = JSON.parse(
+    await engineHandleKeyed(engine, JSON.stringify(request), 'bench', 'storage-key'),
+  );
+  if (reply.error) throw new Error(`${reply.error.code}: ${reply.error.message}`);
+  return reply.ok as T;
+}
+const saved = await keyed<string>(bob, { op: 'exportSealed' });
 t = now();
 const reopened = await engineCreate();
-await call(reopened, { op: 'restoreSealed', storageKey, sealed: saved });
+await keyed(reopened, { op: 'restoreSealed', sealed: saved });
 await call(reopened, { op: 'process', groupId: group, message: sealed[0] });
 const first = now() - t;
 for (const message of sealed.slice(1))

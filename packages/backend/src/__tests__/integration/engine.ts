@@ -9,13 +9,43 @@
 interface EngineWeb {
   engineCreate(): Promise<number>;
   engineHandle(handle: number, request: string): Promise<string>;
+  engineHandleKeyed(handle: number, request: string, vault: string, key: string): Promise<string>;
+  makeStorageKey(vault: string, key: string): Promise<number>;
+  useVault(store: {
+    secretVaultGet(vault: string, key: string): Promise<number[]>;
+    secretVaultPut(
+      vault: string,
+      key: string,
+      bytes: readonly number[],
+      policy: string,
+    ): Promise<number>;
+  }): void;
   engineFree(handle: number): Promise<boolean>;
 }
 
 let loaded: Promise<EngineWeb> | undefined;
 
+/**
+ * The devices' vault (`SecretVault` in an app): memory, for the process. The engine reads a device's storage key from it
+ * and never takes one with a request, as on the web.
+ */
+const vaults = new Map<string, number[]>();
+
 function web(): Promise<EngineWeb> {
-  loaded ??= (import('../../../../engine/web/index.js') as Promise<EngineWeb>).catch(
+  loaded ??= (import('../../../../engine/web/index.js') as Promise<EngineWeb>).then(
+    (engine) => {
+      engine.useVault({
+        secretVaultGet: async (vault, key) => {
+          const bytes = vaults.get(`${vault}/${key}`);
+          return bytes ? [0, ...bytes] : [1];
+        },
+        secretVaultPut: async (vault, key, bytes) => {
+          vaults.set(`${vault}/${key}`, [...bytes]);
+          return 0;
+        },
+      });
+      return engine;
+    },
     (error: unknown) => {
       loaded = undefined;
       throw new Error(
@@ -25,6 +55,9 @@ function web(): Promise<EngineWeb> {
   );
   return loaded;
 }
+
+/** The vault's key of a device's storage key, as AlloChat's. */
+const STORAGE_KEY = 'storage-key';
 
 /** An engine error (`{error: {code, message, accounts?, head?, wanted?}}`). */
 export class EngineError extends Error {
@@ -60,6 +93,29 @@ export class Engine {
       throw new EngineError(e.code, e.message, e.accounts ?? [], e.head, e.wanted);
     }
     return reply.ok as T;
+  }
+
+  /** `exportSealed` / `restoreSealed`, under the storage key the vault `vault` holds (`makeStorageKey`). */
+  async callKeyed<T = unknown>(
+    op: string,
+    fields: Record<string, unknown>,
+    vault: string,
+  ): Promise<T> {
+    const text = await (await web()).engineHandleKeyed(
+      this.handle,
+      JSON.stringify({ op, ...fields }),
+      vault,
+      STORAGE_KEY,
+    );
+    const reply = JSON.parse(text) as Reply;
+    if (reply.error) throw new EngineError(reply.error.code, reply.error.message);
+    return reply.ok as T;
+  }
+
+  /** A new storage key in the vault `vault`. */
+  static async makeStorageKey(vault: string): Promise<void> {
+    const code = await (await web()).makeStorageKey(vault, STORAGE_KEY);
+    if (code !== 0) throw new EngineError('vault', `the vault kept no storage key (${code})`);
   }
 
   async free(): Promise<void> {

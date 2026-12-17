@@ -421,6 +421,9 @@ struct AlloSealedState: Codable, Equatable {
 
 /// The vault's key of the sealed state (the engine's state and this device's record, sealed under `storage-key`).
 let ALLO_STATE_KEY = "state"
+/// The vault's key of the storage key the state is sealed under. Only the engine reads it (`MlsEngine.exportSealed(in:)`): on the web
+/// it is made and opened in the engine's worker, never on the page.
+let ALLO_STORAGE_KEY = "storage-key"
 /// The lock one tab of an origin holds while it changes the device's state.
 func alloDeviceLock(_ accountId: String) -> String {
   "allo.device.\(accountId)"
@@ -503,7 +506,6 @@ public final class AlloChat {
   /// test seeds. Internal, and only an engine built with `test-log` takes it: an app's engine trusts Allo's log alone.
   @ObservationIgnored var testKtLog: (String, String)? = none
   @ObservationIgnored var engine: MlsEngine? = none
-  @ObservationIgnored var storageKey: String = ""
   @ObservationIgnored var record = AlloChatRecord()
   @ObservationIgnored var starting: Task<Bool>? = none
   @ObservationIgnored var syncing = false
@@ -655,7 +657,7 @@ public final class AlloChat {
         return
       }
       let engine = try await MlsEngine.create()
-      try await engine.restoreSealed(storageKey: self.storageKey, sealed: sealed)
+      try await engine.restoreSealed(sealed, in: self.vault, key: ALLO_STORAGE_KEY)
       try await self.adopt(engine)
       self.generation = self.store.string(self.generationKey) ?? ""
     } catch {
@@ -663,22 +665,22 @@ public final class AlloChat {
     }
   }
 
-  /// The engine from the vault's sealed state (or, once, from where it was kept before), or a new one. The storage key from
-  /// the vault, or a new one kept there. A state that is there but does not open is never dropped in silence: it is logged,
-  /// and the device it was is what the next registration replaces.
+  /// The engine from the vault's sealed state (or, once, from where it was kept before), or a new one. The storage key in
+  /// the vault, or a new one made there (by the engine's side alone: this code never holds it). A state that is there but does not
+  /// open is never dropped in silence: it is logged, and the device it was is what the next registration replaces.
   func openEngine() async throws -> MlsEngine {
     let known = self.store.string(self.deviceKey)
-    var key: [Int]? = none
+    var hasKey = false
     var sealed: String? = none
     do {
-      key = try await self.vault.get("storage-key")
+      hasKey = try await MlsEngine.hasStorageKey(in: self.vault, key: ALLO_STORAGE_KEY)
       sealed = try await self.readSealed()
     } catch SecretVaultError.unreadable {
       // The vault's wrapping key is gone (the site's storage partly cleared, an app restored without its Keystore key).
       self.log.error("the chat device's vault no longer opens; this installation registers again in place of its device")
       self.lose(known)
       try await self.vault.wipe()
-      key = none
+      hasKey = false
       sealed = none
     }
     var moved = false
@@ -687,17 +689,14 @@ public final class AlloChat {
       sealed = before.sealed
       moved = true
     }
-    if key == none {
+    if !hasKey {
       if sealed != none || known != none {
         self.log.error("the chat device's storage key is gone; this installation registers again in place of its device")
         self.lose(known)
         sealed = none
       }
-      let fresh = SecureRandom.bytes(32)
-      try await self.vault.put(fresh, for: "storage-key", policy: .thisDeviceOnly)
-      key = fresh
+      try await MlsEngine.makeStorageKey(in: self.vault, key: ALLO_STORAGE_KEY)
     }
-    self.storageKey = alloStandardBase64(base64URLEncoded(key ?? []))
     let engine = try await MlsEngine.create()
     guard let held = sealed else {
       if known != none && self.lostDevice == none {
@@ -707,7 +706,7 @@ public final class AlloChat {
       return engine
     }
     do {
-      try await engine.restoreSealed(storageKey: self.storageKey, sealed: held)
+      try await engine.restoreSealed(held, in: self.vault, key: ALLO_STORAGE_KEY)
       try await self.adopt(engine)
       self.generation = self.store.string(self.generationKey) ?? ""
     } catch {
@@ -901,7 +900,7 @@ public final class AlloChat {
       return
     }
     try await engine.setAppData(JSON.encode(AlloChatRecord.self, self.record))
-    let sealed = try await engine.exportSealed(storageKey: self.storageKey)
+    let sealed = try await engine.exportSealed(in: self.vault, key: ALLO_STORAGE_KEY)
     let next = SecureRandom.hex(byteCount: 8)
     self.store.set(next, for: self.generationKey)
     do {

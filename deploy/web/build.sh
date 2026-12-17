@@ -27,10 +27,11 @@ grep -a -q 'https://api.allo.you' "$dist"/*.js || { echo "build.sh: the page doe
 # The Worker asks Allo's API for each page (bloom.json's `web.documents`: the channels' pages, the home, robots.txt, the sitemap).
 grep -q 'https://api.allo.you' "$worker" || { echo "build.sh: the Worker does not ask https://api.allo.you for the pages" >&2; exit 1; }
 [ ! -f "$dist/robots.txt" ] || { echo "build.sh: a robots.txt in the build would hide the API's" >&2; exit 1; }
-# The engine is a chunk of its own, never the entry's (AlloSDK's README, rule 5).
-grep -l -a -F '__wbg_alloengine_free' "$dist"/chunk-*.js >/dev/null || { echo "build.sh: no chunk holds the engine" >&2; exit 1; }
-if grep -a -q -F '__wbg_alloengine_free' "$dist/entry.js"; then
-  echo "build.sh: the engine is in the first page's script" >&2
+# The engine runs in a worker of its own (`@worker extern module`): its script holds it, and no script of the page does (AlloSDK's
+# README, rule 5).
+grep -l -a -F '__wbg_alloengine_free' "$dist"/worker-*.js >/dev/null || { echo "build.sh: no worker script holds the engine" >&2; exit 1; }
+if grep -l -a -F '__wbg_alloengine_free' "$dist"/entry.js "$dist"/chunk-*.js >/dev/null 2>&1; then
+  echo "build.sh: the engine is in a script of the page, not only in its worker" >&2
   exit 1
 fi
 if grep -a -q -E 'react-dom|react-native|react/jsx|jsx-runtime|__REACT_' "$dist"/*.js; then

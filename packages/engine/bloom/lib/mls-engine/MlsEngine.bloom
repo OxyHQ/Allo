@@ -14,7 +14,9 @@
 // The engine's rules hold as code: a message from a future epoch fails with `future_epoch` and leaves
 // the group as it was (queue it); a commit stays pending until `mergePending` or `clearPending`; an external joiner is
 // admitted only when `trusted` lists it with its enrolled key. What leaves the engine to be kept is `exportSealed`, the
-// state sealed under the device's storage key; an app's engine has no way to export it in the clear.
+// state sealed under the device's storage key; an app's engine has no way to export it in the clear. The storage key lives in a
+// `SecretVault` and goes from there to the engine alone (`makeStorageKey`, `exportSealed(in:)`, `restoreSealed(_:in:)`): on the web
+// the engine runs in a worker that reads it there, so neither the key nor the engine's memory is ever on the page's thread.
 //
 // The messaging core (ADR 0003, milestone 3, step 2) builds what a device sends Allo's API and reads what it receives,
 // with no I/O of its own: `prepareDevice` (the keys `POST /v1/devices` registers), `signRequest` / `signSocket` (the
@@ -22,10 +24,11 @@
 // Transparency and kept in the state), `prepareDirect` (a 1:1 conversation with every verified device of both people),
 // `joinGroup` (external commit), `seal` (a message, refused with `unverified` while a member's device is not verified)
 // and `open` (one event of the sync stream). `exportSealed` / `restoreSealed` keep the state at rest under a storage key
-// the host holds in a `SecretVault`.
+// the host's `SecretVault` holds.
 
 /// A failure the engine reported: `code` is `no_identity`, `unknown_group`, `future_epoch`, `stale_epoch`,
-/// `join_refused`, `decrypt`, `invalid_state`, `unverified`, `forbidden` or `kt_behind`.
+/// `join_refused`, `decrypt`, `invalid_state`, `unverified`, `forbidden` or `kt_behind`; for the storage key, `no_storage_key`
+/// (none in the vault) or `vault_<code>` (the vault did not open it, `SecretVaultError` by its code: 2 unavailable, 3 unreadable).
 public struct MlsEngineError: Equatable {
   public let code: String
   public let message: String
@@ -719,10 +722,40 @@ public struct MlsEngine: Equatable {
     let _ = try await self.json("deleteGroup", ["groupId": String.encode(groupId)])
   }
 
-  /// The state sealed (AES-256-GCM) under `storageKey` (32 bytes, base64; kept in a `SecretVault`): what may be written to
-  /// disk.
-  public func exportSealed(storageKey: String) async throws -> String {
-    (try await self.json("exportSealed", ["storageKey": String.encode(storageKey)])).string ?? ""
+  /// Whether `vault` holds the storage key `key` (what the engine seals its state under). Throws the vault's error when it does
+  /// not open (`.unreadable`: its wrapping key is gone).
+  public static func hasStorageKey(in vault: SecretVault, key: String) async throws -> Bool {
+    let code = try await transportStorageKey(vault: vault.name, key: key)
+    if code == 0 { return true }
+    if code == 1 { return false }
+    throw mlsVaultError(code)
+  }
+
+  /// A new storage key (32 random bytes), kept in `vault` at `key` and read from there by the engine alone: on the web it is made
+  /// in the engine's worker and never reaches the page.
+  public static func makeStorageKey(in vault: SecretVault, key: String) async throws {
+    let code = try await transportMakeStorageKey(vault: vault.name, key: key)
+    if code != 0 { throw mlsVaultError(code) }
+  }
+
+  /// One request that takes the storage key, which the engine's side reads from `vault` at `key`.
+  func keyed(_ op: String, _ fields: [String: JSONValue], vault: SecretVault, key: String) async throws -> JSONValue {
+    var request = fields
+    request["op"] = String.encode(op)
+    let reply = JSON.parse(try await transportHandleKeyed(self.handle, JSON.stringify(jsonObject(request)), vault: vault.name, key: key))
+    if let error = reply["error"] {
+      let code = error["code"]?.string ?? "invalid_state"
+      if code.hasPrefix("vault_") {
+        throw mlsVaultError(Int(String(code.dropFirst(6))) ?? 4)
+      }
+      throw MlsEngineError(code: code, message: error["message"]?.string ?? "")
+    }
+    return reply["ok"] ?? JSONValue.null
+  }
+
+  /// The state sealed (AES-256-GCM) under the storage key `vault` holds at `key`: what may be written to disk.
+  public func exportSealed(in vault: SecretVault, key: String) async throws -> String {
+    (try await self.keyed("exportSealed", [:], vault: vault, key: key)).string ?? ""
   }
 
   /// Keeps the host's own record (text) in the state, sealed at rest with it.
@@ -735,9 +768,10 @@ public struct MlsEngine: Equatable {
     (try await self.json("appData")).string ?? ""
   }
 
-  /// Makes this engine the one `exportSealed` sealed (`decrypt` when the key does not open it).
-  public func restoreSealed(storageKey: String, sealed: String) async throws {
-    let _ = try await self.json("restoreSealed", ["storageKey": String.encode(storageKey), "sealed": String.encode(sealed)])
+  /// Makes this engine the one `exportSealed` sealed, under the storage key `vault` holds at `key` (`decrypt` when it does not
+  /// open it, `no_storage_key` when there is none).
+  public func restoreSealed(_ sealed: String, in vault: SecretVault, key: String) async throws {
+    let _ = try await self.keyed("restoreSealed", ["sealed": String.encode(sealed)], vault: vault, key: key)
   }
 
   /// A fresh 32-byte key (base64) for one attachment (ADR 0005). It travels only inside the MLS message that names the
@@ -774,4 +808,20 @@ public struct MlsEngine: Equatable {
   public func close() async throws {
     let _ = try await transportFree(self.handle)
   }
+}
+
+/// The vault's error for its code (`SecretVault`'s: 2 unavailable, 3 unreadable, else failed).
+func mlsVaultError(_ code: Int) -> SecretVaultError {
+  if code == 2 { return .unavailable }
+  if code == 3 { return .unreadable }
+  return .failed
+}
+
+/// Standard base64 (padded, `+` and `/`) of a url-safe one: what the engine reads.
+func mlsStandardBase64(_ url: String) -> String {
+  var out = url.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+  while out.count % 4 != 0 {
+    out = out + "="
+  }
+  return out
 }
