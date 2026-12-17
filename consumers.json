@@ -2,6 +2,7 @@
   "$comment": "The apps that read Allo by path (bloom.json's \"path\"), checked on every pull request that changes what they compile of it: .github/workflows/sdk-consumers.yml, OxyHQ/oxy docs/engineering/build-and-deploy.md#the-sdk-consumer-guard. An app that starts reading Allo by path is added here, or the guard's honesty check fails.",
   "sdk": "Allo",
   "paths": ["packages/sdk/bloom", "packages/engine"],
+  "bloomPin": "packages/frontend/pins/Bloom.pin",
   "consumers": [
     {
       "repo": "Mention",
