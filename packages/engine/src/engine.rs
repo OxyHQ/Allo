@@ -102,7 +102,13 @@ pub struct Roster {
     pub accounts: Vec<String>,
     /// A group's owner and admins (sorted, without repeats, every one in `accounts`); empty in a direct conversation.
     pub admins: Vec<String>,
+    /// A group's name (at most 100 characters), which only its members read; empty when it has none, and in a direct
+    /// conversation.
+    pub name: String,
 }
+
+/// The longest group name, in characters.
+pub const MAX_GROUP_NAME: usize = 100;
 
 impl Roster {
     pub fn direct(a: &str, b: &str) -> Result<Self, EngineError> {
@@ -117,6 +123,7 @@ impl Roster {
             kind: "dm".into(),
             accounts,
             admins: vec![],
+            name: String::new(),
         })
     }
 
@@ -143,7 +150,20 @@ impl Roster {
             kind: "group".into(),
             accounts,
             admins,
+            name: String::new(),
         })
+    }
+
+    /// The same group named `name` (trimmed; empty for none).
+    pub fn named(mut self, name: &str) -> Result<Self, EngineError> {
+        let name = name.trim();
+        if name.chars().count() > MAX_GROUP_NAME || name.chars().any(char::is_control) {
+            return Err(EngineError::InvalidState(format!(
+                "a group's name is at most {MAX_GROUP_NAME} characters, none of them a control character"
+            )));
+        }
+        self.name = name.to_string();
+        Ok(self)
     }
 
     pub fn is_group(&self) -> bool {
@@ -155,9 +175,11 @@ impl Roster {
     }
 
     /// Canonical JSON: a direct conversation's `{"accounts":[..],"kind":"dm"}` (its bytes as before groups), a group's
-    /// `{"accounts":[..],"admins":[..],"kind":"group"}`.
+    /// `{"accounts":[..],"admins":[..],"kind":"group"}`, with `"name"` when it has one.
     fn to_bytes(&self) -> Vec<u8> {
-        let value = if self.is_group() {
+        let value = if self.is_group() && !self.name.is_empty() {
+            serde_json::json!({ "accounts": self.accounts, "admins": self.admins, "kind": self.kind, "name": self.name })
+        } else if self.is_group() {
             serde_json::json!({ "accounts": self.accounts, "admins": self.admins, "kind": self.kind })
         } else {
             serde_json::json!({ "accounts": self.accounts, "kind": self.kind })
@@ -183,7 +205,13 @@ impl Roster {
                 };
                 Self::direct(a, b).ok()?
             }
-            "group" => Self::group(&accounts, &list("admins")?).ok()?,
+            "group" => {
+                let name = match value.get("name") {
+                    None => "",
+                    Some(n) => n.as_str()?,
+                };
+                Self::group(&accounts, &list("admins")?).ok()?.named(name).ok()?
+            }
             _ => return None,
         };
         // Only the canonical form: what every member wrote, so two members never read one roster differently.
@@ -2267,7 +2295,17 @@ mod channel_rules {
             group.to_bytes(),
             br#"{"accounts":["alice","carol"],"admins":["alice"],"kind":"group"}"#
         );
-        assert_eq!(Roster::from_bytes(&group.to_bytes()), Some(group));
+        assert_eq!(Roster::from_bytes(&group.to_bytes()), Some(group.clone()));
+        let named = group.named(" Viaje ").unwrap();
+        assert_eq!(
+            named.to_bytes(),
+            br#"{"accounts":["alice","carol"],"admins":["alice"],"kind":"group","name":"Viaje"}"#
+        );
+        assert_eq!(Roster::from_bytes(&named.to_bytes()), Some(named));
+        assert!(Roster::group(&["alice".into()], &["alice".into()])
+            .unwrap()
+            .named(&"x".repeat(101))
+            .is_err());
         // An admin outside the accounts, no admin, or another order is no roster.
         assert!(Roster::group(&["alice".into()], &["bob".into()]).is_err());
         assert!(Roster::group(&["alice".into()], &[]).is_err());
