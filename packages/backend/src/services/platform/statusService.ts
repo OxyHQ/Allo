@@ -31,7 +31,6 @@ import {
   type Status,
 } from '@allo/shared-types';
 import { getDb, type AlloDatabase } from '../../db';
-import { retainBlobs } from '../../db/platform/blobRepository';
 import { listSharedAccountsAmong } from '../../db/platform/conversationRepository';
 import { findInstancesByIds } from '../../db/platform/instanceRepository';
 import {
@@ -101,7 +100,6 @@ export async function createStatus(
         payload: Buffer.from(request.payload, 'base64'),
         nonce: Buffer.from(request.nonce, 'base64'),
         sha256: request.sha256,
-        blobIds: request.blobIds,
         signature: request.signature,
         idempotencyKey: request.idempotencyKey,
         expiresAt,
@@ -118,10 +116,6 @@ export async function createStatus(
       })),
       tx,
     );
-    // The blobs the envelope names stop being collectable for as long as the
-    // status lives. The server cannot read the envelope, so the author declares
-    // them — exactly as an event's sender does.
-    if (request.blobIds.length > 0) await retainBlobs(request.blobIds, tx);
     return status;
   });
 

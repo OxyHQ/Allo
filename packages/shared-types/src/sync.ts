@@ -22,7 +22,6 @@ import {
   base64UrlDecode,
   base64UrlEncode,
   conversationIdSchema,
-  idSchema,
   instanceIdSchema,
   nonNegativeIntSchema,
 } from './common';
@@ -145,16 +144,6 @@ export type TypingEvent = z.infer<typeof typingEventSchema>;
 export const presenceEventSchema = presenceStateSchema;
 export type PresenceEvent = z.infer<typeof presenceEventSchema>;
 
-/**
- * Server → client, to the recipient instance: another instance of the same
- * account has offered it history. Pull `GET /v1/instances/me/history-offers`
- * and verify the donor before accepting anything; the nudge itself proves nothing.
- */
-export const historyOfferEventSchema = z.object({
-  offerId: idSchema,
-});
-export type HistoryOfferEvent = z.infer<typeof historyOfferEventSchema>;
-
 export const SERVER_TO_CLIENT_EVENTS = {
   'sync.nudge': syncNudgeEventSchema,
   'instance.revoked': instanceRevokedEventSchema,
@@ -165,7 +154,6 @@ export const SERVER_TO_CLIENT_EVENTS = {
   'keypackages.low': keyPackagesLowEventSchema,
   typing: typingEventSchema,
   presence: presenceEventSchema,
-  'history.offer': historyOfferEventSchema,
   'status.posted': statusPostedEventSchema,
   'call.incoming': callIncomingEventSchema,
   'call.updated': callUpdatedEventSchema,

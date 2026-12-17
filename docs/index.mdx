@@ -74,7 +74,7 @@ serves its pages. A private channel is an MLS group: followers ask, an admin app
 
 ### Not built yet
 
-History on a new device, a backup, group chats, secret chats, calls and status updates in the app, push previews and
+A backup, group chats, secret chats, calls and status updates in the app, push previews and
 the iOS app. The [encryption page](./encryption) lists them with their ADR sections.
 
 ## Threat model in short
@@ -87,7 +87,7 @@ The full model is the [threat model](./platform/threat-model).
 - **What a stolen Oxy session can do:** register a device and read new messages from then on, never older ones. That
   device is published in the log and listed in Settings → Devices, where the person removes it.
 - **Losing every device:** the account is not lost (sign in on a new device), but the history held on the old devices
-  is: there is no transfer or backup yet.
+  is: history comes only from the person's other devices, and there is no backup yet.
 
 ## Install
 

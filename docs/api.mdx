@@ -48,7 +48,6 @@ validates with them. This page only orients.
 | Conversations | `POST/GET /v1/conversations`, `GET /v1/conversations/:id`, `POST /v1/conversations/:id/leave` | instance-signed |
 | Events | `POST/GET /v1/conversations/:id/events` | instance-signed |
 | Sync | `GET /v1/sync`, `POST /v1/sync/ack` | instance-signed |
-| Blobs | `POST /v1/blobs` (raw octet-stream), `GET /v1/blobs/:id` | instance-signed |
 
 "Instance-signed" means the Oxy bearer plus `X-Allo-Instance`,
 `X-Allo-Timestamp` and `X-Allo-Signature`: an Ed25519 signature by the
@@ -160,8 +159,7 @@ resolved user, on both surfaces.
 Every table is drizzle, in `packages/backend/src/db/schema/`, one file per
 domain, with `CONVENTIONS.md` binding. The messaging tables are
 `client_instances`, `key_packages`, `conversations`, `conversation_members`,
-`conversation_leaves`, `conversation_events`, `instance_deliveries`, `blobs`
-and `blob_bytes`; the kept ones are `user_settings`, `blocks`, `restricts`,
+`conversation_leaves`, `conversation_events` and `instance_deliveries`; the kept ones are `user_settings`, `blocks`, `restricts`,
 `user_behavior` and the moderation tables. One line on each is in
 [Architecture](./architecture#data-model).
 

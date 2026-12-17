@@ -17,7 +17,6 @@ import type {
   PendingReadyEvent,
   CallIncomingEvent,
   CallUpdatedEvent,
-  HistoryOfferEvent,
   InstanceRevokedEvent,
   KeyPackagesLowEvent,
   StatusPostedEvent,
@@ -41,8 +40,6 @@ export interface Realtime {
   /** `channel.post` to every socket of each follower account that has not muted the channel (ADR 0004). */
   channelPosted(accountIds: readonly string[], event: ChannelPostEvent): void;
   keyPackagesLow(instanceId: string, event: KeyPackagesLowEvent): void;
-  /** `history.offer` to the recipient instance's room: another instance of its account offered it history. */
-  historyOffer(instanceId: string, event: HistoryOfferEvent): void;
   /** `status.posted` to a recipient instance's room: something it holds a key for was posted. */
   statusPosted(instanceId: string, event: StatusPostedEvent): void;
   /** `call.incoming` to a rung device's room: somebody is calling. */
@@ -65,7 +62,6 @@ export const NOOP_REALTIME: Realtime = {
   pendingReady: () => undefined,
   channelPosted: () => undefined,
   keyPackagesLow: () => undefined,
-  historyOffer: () => undefined,
   statusPosted: () => undefined,
   callIncoming: () => undefined,
   callUpdated: () => undefined,

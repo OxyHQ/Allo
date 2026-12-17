@@ -90,21 +90,21 @@ migrations before readiness, lease-claimed workers, graceful shutdown, sanitised
 ```
 server.ts                       bootstrap only: env, Postgres, migration ledger, sockets, workers, listen, ready
 src/app.ts                      createApp(deps): pure HTTP assembly, middleware order, the one error handler
-src/runtimeApp.ts               the concrete deps (Oxy client, CORS, rate limit, auth, the media config read at boot)
+src/runtimeApp.ts               the concrete deps (Oxy client, CORS, rate limit, auth)
 src/runtime/                    health, the realtime seam, Socket.IO, the Redis adapter, presence, shutdown
 src/middleware/                 instanceAuth (the device's Ed25519 request signature), messagingAuth (the /v1 Oxy gates),
                                 firstPartyDelegation, requestObservability
-src/routes/v1/                  devices, devicePush, kt, pendingChats, keyPackages, conversations, events, sync, blobs,
-                                statuses, calls, presence, managedTeams; and the retired instances, history, backups
+src/routes/v1/                  devices, devicePush, kt, pendingChats, keyPackages, conversations, events, sync,
+                                statuses, calls, presence, managedTeams
 src/routes/                     channels and channel reads, chatPrivacy, directory, profileSettings, reports, plus,
                                 webDocuments, the CrowdSource webhook
 src/services/platform/          the rules: devices and revocation, conversations, events, GroupInfo, chat acceptance,
-                                pending chats, key packages, blobs, statuses, calls, presence, the messaging policy
+                                pending chats, key packages, statuses, calls, presence, the messaging policy
 src/services/kt/                the Key Transparency directory (ktDirectory) and its child process (ktProcess)
 src/services/channels/          channels (ADR 0004) and their push
 src/db/schema/                  one file per domain; CONVENTIONS.md is binding
 src/db/platform/                repositories; appendClientEvent is the event-log transaction
-src/workers/                    deliveryWorker, ktPublisher, blobGc, callRingWorker
+src/workers/                    deliveryWorker, ktPublisher, callRingWorker
 src/services/push/              FCM and APNs senders
 src/services/moderation/        the CrowdSource pipeline
 drizzle/                        generated migrations, one deploy-phase marker each
@@ -112,7 +112,7 @@ drizzle/                        generated migrations, one deploy-phase marker ea
 
 **Runtime.** `createApp(deps)` never listens, never opens Postgres and never starts a timer; tests build fakes for its
 deps. Middleware order is the contract: request observability, the shared security headers, allo.you's document
-answers (`X-Bloom-Document: parts` only), CORS, health routes, the raw-body routes (`/webhooks` and `POST /v1/blobs`)
+answers (`X-Bloom-Document: parts` only), CORS, health routes, the raw-body route (`/webhooks`)
 ahead of `express.json({ verify })`, which keeps the raw body for the signature, no-store headers, the per-user rate
 limit, `/api` behind Oxy auth, `/public/channels` with no session, `/v1` behind Oxy auth with the device signature per
 route, a JSON 404, and one error handler (zod errors → `validation_failed`, `AlloHttpError` → its code, body-parser's
@@ -168,14 +168,13 @@ to the app under `/v1/channels` and to anyone under `/public/channels`; a privat
 `FOR UPDATE SKIP LOCKED`. The delivery worker (every second, batch 100) claims due deliveries under a lease and nudges a
 connected device over the socket or, for an application message to a device with a push token and no live socket, sends
 "New message" with the conversation and event ids and nothing else; a rejected token is cleared. The expiry sweep
-(`db/expiry.ts`) deletes rows past `expires_at`. The blob collector runs hourly; the ring worker ends unanswered calls;
+(`db/expiry.ts`) deletes rows past `expires_at`. The ring worker ends unanswered calls;
 `ktPublisher` is above.
 
 **Built for clients that are not here.** Status updates, calls and presence (ADR 0002) have routes, services and tests
-but no Bloom client. History offers (`/v1/instances/me/history-offers`, `POST /v1/instances/:id/history-offers`),
-`/v1/accounts/me/backup`, their `history_offers` and `account_backups` tables and `/v1/blobs` were the retired app's;
-they stay until the engine's history sync (ADR 0003 §4) decides what replaces them (the Bloom app's attachments are on
-Oxy files, ADR 0005).
+but no Bloom client. The retired app's history offers, account backup and blob store (`/v1/blobs`) went with their
+tables on 2026-12-17 (migration `0026_retire_blobs_backups_history_offers`): history is the engine's in-group sync
+(ADR 0003 §4), and every file, a chat's or a status's, is an Oxy file sealed on the device (ADR 0005).
 
 **Kept modules.** The people directory (`routes/directory.ts`, a projection of Oxy profiles), profile settings, blocks
 and chat privacy (`routes/profileSettings.ts`, `routes/chatPrivacy.ts`, `db/social/`), Allo Plus (`routes/plus.ts`),
@@ -205,7 +204,6 @@ Schema is `src/db/schema/`, one file per domain; `CONVENTIONS.md` there is bindi
 | `user_settings`, `blocks`, `restricts`, `user_behaviors` | per-account settings and social lists |
 | `reports`, `moderation_events`, `moderation_outbox` | the CrowdSource pipeline |
 | `statuses`, `status_keys`, `status_views`, `calls`, `call_participants`, `account_presence` | ADR 0002's backend, with no client yet |
-| `blobs`, `blob_bytes`, `history_offers`, `account_backups` | the retired app's media, history offers and phrase backups, slated for removal |
 | `managed_teams` | managed teams |
 
 ### Realtime

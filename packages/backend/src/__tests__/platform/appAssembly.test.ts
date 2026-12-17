@@ -1,7 +1,6 @@
 /**
  * Properties of the ASSEMBLY, not of any function: readiness before and after
- * migrations, the error envelope, and the raw blob route sitting ahead of the
- * JSON parser so an oversized upload is refused before a byte is buffered.
+ * migrations, the body limits, and the error envelope.
  *
  * No database: `createApp` is pure, and every dependency here is a fake.
  */
@@ -28,7 +27,6 @@ import { fixtureOxy, registerFixtureActor, safetyFixture } from './oxySafetyFixt
 const pass: express.RequestHandler = (_req, _res, next) => next();
 
 function appWith(overrides: Partial<CreateAppDependencies> = {}, postgres = true) {
-  let parsedJson = 0;
   const instanceAuth: express.RequestHandler = (req, _res, next) => {
     Reflect.set(req, 'instance', {
       id: 'inst-00000001',
@@ -48,16 +46,9 @@ function appWith(overrides: Partial<CreateAppDependencies> = {}, postgres = true
     webhooks: express.Router(),
     api: { profile: express.Router(), reports: express.Router() },
     checkPostgres: async () => postgres,
-    blobMaxBytes: 1024,
     ...overrides,
   });
-  // A probe mounted AFTER everything: reached only if the JSON parser ran and
-  // the request fell through every earlier handler.
-  app.use((req, _res, next) => {
-    if (req.body !== undefined) parsedJson += 1;
-    next();
-  });
-  return { app, parsedJson: () => parsedJson };
+  return { app };
 }
 
 beforeEach(() => {
@@ -131,19 +122,25 @@ describe('robots.txt', () => {
   });
 });
 
-describe('the blob route sits ahead of the JSON parser', () => {
-  it('refuses a 30 MB octet-stream with 413 payload_too_large without parsing or buffering it', async () => {
-    const { app, parsedJson } = appWith();
-    const response = await request(app)
-      .post('/v1/blobs')
-      .set(USER_HEADER, 'acct-00000001')
-      .set('content-type', 'application/octet-stream')
-      // body-parser compares Content-Length with the limit before reading,
-      // answers 413 at once and drains the rest; nothing is buffered.
-      .send(Buffer.alloc(30 * 1024 * 1024));
-    expect(response.status).toBe(413);
-    expect(expectError(response.body).code).toBe('payload_too_large');
-    expect(parsedJson()).toBe(0);
+describe('the body limits', () => {
+  it('the retired blob store, account backup and history offers are gone: every one of their routes is not_found', async () => {
+    const { app } = appWith();
+    const retired = [
+      request(app)
+        .post('/v1/blobs')
+        .set('content-type', 'application/octet-stream')
+        .send(Buffer.alloc(4)),
+      request(app).get('/v1/blobs/0192a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b'),
+      request(app).get('/v1/accounts/me/backup'),
+      request(app).put('/v1/accounts/me/backup').send({}),
+      request(app).get('/v1/instances/me/history-offers'),
+      request(app).post('/v1/instances/inst-00000002/history-offers').send({}),
+    ];
+    for (const call of retired) {
+      const response = await call.set(USER_HEADER, 'acct-00000001');
+      expect(response.status).toBe(404);
+      expect(expectError(response.body).code).toBe('not_found');
+    }
   });
 
   it('a JSON body over the JSON limit is also payload_too_large, and a broken one validation_failed', async () => {
@@ -215,12 +212,6 @@ describe('the error envelope', () => {
     const forged = await request(app).get('/v1/devices').set('Authorization', 'Bearer not-a-token');
     expect(forged.status).toBe(401);
     expect(expectError(forged.body).code).toBe('unauthorized');
-    const blob = await request(app)
-      .post('/v1/blobs')
-      .set('content-type', 'application/octet-stream')
-      .send(Buffer.alloc(4));
-    expect(blob.status).toBe(401);
-    expect(expectError(blob.body).code).toBe('unauthorized');
     // With a session the gate admits the request: it reaches the router and
     // falls through to the JSON 404 (this suite has no database to answer with).
     const bearer = registerFixtureActor('acct-00000001');

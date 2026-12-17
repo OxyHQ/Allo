@@ -4,8 +4,7 @@
  *
  * The rules under test are the three refusals (a device that is not there, an
  * account that shares no conversation, either direction of a block), the
- * author-only questions (who saw it, take it down), and the two deadlines —
- * the status's own, and the blobs it named.
+ * author-only questions (who saw it, take it down), and the status's deadline.
  */
 
 import { beforeAll, afterAll, beforeEach, describe, expect, it } from 'bun:test';
@@ -18,7 +17,6 @@ import {
   STATUS_LIFETIME_MS,
 } from '@allo/shared-types';
 import { getDb } from '../../db';
-import { blobs } from '../../db/schema/blobs';
 import { statuses } from '../../db/schema/statuses';
 import { eq, sql } from 'drizzle-orm';
 import { runExpirySweep } from '../../db/expiry';
@@ -67,7 +65,6 @@ function post(
     payload: CIPHERTEXT,
     nonce: NONCE,
     sha256: DIGEST,
-    blobIds: [],
     recipients: recipients.map((r) => ({
       instanceId: r.id,
       sealedKey: base64(`sealed-to-${r.id}`),
@@ -278,33 +275,5 @@ describe('the deadline', () => {
       .from(statuses)
       .where(eq(statuses.id, id));
     expect(rows).toEqual([]);
-  });
-
-  it('dates the blobs a dead status named, rather than leaving them forever', async () => {
-    const { a, b } = await dmBetween(h.app);
-    const bytes = Buffer.from('an encrypted picture');
-    const upload = await a.uploadBlob(bytes);
-    expect(upload.status).toBe(201);
-    const blobId = upload.body.blobId as string;
-
-    const id = (await post(a, [b], { blobIds: [blobId] })).body.status.id as string;
-    // Named by a live status: not collectable.
-    const retained = await getDb()
-      .select({ expiresAt: blobs.expiresAt })
-      .from(blobs)
-      .where(eq(blobs.id, blobId));
-    expect(retained[0].expiresAt).toBeNull();
-
-    await getDb()
-      .update(statuses)
-      .set({ expiresAt: sql`now() - interval '1 minute'` })
-      .where(eq(statuses.id, id));
-    await runExpirySweep(getDb(), { info: () => undefined, debug: () => undefined });
-
-    const released = await getDb()
-      .select({ expiresAt: blobs.expiresAt })
-      .from(blobs)
-      .where(eq(blobs.id, blobId));
-    expect(released[0].expiresAt).not.toBeNull();
   });
 });

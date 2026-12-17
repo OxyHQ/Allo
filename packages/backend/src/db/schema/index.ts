@@ -4,18 +4,16 @@
  * create come from the same source.
  *
  * One file per domain. The messaging platform (`docs/platform/`) is seven of
- * them: instances, conversations, events, deliveries, blobs, history (the
- * E2EE archive offers and backups), presence (last seen), statuses and calls.
+ * them: instances, conversations, events, deliveries, presence (last seen),
+ * statuses and calls.
  */
 
-export * from './blobs';
 export * from './calls';
 export * from './channels';
 export * from './conversations';
 export * from './deliveries';
 export * from './deviceDirectory';
 export * from './events';
-export * from './history';
 export * from './instances';
 export * from './moderation';
 export * from './pendingChats';

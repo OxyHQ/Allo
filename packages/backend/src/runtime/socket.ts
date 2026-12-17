@@ -178,9 +178,6 @@ export function createSocketServer(server: http.Server, deps: SocketServerDeps):
     keyPackagesLow(instanceId, event) {
       delivery.enqueue('keypackages.low', event, [instanceRoom(instanceId)]);
     },
-    historyOffer(instanceId, event) {
-      delivery.enqueue('history.offer', event, [instanceRoom(instanceId)]);
-    },
     statusPosted(instanceId, event) {
       delivery.enqueue('status.posted', event, [instanceRoom(instanceId)]);
     },

@@ -59,7 +59,7 @@ is no primary phone. Fields:
 | `platform` | `ios`, `android`, `web`, `desktop` or `node` |
 | `displayName` | Human label for the devices screen |
 | `signingPublicKey` | Raw Ed25519 public key; the private half never leaves the instance |
-| `transferPublicKey` | Raw X25519 public key a donor instance seals an archive key to; the private half never leaves the instance. `null` on an instance registered before the field existed until it publishes one |
+| `transferPublicKey` | Raw X25519 public key what is for this device alone is sealed to (history from the account's other devices, a status key); the private half never leaves the instance. `null` on an instance registered before the field existed until it publishes one |
 | `status` | `pending`, `active` or `revoked` |
 | `enrollmentChallenge` | One-time challenge while pending; cleared on resolution |
 | `approvedByInstanceId`, `approvalSignature` | The credential: which active instance approved this one and its signature; null for the bootstrap instance |
@@ -83,7 +83,7 @@ Issue section 8 steps, mapped to the API (details in `api-v1.md`):
 | 4. Another authorised instance approves | An active instance signs the challenge, new id and new public key and calls `POST /v1/instances/:id/approve`; any active instance may approve, no specific device is required |
 | 5. Allo records the public credential | The approver id and approval signature are stored on the instance and served to other accounts |
 | 6. Authorised conversations incorporate the new instance | The new instance joins each of the account's conversations by itself: it fetches the GroupInfo the last committer stored and posts an MLS external commit, which every member admits only after verifying its credential against the account's approval chain; nobody else has to be online. Where no GroupInfo is stored (a conversation last committed before the field existed) the account's lowest-id active leaf claims a key package and commits an Add, and the new instance joins from the welcome |
-| 7. What history it can recover is decided separately | See section 7: an E2EE offer from a verified instance of the same account, or the account's encrypted backup with its recovery phrase; never the live group state |
+| 7. What history it can recover is decided separately | See section 7: the engine's in-group sync from the account's other devices; never the live group state |
 
 Bootstrap: an account with zero active instances gets an active instance on
 registration (trust on first use). Its weakness is in
@@ -124,9 +124,11 @@ Three separate concerns (issue section 9):
    manifest. Or from the account's encrypted **backup**, unlocked by a
    12-word recovery phrase the user holds; a wrong phrase is refused before
    anything is downloaded, and the backup's signature is verified against the
-   instance that wrote it. Built in Phase 3: `client.history` and
+   instance that wrote it. Built in Phase 3 (`client.history` and
    `client.backup` in `@allo/core`, `history_offers` and `account_backups` on
-   the server; `crypto.md` sections 12 to 15.
+   the server) and deleted on 2026-12-17 with the legacy client: a new
+   device's history is now the engine's in-group sync (ADR 0003 §4, #465),
+   which sends it from the account's other devices inside the groups.
 
 Live cryptographic state is never cloned from one installation to another. A
 new installation is a new instance, and the archive carries nothing from the
@@ -156,14 +158,16 @@ view.
 Issue section 16. Every native attachment is encrypted before upload with a
 random per-file key and authenticated integrity; thumbnails are encrypted the
 same way; filenames, sizes, mime types and captions travel inside the E2EE
-message; object storage sees ciphertext only; URLs carry no key; orphaned
-blobs are garbage collected; sizes are capped.
+message; object storage sees ciphertext only; URLs carry no key; sizes are
+capped. The storage is Oxy files (ADR 0005), for a chat's attachments and a
+status's media alike; Allo's own blob store, and its collector, were deleted
+on 2026-12-17.
 
-Status: built in this change for upload, download, per-file keys, GC and
-size limits; encrypted thumbnail upload built in Phase 3 (the envelope and
-the receiver came with this change, the sender with Phase 3). Resumable
-uploads and downloads and quotas are designed, not built. A private Oxy Cloud URL is not E2EE on its own and is not
-used for chat media.
+Status: built by ADR 0005 (the engine seals each file a chunk at a time
+under its own key, the ciphertext is a private, `encrypted` Oxy file of the
+sender's, and the key and an inline thumbnail travel in the MLS message).
+Resumable uploads and downloads are designed, not built. A private Oxy file is
+not E2EE on its own; the device's seal is what makes it so.
 
 ## 10. Push rules
 

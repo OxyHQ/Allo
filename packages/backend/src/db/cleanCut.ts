@@ -32,7 +32,11 @@ import { openDatabase } from './index';
 /** The migration that deletes the old system's rows. */
 export const CLEAN_CUT_TAG = '0016_switch_clean_cut';
 
-/** What `0016_switch_clean_cut` empties, in its order. */
+/**
+ * What `0016_switch_clean_cut` empties, in its order, of the tables that still exist. It also emptied
+ * `history_offers`, `account_backups`, `blob_bytes` and `blobs`, which `0026_retire_blobs_backups_history_offers`
+ * dropped with the routes that used them.
+ */
 export const CLEAN_CUT_TABLES = [
   'instance_deliveries',
   'conversation_events',
@@ -42,16 +46,12 @@ export const CLEAN_CUT_TABLES = [
   'managed_teams',
   'conversations',
   'key_packages',
-  'history_offers',
-  'account_backups',
   'client_instances',
   'status_views',
   'status_keys',
   'statuses',
   'call_participants',
   'calls',
-  'blob_bytes',
-  'blobs',
   'device_directory_updates',
   'kt_epochs',
 ] as const;

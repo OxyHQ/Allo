@@ -84,36 +84,6 @@ describe('live supervised messaging authority through the real SDK and database'
         .events.length,
     ).toBeGreaterThanOrEqual(4);
   });
-  it('refuses opaque archives and revokes associated attachments with their author', async () => {
-    const { a, b, conversationId } = await dmBetween(h.app);
-    const blob = (await b.uploadBlob(Buffer.from('opaque-media'))).body.blobId;
-    safetyFixture.supervised.add(a.accountId);
-    safetyFixture.contacts.add(safetyFixture.pair(a.accountId, b.accountId));
-    expect((await a.signed('get', `/v1/blobs/${blob}`)).status).toBe(403);
-    expect((await a.signed('get', '/v1/accounts/me/backup')).status).toBe(403);
-    expect((await a.signed('get', '/v1/instances/me/history-offers')).status).toBe(403);
-    for (const path of ['/v1/accounts/me/BACKUP', '/v1/instances/me/HISTORY-OFFERS']) {
-      expect((await a.signed('get', path)).status).toBe(403);
-      expect((await b.signed('get', path)).status).toBe(200);
-    }
-    expect(
-      (await a.signed('post', '/v1/instances/me/HISTORY-OFFERS/unknown/CONSUME', {})).status,
-    ).toBe(403);
-    expect((await a.signed('post', `/v1/instances/${b.id}/HISTORY-OFFERS`, {})).status).toBe(403);
-    expect((await a.signed('put', '/v1/accounts/me/BACKUP', {})).status).toBe(403);
-    expect((await a.signed('delete', '/v1/accounts/me/BACKUP')).status).toBe(403);
-    expect(
-      (
-        await b.signed('post', `/v1/conversations/${conversationId}/events`, {
-          ...message(),
-          blobIds: [blob],
-        })
-      ).status,
-    ).toBe(200);
-    expect((await a.signed('get', `/v1/blobs/${blob}`)).status).toBe(200);
-    safetyFixture.blocked.add(safetyFixture.pair(a.accountId, b.accountId));
-    expect((await a.signed('get', `/v1/blobs/${blob}`)).status).toBe(403);
-  });
   it('rechecks durable delivery authors and preserves pending rows during authority outages', async () => {
     const { a, b, conversationId } = await dmBetween(h.app);
     await b.signed('post', `/v1/conversations/${conversationId}/events`, message());

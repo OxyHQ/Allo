@@ -142,6 +142,14 @@ device's, and the screen says so rather than implying a remote delete.
 **View receipts are their own setting**, not a rider on read receipts, and they
 are coalesced and jittered for the reason in decision 3.
 
+**Amended 2026-12-17 (PR_REF): a status's media is an Oxy file.** The status
+body stays inline (`statuses.payload`), and a photo or video it shows is sealed
+on the device and uploaded to the poster's Oxy files exactly as a chat
+attachment is (ADR 0005); the envelope names the file. Allo's blob store, the
+"ordinary blob" above, is deleted, and so is the archive key: the transfer key
+now receives the history a device's own account sends it (ADR 0003 §4) and a
+status key.
+
 ## Decision 3: presence is a subscription, and it is reciprocal
 
 Signal and iMessage expose no online indicator at all, and the published abuse

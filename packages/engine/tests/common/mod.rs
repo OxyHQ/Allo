@@ -144,7 +144,7 @@ pub fn claim(d: &mut Device) -> Value {
 pub fn event(kind: &str, sender: &Device, payload: &Value) -> Value {
     json!({
         "id": "e", "conversationId": "c", "seq": 1, "kind": kind, "epoch": 0,
-        "senderAccountId": sender.account, "senderInstanceId": sender.id, "payload": payload, "blobIds": [],
+        "senderAccountId": sender.account, "senderInstanceId": sender.id, "payload": payload,
         "createdAt": "2026-12-11T00:00:00.000Z",
     })
 }

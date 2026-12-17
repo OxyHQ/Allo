@@ -152,9 +152,9 @@ describe('transfer keys', () => {
 });
 
 describe('plaintext', () => {
-  it('no event payload or blob on the server contains the text of any message sent above', async () => {
+  it('no event payload on the server contains the text of any message sent above', async () => {
     expect(h.sent.length).toBeGreaterThanOrEqual(5);
-    const material = [...(await h.allPayloads()), ...(await h.allBlobBytes())];
+    const material = await h.allPayloads();
     expect(material.length).toBeGreaterThan(h.sent.length);
     for (const text of h.sent) {
       const needle = Buffer.from(text, 'utf8');

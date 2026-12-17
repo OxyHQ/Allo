@@ -4,7 +4,6 @@ import {
   CLIENT_TO_SERVER_EVENTS,
   decodeCursor,
   encodeCursor,
-  historyOfferEventSchema,
   INITIAL_CURSOR,
   instanceRevokedEventSchema,
   keyPackagesLowEventSchema,
@@ -62,7 +61,6 @@ describe('sync response / query / ack', () => {
       senderAccountId: OBJECT_ID,
       senderInstanceId: UUID_V7,
       payload: B64,
-      blobIds: [],
       createdAt: ISO,
     },
   };
@@ -109,7 +107,6 @@ describe('socket events', () => {
         'call.updated',
         'channel.post',
         'device.added',
-        'history.offer',
         'instance.revoked',
         'keypackages.low',
         'kt.epoch',
@@ -153,9 +150,6 @@ describe('socket events', () => {
     expect(presenceEventSchema.safeParse({ accountId: OBJECT_ID, online: false }).success).toBe(
       false,
     );
-    expect(historyOfferEventSchema.safeParse({ offerId: UUID_V7 }).success).toBe(true);
-    expect(historyOfferEventSchema.safeParse({ offerId: 7 }).success).toBe(false);
-    expect(historyOfferEventSchema.safeParse({}).success).toBe(false);
   });
   it('the handler map types line up with the schemas', () => {
     const handlers: ServerToClientEvents = {
@@ -168,7 +162,6 @@ describe('socket events', () => {
       'keypackages.low': (p) => void p.available.toFixed(),
       typing: (p) => void p.ciphertext,
       presence: (p) => void p.online,
-      'history.offer': (p) => void p.offerId,
       'status.posted': (p) => void p.statusId,
       'call.incoming': (p) => void p.callId,
       'call.updated': (p) => void p.state,

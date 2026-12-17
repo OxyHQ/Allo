@@ -19,16 +19,7 @@ import {
   platformSchema,
   sha256HexSchema,
 } from '../common';
-import {
-  B64,
-  BLOB_HEX_ID,
-  CHALLENGE,
-  ISO,
-  OBJECT_ID,
-  PUBKEY,
-  SIGNATURE,
-  UUID_V7,
-} from './fixtures';
+import { B64, HEX64_ID, CHALLENGE, ISO, OBJECT_ID, PUBKEY, SIGNATURE, UUID_V7 } from './fixtures';
 
 describe('base64Schema', () => {
   it('accepts padded standard base64', () => {
@@ -57,8 +48,8 @@ describe('base64UrlSchema', () => {
 });
 
 describe('idSchema', () => {
-  it('accepts a uuid v7, an ObjectId and a 64-hex blob id alike', () => {
-    for (const id of [UUID_V7, OBJECT_ID, BLOB_HEX_ID, 'abcdefgh']) {
+  it('accepts a uuid v7, an ObjectId and a 64-hex id alike', () => {
+    for (const id of [UUID_V7, OBJECT_ID, HEX64_ID, 'abcdefgh']) {
       expect(idSchema.safeParse(id).success, id).toBe(true);
     }
   });
@@ -151,13 +142,13 @@ describe('errorResponseSchema', () => {
       false,
     );
   });
-  it('the closed set has twenty codes and epoch_conflict details carry the epoch', () => {
-    expect(ALLO_ERROR_CODES).toHaveLength(20);
+  it('the closed set has eighteen codes and epoch_conflict details carry the epoch', () => {
+    expect(ALLO_ERROR_CODES).toHaveLength(18);
     expect(alloErrorCodeSchema.safeParse('not_accepted').success).toBe(true);
     expect(alloErrorCodeSchema.safeParse('epoch_conflict').success).toBe(true);
     expect(alloErrorCodeSchema.safeParse('group_info_missing').success).toBe(true);
-    expect(alloErrorCodeSchema.safeParse('transfer_key_missing').success).toBe(true);
-    expect(alloErrorCodeSchema.safeParse('backup_not_found').success).toBe(true);
+    expect(alloErrorCodeSchema.safeParse('transfer_key_missing').success).toBe(false);
+    expect(alloErrorCodeSchema.safeParse('backup_not_found').success).toBe(false);
     expect(alloErrorCodeSchema.safeParse('teapot').success).toBe(false);
     expect(epochConflictDetailsSchema.safeParse({ currentEpoch: 7 }).success).toBe(true);
     expect(epochConflictDetailsSchema.safeParse({ currentEpoch: '7' }).success).toBe(false);

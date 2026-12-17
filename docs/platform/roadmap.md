@@ -64,6 +64,12 @@ acceptance table below).
 
 ### Phase 3: History, media, recovery
 
+> **2026-12-17: deleted.** Allo's blob store (`/v1/blobs`, `blobs`, `blob_bytes`, the `blobIds` of events and
+> statuses), history offers (`history_offers`) and the account backup (`account_backups`) delivered below went with their
+> routes and tables (migration `0026_retire_blobs_backups_history_offers`, PR_REF) after 14 days without a call. A file
+> in a chat or a status is an Oxy file of the sender's, sealed on the device (ADR 0005); a new device's history is the
+> engine's in-group sync (ADR 0003 §4, #465).
+
 Delivered by this change: encrypted media (per-file keys, the encrypted
 thumbnail envelope and its receiver, blob upload and download, GC, size
 limit); minimal push through FCM and APNs; revocation with the Remove commit
@@ -109,7 +115,7 @@ phrase unlocks history only, so trust on first use still bootstraps an
 account with no active instance); restore from an instance awaiting approval
 (restore needs an active instance); a second automatic offer after one
 expires or is refused (`offerTo` by hand); resumable uploads and quotas;
-client-generated push previews; an S3 blob store. A device that lost its
+client-generated push previews. A device that lost its
 group state AND its signing key is a new instance, not a recovery.
 
 ### Phase 4: Mention
@@ -149,7 +155,7 @@ issue #139 (the named tests are the evidence).
 | Test | Status |
 |---|---|
 | Backend DB contains no plaintext for new chats | met, test exists: `integration/coreClient.realdb.test.ts` searches every `conversation_events.payload` for every message text sent |
-| Blobs contain no plaintext media | met, test exists: the same suite uploads a file through the SDK and searches every blob for a window of its bytes |
+| Attachments leave no plaintext media on Allo | met, test exists: the same suite seals a file with the engine, keeps the ciphertext outside Allo (Oxy files' stand-in), and searches every payload for a window of its bytes |
 | Logs and push contain no content | met by design, partly tested: the log sanitiser and the route-template-only request log are unit tested; push carries only `{ conversationId, eventId }` with a fixed body (`deliveryWorker` tests); no test reads production logs |
 | A stolen Oxy token cannot decrypt history | met by design: keys never leave the instance; instance-signed requests keep a bare token from acting as an instance (`instanceAuth` tests) |
 | The server cannot silently add a reader | met, test exists: `@allo/core` verifies every approval chain before claiming a key package; e2e (i) plants server-side instances with forged or absent signatures and they are never added |
@@ -162,7 +168,7 @@ issue #139 (the named tests are the evidence).
 | Three installations send and receive with the first switched off | met, test exists: core e2e (b, c) and the backend integration suite run three instances across two accounts with one offline |
 | Messages sent from one device appear on the user's other devices | met, test exists: core e2e (b) and the integration suite (Bob desktop receives what Bob iOS sends) |
 | Revoking an installation cuts future access | met, test exists: core e2e (d) and the integration suite (no delivery row, sockets cut, cannot decrypt) |
-| A new installation recovers only the permitted history | met, test exists: core `phase3.test.ts` (t1) has a newly approved device receive the whole timeline from the elector and open a media file and its thumbnail while the server saw ciphertext only, (t2) refuses a forged manifest signature and a donor that is not a verified same-account instance before any download, and (b1) has a fresh install with wiped storage and new keys restore from the phrase while a wrong phrase is refused before any download; the backend suites `platform/history.realdb.test.ts` and `platform/backups.realdb.test.ts` cover the server rules and chunk retention, and the integration suite `phase3.realdb.test.ts` (in this change) runs the SDK against Postgres. A pending-approval instance recovers nothing until approved; losing every device and the phrase loses history |
+| A new installation recovers only the permitted history | met, test exists: core `phase3.test.ts` (t1) has a newly approved device receive the whole timeline from the elector and open a media file and its thumbnail while the server saw ciphertext only, (t2) refuses a forged manifest signature and a donor that is not a verified same-account instance before any download, and (b1) has a fresh install with wiped storage and new keys restore from the phrase while a wrong phrase is refused before any download; the backend suites that covered the server rules and chunk retention went with the routes (2026-12-17), and the integration suite `phase3.realdb.test.ts` (in this change) runs the SDK against Postgres. A pending-approval instance recovers nothing until approved; losing every device and the phrase loses history |
 | Desktop is first class without a primary phone | met by design and by test: any active instance approves, adds and revokes; the integration suite has Bob desktop approve-free after enrollment and revoke Bob iOS |
 | A new device joins a conversation with no other device online | met, test exists: core `join.test.ts` (j1) has a not-yet-installed Bob join Alice's DM with Alice off and Alice process the commit on restart, (j2) has Bob's second device join with Bob's first and Alice both off, (j4) refuses a forged joiner on every member with the state untouched, (j5) races two joiners at one epoch; backend `platform/groupInfo.realdb.test.ts` covers the server rules and `reach.realdb.test.ts` accepts a self-join; the app's `__tests__/allo/joinNotice.test.tsx` draws "Joining the conversation…" then the messages over a real client |
 | A device that lost its group state recovers without another device | met, test exists: core `join.test.ts` (j3, j3b): the state wiped or undecodable, one resync commit by the same instance, members unchanged, traffic resumes; the old copy of a resynced state can neither send nor read (gap 7.1) |

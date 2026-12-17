@@ -112,17 +112,19 @@ message.
 its posts and allo.you serves them. A private channel is an MLS group (`AlloChat.createChannel`, `joinChannel`) whose
 admins publish and whose followers can only react; the engine refuses a follower's post.
 
-**Do not build UI for what is not built.** History on a new device (ADR 0003 §4), the optional backup (§4.3), secret
-chats (§6), group chats in AlloSDK, the calls and status clients, push previews and the iOS app are planned, not built.
-A screen for any of them waits for the code under it. Why: a page that promises something the device does not do
-misleads the person who trusts it.
+**Do not build UI for what is not built.** The optional backup (ADR 0003 §4.3), secret chats (§6), group chats in
+AlloSDK, the calls and status clients, push previews and the iOS app are planned, not built. A screen for any of them
+waits for the code under it. Why: a page that promises something the device does not do misleads the person who trusts
+it.
 
-**What the retired app left on the backend is not how Allo works.** The legacy TypeScript stack (`@allo/core` on
-`ts-mls`, `@allo/react`) and its enrollment routes (`/v1/instances`: register, approve, reject, pending) are deleted.
-History offers (`/v1/instances/me/history-offers`), the account backup (`/v1/accounts/me/backup`), `/v1/blobs`, their
-tables (`history_offers`, `account_backups`) and the enrollment columns of `client_instances` remain only until the
-engine's history sync (ADR 0003 §4) decides what replaces them. Never build on them, and never describe them as how Allo
-works. The backend's integration suites drive it with the real engine (`packages/backend/src/__tests__/integration/`,
+**What the retired app left on the backend is gone.** The legacy TypeScript stack (`@allo/core` on `ts-mls`,
+`@allo/react`) and its enrollment routes (`/v1/instances`) went in #475; the blob store (`/v1/blobs`, `blobs`,
+`blob_bytes`, the `blobIds` of events and statuses), the account backup (`/v1/accounts/me/backup`) and history offers
+(`/v1/instances/…/history-offers`) went with their tables in `0026_retire_blobs_backups_history_offers`, after 14 days of
+production logs showed no caller. A new device's history is the engine's in-group sync (ADR 0003 §4, #465), and every
+file a chat or a status carries is an Oxy file of the sender's, sealed on the device (ADR 0005): Allo keeps no store of
+its own, so never bring one back. Only the enrollment columns of `client_instances` remain, for rows from before the
+switch. The backend's integration suites drive it with the real engine (`packages/backend/src/__tests__/integration/`,
 `AlloChat`'s flows), never with a second client.
 
 **A web device is only as safe as its page.** On the web the vault's wrapping key is a non-extractable `CryptoKey`, so a

@@ -6,9 +6,6 @@
  * Oxy-only routes (register a device, list or remove the account's devices, Key
  * Transparency) sit in the same router as the signed ones and the reader sees the
  * auth of every route beside its handler.
- *
- * `POST /v1/blobs` is NOT here: its body is raw bytes and it must be mounted
- * ahead of the JSON parser, so `app.ts` mounts it itself.
  */
 
 import { createManagedTeamRoutes } from './managedTeams';
@@ -22,9 +19,6 @@ import { createKeyPackageRoutes } from './keyPackages';
 import { createConversationRoutes } from './conversations';
 import { createEventRoutes } from './events';
 import { createSyncRoutes } from './sync';
-import { createBlobReadRoutes } from './blobs';
-import { createHistoryRoutes } from './history';
-import { createBackupRoutes } from './backups';
 import { createPresenceRoutes } from './presence';
 import { createStatusRoutes } from './statuses';
 import { createCallRoutes } from './calls';
@@ -75,9 +69,6 @@ export function createV1Router(deps: V1RouterDeps): Router {
   router.use(createConversationRoutes(deps));
   router.use(createEventRoutes(deps));
   router.use(createSyncRoutes(deps));
-  router.use(createBlobReadRoutes(deps));
-  router.use(createHistoryRoutes(deps));
-  router.use(createBackupRoutes(deps));
   router.use(createPresenceRoutes(deps));
   router.use(createStatusRoutes(deps));
   router.use(createCallRoutes(deps));

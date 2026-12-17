@@ -7,7 +7,6 @@ import { z } from 'zod';
 import {
   accountIdSchema,
   base64Schema,
-  blobIdSchema,
   conversationIdSchema,
   eventIdSchema,
   idempotencyKeySchema,
@@ -39,8 +38,6 @@ export const senderAccountIdSchema = z.union([accountIdSchema, z.literal(SERVER_
 export const MAX_EVENT_PAYLOAD_BASE64_LENGTH = 1024 * 1024;
 export const eventPayloadSchema = base64Schema(MAX_EVENT_PAYLOAD_BASE64_LENGTH);
 
-export const MAX_BLOB_REFS_PER_EVENT = 16;
-
 /** The JSON inside a `control` event's payload (base64 of the UTF-8 JSON). */
 export const controlEventSchema = z.discriminatedUnion('t', [
   z.object({
@@ -71,8 +68,6 @@ export const conversationEventSchema = z.object({
   senderInstanceId: instanceIdSchema.nullable(),
   /** base64: MLS ciphertext, or the UTF-8 JSON of a {@link ControlEvent}. */
   payload: eventPayloadSchema,
-  /** Blobs the sender declared, so the collector keeps them. Never interpreted. */
-  blobIds: z.array(blobIdSchema).max(MAX_BLOB_REFS_PER_EVENT),
   createdAt: isoDateSchema,
 });
 export type ConversationEvent = z.infer<typeof conversationEventSchema>;
@@ -208,7 +203,6 @@ export const submitEventRequestSchema = z
     payload: eventPayloadSchema,
     /** Required for `mls_commit`, forbidden otherwise. */
     commit: commitInfoSchema.optional(),
-    blobIds: z.array(blobIdSchema).max(MAX_BLOB_REFS_PER_EVENT).optional(),
     /**
      * An `app_message` for one device of the sender's own account only (history for a new device, ADR 0003, 4): the
      * server delivers it to that instance alone, which must hold an active leaf. Forbidden on every other kind.

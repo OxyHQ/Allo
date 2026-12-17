@@ -167,7 +167,7 @@ function sanitizeLogString(value: string, preserveBareIdentifier = false): strin
       return isIP(unwrapped) === 6 ? REDACTED : candidate;
     })
     .replace(
-      /\b((?:user|account|instance|conversation|event|blob|report|oxy)[A-Za-z]*(?:Id|Ids)|handle|username|email|token|signature)\s*[=:]\s*[^\s,;)\]]+/gi,
+      /\b((?:user|account|instance|conversation|event|report|oxy)[A-Za-z]*(?:Id|Ids)|handle|username|email|token|signature)\s*[=:]\s*[^\s,;)\]]+/gi,
       `$1=${REDACTED}`,
     );
   const identifiersRedacted = preserveBareIdentifier

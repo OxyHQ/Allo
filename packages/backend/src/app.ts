@@ -14,7 +14,6 @@
  *   4. `/health/live`, `/health/ready`, `/api/health` (alias of ready)
  *   5. RAW-BODY routes, ahead of the JSON parser:
  *        `/webhooks` (CrowdSource verifies the bytes that arrived)
- *        `POST /v1/blobs` (octet-stream, size-capped, signature over the bytes)
  *   6. `express.json({ verify })` capturing `req.rawBody` for the signature
  *   7. no-store headers
  *   8. per-user rate limit
@@ -39,7 +38,6 @@ import { ZodError } from 'zod';
 import { errorResponseSchema, type AlloErrorCode } from '@allo/shared-types';
 import { requestObservability } from './middleware/requestObservability';
 import { getRuntimeHealthState } from './runtime/health';
-import { createBlobBodyParser, createBlobUploadHandler } from './routes/v1/blobs';
 import { createTeamAccessRoutes } from './routes/v1/managedTeams';
 import { createV1Router, type WriteLimits } from './routes/v1';
 import { sessionOnly } from './middleware/firstPartyDelegation';
@@ -73,7 +71,7 @@ export const APP_ORIGINS: string[] = deviceWebOrigins();
 /**
  * The request headers a browser page may send cross-origin: Oxy's common set (`createOxyCors`' default, restated
  * because naming any header replaces it), and what a device sends Allo: Oxy's app assertion on `POST /v1/devices`
- * and the instance-signed headers on every signed call (`docs/platform/api-v1.md`), the blob's hash on an upload.
+ * and the instance-signed headers on every signed call (`docs/platform/api-v1.md`).
  * A header missing here fails the preflight, and the call never leaves the browser.
  */
 export const APP_CORS_HEADERS = [
@@ -88,7 +86,6 @@ export const APP_CORS_HEADERS = [
   'X-Allo-Instance',
   'X-Allo-Signature',
   'X-Allo-Timestamp',
-  'X-Allo-Blob-Sha',
 ];
 
 /** JSON bodies: an event payload is up to 1 MiB of base64 and a create may carry two. */
@@ -130,7 +127,6 @@ export interface CreateAppDependencies {
   };
   /** `select 1` against the pool; false when it cannot be reached. */
   checkPostgres: () => Promise<boolean>;
-  blobMaxBytes: number;
   /** Per-account bounds on registering a device and opening a pending chat (`routes/v1/index.ts`). */
   writeLimits: WriteLimits;
   /** `POST /v1/devices`'s assertion check and Oxy registry lookups; Oxy's JWKS and registry when absent. */
@@ -242,15 +238,6 @@ export function createApp(deps: CreateAppDependencies): Express {
 
   // Raw-body routes, BEFORE the JSON parser.
   app.use('/webhooks', deps.webhooks);
-  app.post(
-    '/v1/blobs',
-    deps.rateLimit,
-    ...(deps.v1Auth ?? [deps.auth]),
-    sessionOnly,
-    createBlobBodyParser(deps.blobMaxBytes),
-    deps.instanceAuth,
-    createBlobUploadHandler({ maxBytes: deps.blobMaxBytes }),
-  );
 
   app.use(
     express.json({

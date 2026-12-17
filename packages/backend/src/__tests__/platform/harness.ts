@@ -16,7 +16,6 @@ import request, { type Test } from 'supertest';
 import type { ZodType } from 'zod';
 import {
   APP_ASSERTION_HEADER,
-  BLOB_SHA256_HEADER,
   INSTANCE_HEADER,
   SIGNATURE_HEADER,
   TIMESTAMP_HEADER,
@@ -68,7 +67,6 @@ export interface RecordedRealtime extends Realtime {
   pendingReadies: { accountIds: string[]; recipient: string }[];
   channelPosts: { accountIds: string[]; channelId: string; postId: string }[];
   low: { instanceId: string; available: number }[];
-  historyOffers: { instanceId: string; offerId: string }[];
   statusPosts: { instanceId: string; statusId: string }[];
   callRings: { instanceId: string; callId: string }[];
   callUpdates: { instanceId: string; callId: string; state: string; endReason: string | null }[];
@@ -88,7 +86,6 @@ export function recordedRealtime(): RecordedRealtime {
     pendingReadies: [],
     channelPosts: [],
     low: [],
-    historyOffers: [],
     statusPosts: [],
     callRings: [],
     callUpdates: [],
@@ -134,9 +131,6 @@ export function recordedRealtime(): RecordedRealtime {
         endReason: event.endReason,
       });
     },
-    historyOffer(instanceId, event) {
-      r.historyOffers.push({ instanceId, offerId: event.offerId });
-    },
     typing(instanceIds, event) {
       r.typings.push({ instanceIds: [...instanceIds], conversationId: event.conversationId });
     },
@@ -154,7 +148,6 @@ export function recordedRealtime(): RecordedRealtime {
       r.channelPosts = [];
       r.revoked = [];
       r.low = [];
-      r.historyOffers = [];
       r.statusPosts = [];
       r.callRings = [];
       r.callUpdates = [];
@@ -173,8 +166,6 @@ export interface PlatformHarness {
   handle: TestDatabaseHandle;
   drop(): Promise<void>;
 }
-
-export const TEST_BLOB_MAX_BYTES = 64 * 1024;
 
 /** The first-party application every test device registers as (`POST /v1/devices`), by the harness's own assertion. */
 export const HARNESS_APP = 'app-harness';
@@ -222,7 +213,6 @@ export async function createPlatformHarness(
     webhooks: express.Router(),
     api: { profile: express.Router(), reports: express.Router() },
     checkPostgres: checkPostgresHealth,
-    blobMaxBytes: TEST_BLOB_MAX_BYTES,
     ...overrides,
     devices: harnessDevices(overrides.devices),
   });
@@ -357,16 +347,6 @@ export class TestInstance<R = RegisterDeviceResponse> {
   /** `DELETE /v1/devices/:id` with the account's Oxy session (Settings → Devices): the device is revoked. */
   remove(): Test {
     return request(this.app).delete(`/v1/devices/${this.id}`).set(USER_HEADER, this.accountId);
-  }
-
-  /** A signed blob upload. */
-  uploadBlob(bytes: Buffer, declaredSha256 = sha256Hex(bytes)): Test {
-    return request(this.app)
-      .post('/v1/blobs')
-      .set(this.headers('POST', '/v1/blobs', bytes))
-      .set(BLOB_SHA256_HEADER, declaredSha256)
-      .set('content-type', 'application/octet-stream')
-      .send(bytes);
   }
 
   /**
