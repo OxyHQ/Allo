@@ -1,8 +1,54 @@
-// Android and iOS: the engine's native library through the native module `AlloEngine`.
+// Android and iOS: the engine's native library through the native module `AlloEngine`. The storage key is read from the vault
+// here (the app's process is the engine's), and handed to the engine with the request that takes it.
 
 import AlloEngine
 
 func transportCreate() async throws -> Int { try await engineCreate() }
 func transportFromState(_ state: String) async throws -> Int { try await engineFromState(state) }
 func transportHandle(_ handle: Int, _ request: String) async throws -> String { try await engineHandle(handle, request) }
+
+/// The bytes at `key` of the vault `vault` after `SecretVault`'s code: `[0, bytes…]` there, `[1]` absent, `[2]` unavailable,
+/// `[3]` unreadable, `[4]` failed.
+func vaultRead(_ vault: String, _ key: String) async -> [Int] {
+  do {
+    guard let bytes = try await SecretVault(name: vault).get(key) else {
+      return [1]
+    }
+    return [0] + bytes
+  } catch SecretVaultError.unavailable {
+    return [2]
+  } catch SecretVaultError.unreadable {
+    return [3]
+  } catch {
+    return [4]
+  }
+}
+
+func transportHandleKeyed(_ handle: Int, _ request: String, vault: String, key: String) async throws -> String {
+  let read = await vaultRead(vault, key)
+  let code = read.first ?? 4
+  if code != 0 {
+    let named = code == 1 ? "no_storage_key" : "vault_\(code)"
+    return JSON.stringify(jsonObject(["error": jsonObject(["code": String.encode(named)])]))
+  }
+  var fields = JSON.parse(request).object ?? [:]
+  fields["storageKey"] = String.encode(mlsStandardBase64(base64URLEncoded(read.dropFirst())))
+  return try await engineHandle(handle, JSON.stringify(jsonObject(fields)))
+}
+
+func transportStorageKey(vault: String, key: String) async throws -> Int {
+  (await vaultRead(vault, key)).first ?? 4
+}
+
+func transportMakeStorageKey(vault: String, key: String) async throws -> Int {
+  do {
+    try await SecretVault(name: vault).put(SecureRandom.bytes(32), for: key, policy: .thisDeviceOnly)
+    return 0
+  } catch SecretVaultError.unavailable {
+    return 2
+  } catch {
+    return 4
+  }
+}
+
 func transportFree(_ handle: Int) async throws -> Bool { try await engineFree(handle) }

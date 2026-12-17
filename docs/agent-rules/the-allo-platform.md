@@ -126,7 +126,8 @@ works. The backend's integration suites drive it with the real engine (`packages
 `AlloChat`'s flows), never with a second client.
 
 **A web device is only as safe as its page.** On the web the vault's wrapping key is a non-extractable `CryptoKey`, so a
-script cannot export the keys, but a script running in the origin can use them while it runs and read what the page
-shows. Every page of an origin that runs the engine needs a strict Content Security Policy (`script-src` with
+script cannot export the keys, and the engine runs in a worker of its own (`AlloEngineWeb`, Bloom's `@worker extern module`)
+that makes and reads the storage key there: never pass a storage key from the page, the worker refuses it. But a script
+running in the origin can still use the keys while it runs and read what the page shows. Every page of an origin that runs the engine needs a strict Content Security Policy (`script-src` with
 `'wasm-unsafe-eval'` for the engine and no `'unsafe-inline'`, `'unsafe-eval'` or third-party script) and Trusted Types
 (ADR 0003 §5.3). Allo's `bloom.json` declares no such policy for allo.you yet.

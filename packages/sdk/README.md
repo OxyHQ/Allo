@@ -39,7 +39,8 @@ The rules it keeps:
    - `AlloSendSheet`: "Send to" in a share sheet. It always sends directly from the app, Allo installed or not.
 5. **Loaded only when needed**: an app imports the chat screens only where the chats are shown, and the engine
    starts on the first `start()`, when the chats open or the share sheet sends. On the web its wasm (and its glue)
-   is a chunk of its own that loads only then, never with the app's first page; a web build of the host needs the
+   runs in a worker of its own whose script (`worker-<hash>.js`) loads only then, never with the app's first page and
+   never on its thread; a web build of the host needs the
    engine built first (`packages/engine/scripts/build-wasm.sh`), and its pages need `'wasm-unsafe-eval'` in
    `script-src`.
 

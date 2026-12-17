@@ -149,11 +149,12 @@ export interface DeviceOptions {
   replaces?: string;
 }
 
-/** A device's sealed state, what an app keeps between runs (`exportSealed` under its storage key). */
+/** A device's sealed state, what an app keeps between runs (`exportSealed` under the storage key its vault holds). */
 export interface SavedDevice {
   accountId: string;
   deviceId: string;
-  storageKey: string;
+  /** The device's vault (the process's memory), which holds its storage key. */
+  vault: string;
   sealed: string;
   options: DeviceOptions;
 }
@@ -182,7 +183,7 @@ export class TestDevice {
   private socket: Socket | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private stopped = false;
-  private storageKey = randomBytes(32).toString('base64');
+  private vault = `test.${randomBytes(12).toString('base64url')}`;
 
   private constructor(
     private readonly server: DeviceServer,
@@ -198,6 +199,7 @@ export class TestDevice {
     options: DeviceOptions = {},
   ): Promise<TestDevice> {
     const device = new TestDevice(server, await Engine.create(), accountId, options);
+    await Engine.makeStorageKey(device.vault);
     await device.useTestLog();
     await device.register();
     // As `boot` does: the key packages go up right after the registration, before the log publishes the device (its
@@ -215,9 +217,9 @@ export class TestDevice {
     options: DeviceOptions = saved.options,
   ): Promise<TestDevice> {
     const engine = await Engine.create();
-    await engine.call('restoreSealed', { storageKey: saved.storageKey, sealed: saved.sealed });
+    await engine.callKeyed('restoreSealed', { sealed: saved.sealed }, saved.vault);
     const device = new TestDevice(server, engine, saved.accountId, options);
-    device.storageKey = saved.storageKey;
+    device.vault = saved.vault;
     await device.useTestLog();
     const data = await engine.call<string>('appData');
     if (data) device.record = JSON.parse(data) as Record_;
@@ -293,8 +295,8 @@ export class TestDevice {
       return {
         accountId: this.accountId,
         deviceId: this.deviceId,
-        storageKey: this.storageKey,
-        sealed: await this.engine.call<string>('exportSealed', { storageKey: this.storageKey }),
+        vault: this.vault,
+        sealed: await this.engine.callKeyed<string>('exportSealed', {}, this.vault),
         options: this.options,
       };
     });

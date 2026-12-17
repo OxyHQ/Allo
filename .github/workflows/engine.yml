@@ -95,9 +95,10 @@ jobs:
         working-directory: Allo/packages/engine/probe
         run: |
           bloom build web
-          # The engine (its glue and its bytes) is a chunk of its own, never the entry's: it loads when the first engine is made.
-          grep -l -F '__wbg_alloengine_free' .bloom/dist/web/chunk-*.js
-          ! grep -q -F '__wbg_alloengine_free' .bloom/dist/web/entry.js
+          # The engine (its glue and its bytes) runs in a worker of its own (`@worker extern module`): its script holds it, no
+          # script of the page does, and it loads at the first engine call.
+          grep -l -F '__wbg_alloengine_free' .bloom/dist/web/worker-*.js
+          ! grep -l -F '__wbg_alloengine_free' .bloom/dist/web/entry.js .bloom/dist/web/chunk-*.js
           mkdir -p ../bloom/modules/AlloEngine/android/jniLibs/arm64-v8a
           printf 'probe' > ../bloom/modules/AlloEngine/android/jniLibs/arm64-v8a/liballo_engine.so
           bloom build android --generate

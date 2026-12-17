@@ -58,7 +58,10 @@ the group without it. The server stops delivering to the revoked device at once.
 **State on the device.** The engine's whole state (identity, groups, key packages), the verified device lists and the
 device's record of its chats (the last 200 messages of each conversation) are one blob sealed with AES-256-GCM under a
 random storage key (`exportSealed`). The blob and the key live in Bloom's `SecretVault`: the Keystore on Android, the
-Keychain on iOS, and on the web IndexedDB under a non-extractable WebCrypto key.
+Keychain on iOS, and on the web IndexedDB under a non-extractable WebCrypto key. On the web the engine runs in a worker of its
+own (Bloom's `@worker extern module`): the engine's memory is only the worker's, and the storage key is made there and read
+from the vault there, so neither ever reaches the page's thread. The worker refuses a request from the page that names a
+storage key, so the page cannot have the state sealed under a key it knows.
 
 **Attachments.** A photo, video or file is encoded at the person's upload quality, then sealed on the device in 1 MiB
 chunks under a fresh 32-byte key with AES-256-GCM (a STREAM construction: a chunk moved or a file cut short does not

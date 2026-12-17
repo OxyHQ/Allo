@@ -6,5 +6,8 @@ export {
   engineCreate,
   engineFromState,
   engineHandle,
+  engineHandleKeyed,
+  makeStorageKey,
+  useVault,
   engineFree,
 } from '../bloom/bindings/AlloEngineWeb/engine-web.ts';
