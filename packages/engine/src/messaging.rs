@@ -301,6 +301,180 @@ pub fn prepare_channel(
     }))
 }
 
+/// The verified key packages of `claimed` (`ClaimedKeyPackage[]`) for devices of `accounts`, never this device's own, each
+/// instance once: `(packages, addedLeaves, instance ids)`, and the instances `refused` (a package that does not name the
+/// instance it was claimed for, of another account, or not in its account's verified list with that key).
+#[allow(clippy::type_complexity)]
+fn verified_packages(
+    engine: &Engine,
+    claimed: &[Value],
+    accounts: &[String],
+) -> Result<(Vec<Vec<u8>>, Vec<Value>, Vec<String>, Vec<String>), EngineError> {
+    let me = engine.identity().ok_or(EngineError::NoIdentity)?;
+    let (mut add, mut added, mut recipients, mut refused) = (vec![], vec![], vec![], vec![]);
+    for item in claimed {
+        let instance = item
+            .get("instanceId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| bad("a claimed key package names its instanceId"))?;
+        let data = item
+            .get("data")
+            .and_then(Value::as_str)
+            .and_then(|d| B64.decode(d).ok())
+            .ok_or_else(|| bad("a claimed key package's data is base64"))?;
+        let leaf = engine.key_package_identity(&data).ok().filter(|leaf| {
+            leaf.instance_id == instance
+                && accounts.contains(&leaf.account_id)
+                && !is_me(leaf, &me)
+                && engine.directory.verifies(leaf)
+                && !recipients.contains(&leaf.instance_id)
+        });
+        let Some(leaf) = leaf else {
+            refused.push(instance.to_string());
+            continue;
+        };
+        added.push(json!({ "instanceId": leaf.instance_id, "accountId": leaf.account_id }));
+        recipients.push(leaf.instance_id);
+        add.push(data);
+    }
+    Ok((add, added, recipients, refused))
+}
+
+/// A group conversation (rule 8), ready to post (`POST /v1/conversations` with `kind: "group"`): a new group naming this
+/// device's account (its admin) and `accounts`, with a claimed key package of every verified device of them all but this
+/// one. As [`prepare_direct`], a package is added only when it names the instance it was claimed for, belongs to one of
+/// the group's accounts and is in that account's verified list; one that is not is `refused`, and an account none of
+/// whose devices could be added stays in the roster, its devices joining later by external commit. The first commit
+/// stays pending until the server answers.
+pub fn prepare_group(
+    engine: &mut Engine,
+    accounts: &[String],
+    claimed: &[Value],
+    conversation_key: Option<&str>,
+    commit_key: Option<&str>,
+) -> Result<Value, EngineError> {
+    let me = engine.identity().ok_or(EngineError::NoIdentity)?;
+    let mut all: Vec<String> = accounts.to_vec();
+    all.push(me.account_id.clone());
+    let roster = Roster::group(&all, std::slice::from_ref(&me.account_id))?;
+    let others: Vec<&String> = roster.accounts.iter().filter(|a| **a != me.account_id).collect();
+    if others.is_empty() {
+        return Err(bad("a group names another account"));
+    }
+    let (add, added, recipients, refused) = verified_packages(engine, claimed, &roster.accounts)?;
+    let group_id = engine.random(16)?;
+    engine.create_team(&group_id, &roster)?;
+    let mut request = json!({
+        "kind": "group",
+        "mlsGroupId": B64.encode(&group_id),
+        "memberAccountIds": others,
+        "idempotencyKey": idempotency_key(engine, conversation_key)?,
+    });
+    let mut group_info = Value::Null;
+    if add.is_empty() {
+        group_info = Value::String(B64.encode(engine.group_info(&group_id)?));
+    } else {
+        let out = engine.commit(&group_id, &add, &[])?;
+        let mut commit = json!({
+            "newEpoch": out.epoch + 1,
+            "kind": "member",
+            "addedLeaves": added,
+            "removedLeaves": [],
+            "groupInfo": B64.encode(&out.group_info),
+        });
+        if let Some(welcome) = &out.welcome {
+            commit["welcome"] = json!({ "payload": B64.encode(welcome), "recipients": recipients });
+        }
+        request["initialCommit"] = json!({
+            "idempotencyKey": idempotency_key(engine, commit_key)?,
+            "kind": "mls_commit",
+            "epoch": out.epoch,
+            "payload": B64.encode(&out.commit),
+            "commit": commit,
+        });
+    }
+    Ok(json!({
+        "groupId": B64.encode(&group_id),
+        "request": request,
+        "groupInfo": group_info,
+        "refused": refused,
+    }))
+}
+
+/// An admin's commit setting a group's accounts to `accounts` and, when given, its admins to `admins` (rule 8), ready to
+/// post (`POST /v1/conversations/:id/events`): a new account's verified devices in `claimed` are added, and an account
+/// left out loses every leaf in the same commit; its `addedAccountIds` and `removedAccountIds` name both, so the server
+/// changes the membership with it (a new account with no device yet included). Answers `{event, refused}`; the commit is
+/// pending until the server answers (`mergePending`, or `clearPending` on `epoch_conflict`).
+pub fn group_roster_commit(
+    engine: &mut Engine,
+    group_id: &[u8],
+    accounts: &[String],
+    admins: Option<&[String]>,
+    claimed: &[Value],
+    key: Option<&str>,
+) -> Result<Value, EngineError> {
+    let current = engine
+        .roster(group_id)?
+        .filter(Roster::is_group)
+        .ok_or_else(|| EngineError::InvalidState("the conversation is not a group".into()))?;
+    let next = Roster::group(accounts, admins.unwrap_or(&current.admins))?;
+    let joining: Vec<String> = next
+        .accounts
+        .iter()
+        .filter(|a| !current.accounts.contains(a))
+        .cloned()
+        .collect();
+    let leaving: Vec<String> = current
+        .accounts
+        .iter()
+        .filter(|a| !next.accounts.contains(a))
+        .cloned()
+        .collect();
+    let (add, added, recipients, refused) = verified_packages(engine, claimed, &joining)?;
+    let (out, dropped) = engine.set_group_roster(group_id, &next, &add)?;
+    let mut commit = json!({
+        "newEpoch": out.epoch + 1,
+        "kind": "member",
+        "addedLeaves": added,
+        "removedLeaves": dropped.iter().map(|l| l.instance_id.as_str()).collect::<Vec<_>>(),
+        "groupInfo": B64.encode(&out.group_info),
+    });
+    if !joining.is_empty() {
+        commit["addedAccountIds"] = json!(joining);
+    }
+    if !leaving.is_empty() {
+        commit["removedAccountIds"] = json!(leaving);
+    }
+    if let Some(welcome) = &out.welcome {
+        commit["welcome"] = json!({ "payload": B64.encode(welcome), "recipients": recipients });
+    }
+    Ok(json!({
+        "event": {
+            "idempotencyKey": idempotency_key(engine, key)?,
+            "kind": "mls_commit",
+            "epoch": out.epoch,
+            "payload": B64.encode(&out.commit),
+            "commit": commit,
+        },
+        "refused": refused,
+    }))
+}
+
+/// What the engine knows of a group (rule 8): `{accounts, admins, admin}` (`admin`: this device's account is one), or
+/// `null` for a conversation that is no group.
+pub fn group_roster(engine: &Engine, group_id: &[u8]) -> Result<Value, EngineError> {
+    let me = engine.identity().ok_or(EngineError::NoIdentity)?;
+    Ok(match engine.roster(group_id)?.filter(Roster::is_group) {
+        None => Value::Null,
+        Some(r) => json!({
+            "accounts": r.accounts,
+            "admins": r.admins,
+            "admin": r.is_admin(&me.account_id),
+        }),
+    })
+}
+
 /// An admin's commit writing `admins` into the channel's extension, ready to post (`POST /v1/conversations/:id/events`);
 /// pending until the server answers (`mergePending`, or `clearPending` on `epoch_conflict`).
 pub fn channel_admins_commit(

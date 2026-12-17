@@ -32,6 +32,10 @@
 //!    commit joining, a device of any other account is refused, whoever signs it, and so is a Welcome into such a tree.
 //!    A group from before the roster admits an external joiner only for an account that already holds a leaf, or as
 //!    the second account of a tree that holds one. Every commit names the leaves and accounts it adds and removes.
+//! 8. a group (a conversation of several accounts where every member posts): its context names its accounts and, among
+//!    them, its admins. A commit that changes either list is processed only when an admin's device signed it, and the
+//!    group stays a group; with rule 7, an account it drops loses every leaf in the same commit. Any member's device
+//!    keeps a member's devices in (adds a verified device, removes a revoked one), as in a direct conversation.
 //!
 //! The engine is sans-I/O: it opens no socket, file or URL. Its whole state (the identity and OpenMLS's
 //! storage) is [`Engine::export_state`] / [`Engine::import_state`], which the host keeps encrypted.
@@ -71,6 +75,9 @@ pub const MAX_CHANNEL_ADMINS: usize = 100;
 /// The most approved members one private channel's extension names (ADR 0004, 5: 2,000 followers).
 pub const MAX_CHANNEL_MEMBERS: usize = 2000;
 
+/// The most accounts one group's roster names (the server takes at most 255 account changes in one commit).
+pub const MAX_GROUP_ACCOUNTS: usize = 256;
+
 /// What a channel group's `allo-channel` extension says: which channel it is, whose devices may post, and whose may read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelInfo {
@@ -84,13 +91,17 @@ pub struct ChannelInfo {
 
 /// What a conversation that is no channel says of itself in its context (the ghost-joiner rule): its kind and the only
 /// accounts whose devices may hold its leaves. A direct conversation names exactly its two accounts, for good, so no
-/// server can bring a third account's device into it; a commit that changes or drops the roster is refused.
+/// server can bring a third account's device into it; a commit that changes or drops its roster is refused. A group
+/// names its accounts and, among them, its admins: only an admin's commit changes either list (rule 8), and every
+/// member posts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Roster {
-    /// `dm`.
+    /// `dm` or `group`.
     pub kind: String,
     /// Sorted, without repeats.
     pub accounts: Vec<String>,
+    /// A group's owner and admins (sorted, without repeats, every one in `accounts`); empty in a direct conversation.
+    pub admins: Vec<String>,
 }
 
 impl Roster {
@@ -105,31 +116,78 @@ impl Roster {
         Ok(Self {
             kind: "dm".into(),
             accounts,
+            admins: vec![],
         })
     }
 
+    /// A group's roster: `accounts` (its admins among them) and `admins` (at least one), each sorted and deduplicated.
+    pub fn group(accounts: &[String], admins: &[String]) -> Result<Self, EngineError> {
+        let clean = |list: &[String]| {
+            let mut out: Vec<String> = list.iter().filter(|a| !a.is_empty()).cloned().collect();
+            out.sort();
+            out.dedup();
+            out
+        };
+        let (accounts, admins) = (clean(accounts), clean(admins));
+        if accounts.is_empty() || accounts.len() > MAX_GROUP_ACCOUNTS {
+            return Err(EngineError::InvalidState(format!(
+                "a group names 1 to {MAX_GROUP_ACCOUNTS} accounts"
+            )));
+        }
+        if admins.is_empty() || admins.iter().any(|a| !accounts.contains(a)) {
+            return Err(EngineError::InvalidState(
+                "a group names at least one admin, each one of its accounts".into(),
+            ));
+        }
+        Ok(Self {
+            kind: "group".into(),
+            accounts,
+            admins,
+        })
+    }
+
+    pub fn is_group(&self) -> bool {
+        self.kind == "group"
+    }
+
+    pub fn is_admin(&self, account_id: &str) -> bool {
+        self.admins.iter().any(|a| a == account_id)
+    }
+
+    /// Canonical JSON: a direct conversation's `{"accounts":[..],"kind":"dm"}` (its bytes as before groups), a group's
+    /// `{"accounts":[..],"admins":[..],"kind":"group"}`.
     fn to_bytes(&self) -> Vec<u8> {
-        serde_json::json!({ "accounts": self.accounts, "kind": self.kind })
-            .to_string()
-            .into_bytes()
+        let value = if self.is_group() {
+            serde_json::json!({ "accounts": self.accounts, "admins": self.admins, "kind": self.kind })
+        } else {
+            serde_json::json!({ "accounts": self.accounts, "kind": self.kind })
+        };
+        value.to_string().into_bytes()
     }
 
     fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-        if value.get("kind")?.as_str()? != "dm" {
-            return None;
-        }
-        let accounts: Vec<&str> = value
-            .get("accounts")?
-            .as_array()?
-            .iter()
-            .map(|a| a.as_str())
-            .collect::<Option<_>>()?;
-        let [a, b] = accounts.as_slice() else {
-            return None;
+        let list = |key: &str| -> Option<Vec<String>> {
+            value
+                .get(key)?
+                .as_array()?
+                .iter()
+                .map(|a| a.as_str().map(str::to_string))
+                .collect()
         };
-        let roster = Self::direct(a, b).ok()?;
-        (roster.accounts == [a.to_string(), b.to_string()]).then_some(roster)
+        let accounts = list("accounts")?;
+        let roster = match value.get("kind")?.as_str()? {
+            "dm" => {
+                let [a, b] = accounts.as_slice() else {
+                    return None;
+                };
+                Self::direct(a, b).ok()?
+            }
+            "group" => Self::group(&accounts, &list("admins")?).ok()?,
+            _ => return None,
+        };
+        // Only the canonical form: what every member wrote, so two members never read one roster differently.
+        (roster.to_bytes() == bytes).then_some(roster)
     }
 
     /// The GroupContext extensions of a direct conversation: the roster, and the requirement that every leaf supports it
@@ -833,6 +891,119 @@ impl Engine {
         Ok(())
     }
 
+    /// A new group (rule 8) with this instance as its only member, its context naming `roster`'s accounts and admins, this
+    /// device's account an admin of it.
+    pub fn create_team(&mut self, group_id: &[u8], roster: &Roster) -> Result<(), EngineError> {
+        if self.groups.contains_key(group_id) {
+            return Err(EngineError::InvalidState("the group already exists".into()));
+        }
+        let me = self.me()?;
+        if !roster.is_group() || !roster.is_admin(&me.account_id) {
+            return Err(EngineError::Forbidden("only an admin of a group creates it".into()));
+        }
+        let config = create_config_builder()
+            .with_group_context_extensions(roster.extensions()?)
+            .build();
+        let group = MlsGroup::new_with_group_id(
+            &self.provider,
+            &me.signer,
+            &config,
+            GroupId::from_slice(group_id),
+            me.credential_with_key(),
+        )
+        .map_err(invalid("create team"))?;
+        self.groups.insert(group_id.to_vec(), group);
+        Ok(())
+    }
+
+    /// The roster a group's context names (a direct conversation's or a group's), `None` for a channel or a group from
+    /// before rosters.
+    pub fn roster(&self, group_id: &[u8]) -> Result<Option<Roster>, EngineError> {
+        Ok(roster_of(self.group(group_id)?.extensions()))
+    }
+
+    /// An admin's commit writing `next` into a group's context (rule 8): the devices in `add_key_packages` (wire, each of an
+    /// account `next` names) are added, and every leaf of an account `next` no longer names is removed in the same commit.
+    /// Answers the commit and the leaves it removes. Pending until [`Engine::merge_pending`].
+    pub fn set_group_roster(
+        &mut self,
+        group_id: &[u8],
+        next: &Roster,
+        add_key_packages: &[Vec<u8>],
+    ) -> Result<(CommitOut, Vec<Leaf>), EngineError> {
+        let current = self
+            .roster(group_id)?
+            .filter(Roster::is_group)
+            .ok_or_else(|| EngineError::InvalidState("the conversation is not a group".into()))?;
+        let me = self.me()?;
+        if !current.is_admin(&me.account_id) {
+            return Err(EngineError::Forbidden("only an admin changes a group's members".into()));
+        }
+        if !next.is_group() {
+            return Err(EngineError::InvalidState("a group stays a group".into()));
+        }
+        if !next.accounts.contains(&me.account_id) {
+            return Err(EngineError::InvalidState(
+                "an admin leaves a group by leaving it, not by dropping itself".into(),
+            ));
+        }
+        let mut key_packages = Vec::with_capacity(add_key_packages.len());
+        for bytes in add_key_packages {
+            let MlsMessageBodyIn::KeyPackage(kp) = unwire(bytes)? else {
+                return Err(EngineError::InvalidState("expected an mls_key_package".into()));
+            };
+            let kp = kp
+                .validate(self.provider.crypto(), ProtocolVersion::Mls10)
+                .map_err(decrypt("key package refused"))?;
+            let (account, _) = allo_identity(kp.leaf_node().credential())
+                .ok_or_else(|| EngineError::InvalidState("key package credential is not an Allo identity".into()))?;
+            if !next.accounts.contains(&account) {
+                return Err(EngineError::Forbidden(format!(
+                    "account {account} is not admitted to this group"
+                )));
+            }
+            key_packages.push(kp);
+        }
+        let dropped: Vec<Leaf> = self
+            .members(group_id)?
+            .into_iter()
+            .filter(|l| !next.accounts.contains(&l.account_id))
+            .collect();
+        let extensions = next.extensions()?;
+        let signer = &self.identity.as_ref().ok_or(EngineError::NoIdentity)?.signer;
+        let provider = &self.provider;
+        let group = self.groups.get_mut(group_id).ok_or(EngineError::UnknownGroup)?;
+        if !group.is_active() {
+            return Err(EngineError::InvalidState("this leaf is no longer in the group".into()));
+        }
+        let epoch = group.epoch().as_u64();
+        let bundle = group
+            .commit_builder()
+            .propose_group_context_extensions(extensions)
+            .map_err(invalid("group roster"))?
+            .propose_adds(key_packages)
+            .propose_removals(dropped.iter().map(|l| LeafNodeIndex::new(l.leaf_index)))
+            .load_psks(provider.storage())
+            .map_err(invalid("psks"))?
+            .build(provider.rand(), provider.crypto(), signer, |_| true)
+            .map_err(invalid("commit"))?
+            .stage_commit(provider)
+            .map_err(invalid("stage commit"))?;
+        let (commit, welcome, _) = bundle.into_messages();
+        let commit = wire(&commit)?;
+        let welcome = welcome.map(|w| wire(&w)).transpose()?;
+        let group_info = self.pending_group_info(group_id)?;
+        Ok((
+            CommitOut {
+                commit,
+                welcome,
+                group_info,
+                epoch,
+            },
+            dropped,
+        ))
+    }
+
     /// The accounts a group admits (rule 7), or `None` for a group from before the roster.
     pub fn admitted(&self, group_id: &[u8]) -> Result<Option<Vec<String>>, EngineError> {
         Ok(admitted_accounts(self.group(group_id)?.extensions()))
@@ -1433,10 +1604,26 @@ impl Engine {
                     ));
                 }
                 if let Some(roster) = roster_of(group.extensions()) {
-                    if roster_of(next_extensions).as_ref() != Some(&roster) {
-                        return Err(EngineError::Forbidden(
-                            "a commit changes a direct conversation's accounts".into(),
-                        ));
+                    let next = roster_of(next_extensions);
+                    if next.as_ref() != Some(&roster) {
+                        // Rule 8: a group's roster changes only by its admin's commit, and it stays a group.
+                        let by_admin = match sender {
+                            Sender::Member(index) => group
+                                .member_at(index)
+                                .and_then(|m| leaf_of(m.index.u32(), &m.credential, &m.signature_key))
+                                .is_some_and(|l| roster.is_admin(&l.account_id)),
+                            _ => false,
+                        };
+                        if !roster.is_group() {
+                            return Err(EngineError::Forbidden(
+                                "a commit changes a direct conversation's accounts".into(),
+                            ));
+                        }
+                        if !by_admin || !next.as_ref().is_some_and(Roster::is_group) {
+                            return Err(EngineError::Forbidden(
+                                "a commit changes a group's members and is not an admin's".into(),
+                            ));
+                        }
                     }
                 }
                 let admitted = admitted_accounts(next_extensions);
@@ -1997,6 +2184,97 @@ mod channel_rules {
         alice.merge_pending(&group).unwrap();
         bob.join_welcome(&out.welcome.unwrap()).unwrap();
         (alice, bob, carol, group)
+    }
+
+    /// A group of Alice (its admin), Bob and Carol, each with one device in it.
+    fn team() -> (Engine, Engine, Engine, Vec<u8>) {
+        let mut alice = engine("alice", "a1");
+        let mut bob = engine("bob", "b1");
+        let mut carol = engine("carol", "c1");
+        let group = b"team-group".to_vec();
+        let roster = Roster::group(&["alice".into(), "bob".into(), "carol".into()], &["alice".into()]).unwrap();
+        alice.create_team(&group, &roster).unwrap();
+        let kps = vec![
+            bob.key_packages(1).unwrap()[0].wire.clone(),
+            carol.key_packages(1).unwrap()[0].wire.clone(),
+        ];
+        let out = alice.commit(&group, &kps, &[]).unwrap();
+        alice.merge_pending(&group).unwrap();
+        bob.join_welcome(out.welcome.as_ref().unwrap()).unwrap();
+        carol.join_welcome(out.welcome.as_ref().unwrap()).unwrap();
+        (alice, bob, carol, group)
+    }
+
+    #[test]
+    fn a_groups_accounts_change_only_by_an_admins_commit_and_it_stays_a_group() {
+        let (mut alice, mut bob, mut carol, group) = team();
+        // Bob's engine refuses to build one.
+        let fewer = Roster::group(&["alice".into(), "bob".into()], &["alice".into()]).unwrap();
+        assert_eq!(
+            bob.set_group_roster(&group, &fewer, &[]).unwrap_err().code(),
+            "forbidden"
+        );
+        // A modified client builds it anyway (Carol's leaf removed, the roster without her): Alice and Carol refuse it.
+        let forged = forge!(
+            &mut bob,
+            &group,
+            .propose_group_context_extensions(fewer.extensions().unwrap()).unwrap()
+            .propose_removals([LeafNodeIndex::new(2)])
+        );
+        for e in [&mut alice, &mut carol] {
+            let epoch = e.epoch(&group).unwrap();
+            assert_eq!(e.process(&group, &forged, None).unwrap_err().code(), "forbidden");
+            assert_eq!(e.epoch(&group).unwrap(), epoch);
+        }
+        // Nor may a member make itself an admin.
+        let promoted = Roster::group(
+            &["alice".into(), "bob".into(), "carol".into()],
+            &["alice".into(), "bob".into()],
+        )
+        .unwrap();
+        let forged =
+            forge!(&mut bob, &group, .propose_group_context_extensions(promoted.extensions().unwrap()).unwrap());
+        assert_eq!(carol.process(&group, &forged, None).unwrap_err().code(), "forbidden");
+        // Even the admin cannot turn the group into a direct conversation, or keep a dropped account's leaf.
+        let direct = Roster::direct("alice", "bob").unwrap();
+        let forged =
+            forge!(&mut alice, &group, .propose_group_context_extensions(direct.extensions().unwrap()).unwrap());
+        assert_eq!(bob.process(&group, &forged, None).unwrap_err().code(), "forbidden");
+        let forged =
+            forge!(&mut alice, &group, .propose_group_context_extensions(fewer.extensions().unwrap()).unwrap());
+        assert_eq!(bob.process(&group, &forged, None).unwrap_err().code(), "forbidden");
+        // The admin's own commit is processed: Carol is out, with her leaf.
+        let (out, dropped) = alice.set_group_roster(&group, &fewer, &[]).unwrap();
+        assert_eq!(
+            dropped.iter().map(|l| l.instance_id.as_str()).collect::<Vec<_>>(),
+            ["c1"]
+        );
+        alice.merge_pending(&group).unwrap();
+        assert!(matches!(
+            bob.process(&group, &out.commit, None).unwrap(),
+            Processed::Commit { .. }
+        ));
+        assert_eq!(bob.roster(&group).unwrap(), Some(fewer));
+        assert_eq!(bob.admitted(&group).unwrap(), Some(vec!["alice".into(), "bob".into()]));
+    }
+
+    #[test]
+    fn a_rosters_bytes_are_canonical_and_a_direct_conversations_are_as_before() {
+        let direct = Roster::direct("bob", "alice").unwrap();
+        assert_eq!(direct.to_bytes(), br#"{"accounts":["alice","bob"],"kind":"dm"}"#);
+        let group = Roster::group(&["carol".into(), "alice".into()], &["alice".into()]).unwrap();
+        assert_eq!(
+            group.to_bytes(),
+            br#"{"accounts":["alice","carol"],"admins":["alice"],"kind":"group"}"#
+        );
+        assert_eq!(Roster::from_bytes(&group.to_bytes()), Some(group));
+        // An admin outside the accounts, no admin, or another order is no roster.
+        assert!(Roster::group(&["alice".into()], &["bob".into()]).is_err());
+        assert!(Roster::group(&["alice".into()], &[]).is_err());
+        assert_eq!(
+            Roster::from_bytes(br#"{"kind":"group","accounts":["alice"],"admins":["alice"]}"#),
+            None
+        );
     }
 
     #[test]
