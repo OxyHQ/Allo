@@ -36,7 +36,11 @@ env:
   WRANGLER_VERSION: '4.130.0'
 
 jobs:
-  deploy-web:
+  # Only main's head enters the upload queue. GitHub keeps ONE pending run per concurrency group, the newest: a run for an older
+  # commit (CI of each commit merged in a burst finishes in any order) queued after the head's own run replaced it, then skipped
+  # itself as "not main's head", and nothing released (2026-12-17: #499's managed-team route waited behind bot pin merges).
+  # This gate is outside the group, so a stale run ends here and never displaces the head's.
+  gate:
     if: >-
       vars.BLOOM_WEB_DEPLOY == 'true' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
@@ -45,6 +49,30 @@ jobs:
         github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      current: ${{ steps.head.outputs.current }}
+    steps:
+      - name: Is this main's head
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          if [[ "$head" == "$DEPLOY_SHA" ]]; then
+            echo "current=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::main is at $head; $DEPLOY_SHA is not released (main's head run releases it)."
+            echo "current=false" >>"$GITHUB_OUTPUT"
+          fi
+
+  deploy-web:
+    needs: gate
+    if: needs.gate.outputs.current == 'true'
     # One upload at a time; never cancelled mid-upload, a later release queues behind it.
     concurrency:
       group: deploy-allo-web
