@@ -10,7 +10,7 @@
       },
       "devDependencies": {
         "@biomejs/biome": "2.6.11",
-        "@oxy.so/doctor": "1.11.0",
+        "@oxy.so/doctor": "1.12.0",
         "@oxy.so/protocol": "1.11.1",
         "@types/node": "^24.19.2",
         "semver": "7.8.5",
@@ -355,7 +355,7 @@
 
     "@oxy.so/db": ["@oxy.so/db@1.8.0", "", { "peerDependencies": { "drizzle-orm": "^0.45.2", "postgres": "^3.4.9 || ^4.0.0" }, "bin": { "oxy-db-rebase-migrations": "dist/cjs/bin/rebase-migrations.js", "oxy-db-check-migration-locks": "dist/cjs/bin/check-migration-locks.js" } }, "sha512-zPSDMxtQfzyMK3zpGGMmvOY2qz38mxwluSbS7bHHWxAbGn/TGGlcOeKj/CwMGq70678eq3P9+J7A9HvhkawhPw=="],
 
-    "@oxy.so/doctor": ["@oxy.so/doctor@1.11.0", "", { "dependencies": { "semver": "^7.7.4" }, "bin": { "oxy-doctor": "src/cli.mjs", "oxy-doctor-i18n": "src/i18n-cli.mjs", "oxy-doctor-web-budget": "src/web-budget-cli.mjs", "oxy-emulator-preflight": "src/emulator-preflight.mjs", "oxy-doctor-expo-android": "src/expo-android.mjs" } }, "sha512-UhuGSpRsC5mXaKACQ4894Eb30LceHL8O1XC+G/9B5sGWffsyByDDNEHi9DeBIw/PqjMS2Rs5zXkOZ880JqBTDA=="],
+    "@oxy.so/doctor": ["@oxy.so/doctor@1.12.0", "", { "dependencies": { "semver": "^7.7.4" }, "bin": { "oxy-doctor": "src/cli.mjs", "oxy-pinned-bun": "src/pinned-bun.mjs", "oxy-doctor-i18n": "src/i18n-cli.mjs", "oxy-doctor-web-budget": "src/web-budget-cli.mjs", "oxy-emulator-preflight": "src/emulator-preflight.mjs", "oxy-doctor-expo-android": "src/expo-android.mjs" } }, "sha512-pxbPoCLgy9gc73LlBzR8HXbsNrocH1HB/JVVs2LLoSkeO+6L9+SpZc8rucWBTaqbu72MuOP2gJafwaAf+VwSkA=="],
 
     "@oxy.so/homiio-contracts": ["@oxy.so/homiio-contracts@0.2.2", "", { "dependencies": { "zod": "^4.6.7" } }, "sha512-j7JpjG7LW/ejpOmGIjrKLqwM4xlZ7vReeNzpz6Gzza9lw9er9s/HIou7er4L2c3N+BTbd4IE2l9jFcySzy+Umg=="],
 
