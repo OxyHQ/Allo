@@ -49,7 +49,7 @@ async fn a_group_takes_verified_devices_every_member_posts_and_only_its_admin_ch
     let claimed = vec![claim(&mut bob), claim(&mut carol), claim(&mut hidden)];
     let prepared = ok(
         &mut alice.session,
-        json!({ "op": "prepareGroup", "accounts": ["bob", "carol"], "claimed": claimed }),
+        json!({ "op": "prepareGroup", "accounts": ["bob", "carol"], "name": "Viaje", "claimed": claimed }),
     );
     assert_eq!(prepared["refused"], json!(["b-hidden"]));
     let request = &prepared["request"];
@@ -73,6 +73,7 @@ async fn a_group_takes_verified_devices_every_member_posts_and_only_its_admin_ch
     assert_eq!(members["accounts"], json!(["alice", "bob", "carol"]));
     assert_eq!(members["admins"], json!(["alice"]));
     assert_eq!(members["admin"], false);
+    assert_eq!(members["name"], "Viaje");
     assert_eq!(
         ok(&mut alice.session, json!({ "op": "groupMembers", "groupId": group }))["admin"],
         true
@@ -101,7 +102,7 @@ async fn a_group_takes_verified_devices_every_member_posts_and_only_its_admin_ch
     // Alice adds Dave and drops Carol in one commit.
     let changed = ok(
         &mut alice.session,
-        json!({ "op": "groupRoster", "groupId": group, "accounts": ["alice", "bob", "dave"], "claimed": [claim(&mut dave)] }),
+        json!({ "op": "groupRoster", "groupId": group, "accounts": ["alice", "bob", "dave"], "name": "Viaje a Roma", "claimed": [claim(&mut dave)] }),
     );
     let commit = &changed["event"]["commit"];
     assert_eq!(commit["addedAccountIds"], json!(["dave"]));
@@ -128,6 +129,10 @@ async fn a_group_takes_verified_devices_every_member_posts_and_only_its_admin_ch
     assert_eq!(
         ok(&mut dave.session, json!({ "op": "groupMembers", "groupId": group }))["accounts"],
         json!(["alice", "bob", "dave"])
+    );
+    assert_eq!(
+        ok(&mut bob.session, json!({ "op": "groupMembers", "groupId": group }))["name"],
+        "Viaje a Roma"
     );
 
     // Carol reads nothing after; Dave reads what comes next.

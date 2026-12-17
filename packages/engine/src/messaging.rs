@@ -349,6 +349,7 @@ fn verified_packages(
 pub fn prepare_group(
     engine: &mut Engine,
     accounts: &[String],
+    name: &str,
     claimed: &[Value],
     conversation_key: Option<&str>,
     commit_key: Option<&str>,
@@ -356,7 +357,7 @@ pub fn prepare_group(
     let me = engine.identity().ok_or(EngineError::NoIdentity)?;
     let mut all: Vec<String> = accounts.to_vec();
     all.push(me.account_id.clone());
-    let roster = Roster::group(&all, std::slice::from_ref(&me.account_id))?;
+    let roster = Roster::group(&all, std::slice::from_ref(&me.account_id))?.named(name)?;
     let others: Vec<&String> = roster.accounts.iter().filter(|a| **a != me.account_id).collect();
     if others.is_empty() {
         return Err(bad("a group names another account"));
@@ -401,7 +402,8 @@ pub fn prepare_group(
     }))
 }
 
-/// An admin's commit setting a group's accounts to `accounts` and, when given, its admins to `admins` (rule 8), ready to
+/// An admin's commit setting a group's accounts to `accounts` and, when given, its admins to `admins` and its name to `name`
+/// (rule 8), ready to
 /// post (`POST /v1/conversations/:id/events`): a new account's verified devices in `claimed` are added, and an account
 /// left out loses every leaf in the same commit; its `addedAccountIds` and `removedAccountIds` name both, so the server
 /// changes the membership with it (a new account with no device yet included). Answers `{event, refused}`; the commit is
@@ -411,6 +413,7 @@ pub fn group_roster_commit(
     group_id: &[u8],
     accounts: &[String],
     admins: Option<&[String]>,
+    name: Option<&str>,
     claimed: &[Value],
     key: Option<&str>,
 ) -> Result<Value, EngineError> {
@@ -418,7 +421,7 @@ pub fn group_roster_commit(
         .roster(group_id)?
         .filter(Roster::is_group)
         .ok_or_else(|| EngineError::InvalidState("the conversation is not a group".into()))?;
-    let next = Roster::group(accounts, admins.unwrap_or(&current.admins))?;
+    let next = Roster::group(accounts, admins.unwrap_or(&current.admins))?.named(name.unwrap_or(&current.name))?;
     let joining: Vec<String> = next
         .accounts
         .iter()
@@ -461,8 +464,8 @@ pub fn group_roster_commit(
     }))
 }
 
-/// What the engine knows of a group (rule 8): `{accounts, admins, admin}` (`admin`: this device's account is one), or
-/// `null` for a conversation that is no group.
+/// What the engine knows of a group (rule 8): `{accounts, admins, admin, name}` (`admin`: this device's account is one),
+/// or `null` for a conversation that is no group.
 pub fn group_roster(engine: &Engine, group_id: &[u8]) -> Result<Value, EngineError> {
     let me = engine.identity().ok_or(EngineError::NoIdentity)?;
     Ok(match engine.roster(group_id)?.filter(Roster::is_group) {
@@ -471,6 +474,7 @@ pub fn group_roster(engine: &Engine, group_id: &[u8]) -> Result<Value, EngineErr
             "accounts": r.accounts,
             "admins": r.admins,
             "admin": r.is_admin(&me.account_id),
+            "name": r.name,
         }),
     })
 }
