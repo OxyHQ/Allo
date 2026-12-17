@@ -36,8 +36,13 @@ An attachment is three things:
   app's cache on Android) only while the conversation shows it, and released after (5).
 
 Oxy files is the store, as the owner decided: one storage, one picker, one upload path for every Oxy app, with E2E on
-top. Allo's own blob store (`/v1/blobs`, `docs/platform/crypto.md` section 4) stays for the legacy TypeScript client and
-the history archive; the Bloom path never uses it.
+top. It is the only one: Allo's own blob store (`/v1/blobs`), kept for the legacy TypeScript client and the history
+archive, was deleted with its tables once neither had a caller (#493, 2026-12-17).
+
+**Statuses use Oxy files exactly as chats do.** When status updates are built (ADR 0002), a status's photo or video is
+sealed on the device under its own key and uploaded as an Oxy file of the poster's, by this same mechanism (2, 4); the
+status envelope names the file (`statusMediaSchema.fileId` in `@allo/shared-types`), as the `attachment` message does.
+One mechanism for every file a person sends: Allo has no store of its own, and nothing brings one back.
 
 ## 2. The cipher
 
@@ -163,7 +168,7 @@ picker's library would offer it too (choosing it re-seals ciphertext, harmless b
 ## 8. Alternatives
 
 - **Allo's blob store** (`/v1/blobs`): a second storage with its own retention, and Bloom has no binary request body;
-  the owner chose Oxy files.
+  the owner chose Oxy files. Deleted in #493.
 - **`unlisted` Oxy files**: readable anonymously, refused for supervised senders; the additive `encrypted` flag keeps
   the file private.
 - **One AEAD call over the whole file**: a 100 MB string through the binding on every platform; chunking costs nothing.

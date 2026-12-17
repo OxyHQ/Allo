@@ -14,7 +14,7 @@ import { parseBody, parseParam, parseQuery } from './validate';
 /**
  * The event log. The body is `SubmitEventRequest`: an idempotency key, a kind,
  * an epoch, a base64 `payload` the server never decodes, optional commit info
- * and blob ids. There is no text, body or content field to read, and the
+ * and the one device it is for (`to`). There is no text, body or content field to read, and the
  * source-scan gate `__tests__/platform/noPlaintextPaths.test.ts` keeps it so.
  */
 export function createEventRoutes(deps: {

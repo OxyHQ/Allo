@@ -24,8 +24,8 @@ device and stored as private, encrypted Oxy files.
 > The app reaches the engine only through AlloSDK's `AlloChat` (`packages/sdk/bloom`), the same code Mention runs.
 > On the web the keys are sealed under a non-extractable WebCrypto key in IndexedDB: a script running in the page's
 > origin can use them while it runs, though it cannot export them. [`docs/encryption.mdx`](docs/encryption.mdx) and
-> the [threat model](docs/platform/threat-model.md) say what is defended and what is not built yet (history on a new
-> device, backups, group chats).
+> the [threat model](docs/platform/threat-model.md) say what is defended and what is not built yet (backups, group
+> chats).
 
 ## Packages
 

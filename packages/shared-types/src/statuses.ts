@@ -17,16 +17,15 @@
  * it. WhatsApp's server and Signal's both learn the same thing, and
  * `threat-model.md` §5 says so rather than implying otherwise.
  *
- * **Expiry is a deadline, not a delete.** The row and the blobs go at
- * `expiresAt`, and a client drops what it has decrypted at the same moment —
- * but a status already on somebody's device is theirs, and the screens say
- * that instead of implying the server can reach into a phone.
+ * **Expiry is a deadline, not a delete.** The row goes at `expiresAt`, and a
+ * client drops what it has decrypted at the same moment — but a status already
+ * on somebody's device is theirs, and the screens say that instead of implying
+ * the server can reach into a phone.
  */
 import { z } from 'zod';
 import {
   accountIdSchema,
   base64Schema,
-  blobIdSchema,
   ed25519SignatureSchema,
   idSchema,
   idempotencyKeySchema,
@@ -37,12 +36,10 @@ import {
 
 /** How long a status lives. Not configurable: an audience that cannot predict it cannot consent to it. */
 export const STATUS_LIFETIME_MS = 24 * 60 * 60 * 1000;
-/** The ciphertext of the status envelope, base64. The media itself is a blob named inside it. */
+/** The ciphertext of the status envelope, base64. The media itself is an Oxy file named inside it (ADR 0005). */
 export const MAX_STATUS_PAYLOAD_BYTES = 8 * 1024;
 /** Devices one status may be sealed to. A thousand is a large audience's worth of devices, not an address book. */
 export const MAX_STATUS_RECIPIENTS = 1000;
-/** Blobs one status may name: a picture and its thumbnail, or a video and its cover. */
-export const MAX_STATUS_BLOBS = 4;
 /** What one inbox read returns. */
 export const MAX_STATUS_PAGE = 200;
 
@@ -77,7 +74,7 @@ export type StatusRecipient = z.infer<typeof statusRecipientSchema>;
  * `POST /v1/statuses`.
  *
  * `payload` is the whole update encrypted under the per-status key: what kind
- * it is, its words, and the key and digest of any media blob. Nothing about it
+ * it is, its words, and the Oxy file, key and digest of any media. Nothing about it
  * is a field here, because a field here is a field the server reads.
  */
 export const createStatusRequestSchema = z.object({
@@ -94,8 +91,6 @@ export const createStatusRequestSchema = z.object({
   nonce: base64Schema(64),
   /** Of the ciphertext, so a recipient verifies before it decrypts. */
   sha256: sha256HexSchema,
-  /** Blobs this status names, so they are retained for as long as it lives. */
-  blobIds: z.array(blobIdSchema).max(MAX_STATUS_BLOBS).default([]),
   recipients: z.array(statusRecipientSchema).min(1).max(MAX_STATUS_RECIPIENTS),
   /**
    * The author instance over `statusSignatureMessage`. A recipient verifies it
@@ -136,7 +131,6 @@ export const statusSchema = z.object({
   payload: base64Schema(MAX_STATUS_PAYLOAD_BYTES),
   nonce: base64Schema(64),
   sha256: sha256HexSchema,
-  blobIds: z.array(blobIdSchema).max(MAX_STATUS_BLOBS),
   /** Absent in the author's own listing of what they posted: they hold the key already. */
   sealedKey: sealedStatusKeySchema.nullable(),
   signature: ed25519SignatureSchema,
@@ -186,15 +180,18 @@ export type ListStatusViewsResponse = z.infer<typeof listStatusViewsResponseSche
  *
  * Versioned by clients alone, exactly as `AppMessage` is: a receiver that
  * meets a `v` it does not know shows nothing rather than guessing. The media
- * is a blob named here with its own key, the way a `media` message names one,
- * so the bytes are encrypted once and fetched on demand.
+ * is an Oxy file of the poster's, sealed under its own key and named here, the
+ * way a chat attachment names one (ADR 0005): one mechanism for chats and
+ * statuses, so the bytes are encrypted once and fetched on demand. Allo keeps
+ * no store of its own.
  */
 export const STATUS_PAYLOAD_VERSION = 1;
 export const MAX_STATUS_CAPTION_LENGTH = 700;
 
 export const statusMediaSchema = z.object({
-  blobId: blobIdSchema,
-  /** The 32-byte AES-256 content key for the blob, base64. */
+  /** The Oxy file id of the ciphertext (ADR 0005). */
+  fileId: idSchema,
+  /** The 32-byte AES-256 content key for the file, base64. */
   key: base64Schema(64),
   nonce: base64Schema(64),
   /** Of the CIPHERTEXT as uploaded. */

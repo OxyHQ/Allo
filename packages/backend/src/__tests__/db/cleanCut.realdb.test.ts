@@ -19,6 +19,10 @@ const MIGRATIONS = join(__dirname, '..', '..', '..', 'drizzle');
 const SQL = readFileSync(join(MIGRATIONS, `${CLEAN_CUT_TAG}.sql`), 'utf8');
 const FOLDER = join(tmpdir(), `allo-clean-cut-${process.pid}`);
 const TAIL = '0900_synthetic_clean_cut';
+/** Tables 0016 empties that a later migration dropped (`0026_retire_blobs_backups_history_offers`). */
+const DROPPED_SINCE = ['history_offers', 'account_backups', 'blob_bytes', 'blobs'];
+const dropsNamed = (statement: string) =>
+  DROPPED_SINCE.some((table) => statement.includes(`DELETE FROM "${table}";`));
 
 let handle: TestDatabaseHandle;
 
@@ -67,9 +71,14 @@ afterAll(async () => {
 });
 
 describe('the switch clean cut', () => {
-  it('names every table 0016 empties, and 0016 empties every table it names', () => {
+  it('names every table 0016 empties that still exists, and 0016 empties every table it names', () => {
     const deleted = [...SQL.matchAll(/^DELETE FROM "([a-z_]+)";$/gm)].map((m) => m[1]);
-    expect(deleted).toEqual([...CLEAN_CUT_TABLES]);
+    expect(deleted.filter((table) => !DROPPED_SINCE.includes(table))).toEqual([
+      ...CLEAN_CUT_TABLES,
+    ]);
+    expect(deleted.filter((table) => DROPPED_SINCE.includes(table)).sort()).toEqual(
+      [...DROPPED_SINCE].sort(),
+    );
     expect(SQL.startsWith('-- oxy:deploy-phase=pre\n')).toBe(true);
   });
 
@@ -100,7 +109,9 @@ describe('the switch clean cut', () => {
 
   it("0016's statements empty the old system's tables", async () => {
     const client = getPostgresClient();
-    for (const statement of SQL.split('--> statement-breakpoint')) await client.unsafe(statement);
+    for (const statement of SQL.split('--> statement-breakpoint')) {
+      if (!dropsNamed(statement)) await client.unsafe(statement);
+    }
     const state = await readCleanCut(client, { migrationsFolder: pendingFolder(), tag: TAIL });
     expect(state.total).toBe(0);
     expect(cleanCutVerdict('gate', state).ok).toBe(true);

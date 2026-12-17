@@ -12,33 +12,10 @@ import {
   type AppMessage,
   type EventRef,
 } from '../appMessage';
-import { PUBKEY, SHA256, UUID_V7 } from './fixtures';
+import { SHA256, UUID_V7 } from './fixtures';
 
 const ref: EventRef = { kind: 'event', conversationId: UUID_V7, eventId: UUID_V7 };
 const local: EventRef = { kind: 'local', conversationId: UUID_V7, idempotencyKey: 'm-1' };
-
-const media: AppMessage = {
-  v: 1,
-  t: 'media',
-  blobId: UUID_V7,
-  key: PUBKEY,
-  nonce: Buffer.alloc(12, 9).toString('base64'),
-  sha256: SHA256,
-  mime: 'image/jpeg',
-  filename: 'cat.jpg',
-  size: 12345,
-  kind: 'image',
-  width: 640,
-  height: 480,
-  thumbnail: {
-    blobId: UUID_V7,
-    key: PUBKEY,
-    nonce: Buffer.alloc(12, 8).toString('base64'),
-    sha256: SHA256,
-    width: 64,
-    height: 48,
-  },
-};
 
 const valid: AppMessage[] = [
   { v: 1, t: 'text', body: 'hola' },
@@ -49,7 +26,6 @@ const valid: AppMessage[] = [
   { v: 1, t: 'read', upTo: ref },
   { v: 1, t: 'delivered', upTo: ref },
   { v: 1, t: 'delivered', upTo: local },
-  media,
   { v: 1, t: 'conversation', name: 'Familia' },
   { v: 1, t: 'conversation' },
   { v: 1, t: 'typing', on: true },
@@ -115,11 +91,6 @@ describe('appMessageSchema', () => {
     expect(appMessageSchema.safeParse({ v: 1, t: 'delivered' }).success).toBe(false);
     expect(appMessageSchema.safeParse({ v: 1, t: 'delivered', upTo: UUID_V7 }).success).toBe(false);
     expect(appMessageSchema.safeParse({ v: 2, t: 'delivered', upTo: ref }).success).toBe(false);
-    expect(appMessageSchema.safeParse({ ...media, kind: 'gif' }).success).toBe(false);
-    expect(appMessageSchema.safeParse({ ...media, key: 'short' }).success).toBe(false);
-    expect(appMessageSchema.safeParse({ ...media, sha256: SHA256.toUpperCase() }).success).toBe(
-      false,
-    );
   });
 });
 

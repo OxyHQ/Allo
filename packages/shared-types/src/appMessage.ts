@@ -13,8 +13,6 @@
  */
 import { z } from 'zod';
 import {
-  base64Schema,
-  blobIdSchema,
   conversationIdSchema,
   eventIdSchema,
   idempotencyKeySchema,
@@ -27,9 +25,6 @@ export const APP_MESSAGE_VERSION = 1;
 export const MAX_TEXT_BODY_LENGTH = 64 * 1024;
 export const MAX_REACTION_KEY_LENGTH = 64;
 export const MAX_CONVERSATION_NAME_LENGTH = 128;
-export const MAX_FILENAME_LENGTH = 255;
-export const MAX_MIME_LENGTH = 255;
-export const MAX_CAPTION_LENGTH = 4096;
 export const MAX_POLL_QUESTION_LENGTH = 512;
 export const MAX_POLL_OPTION_LENGTH = 128;
 export const MAX_POLL_OPTIONS = 12;
@@ -52,25 +47,6 @@ export const eventRefSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 export type EventRef = z.infer<typeof eventRefSchema>;
-
-export const MEDIA_KINDS = ['image', 'video', 'audio', 'voice', 'file'] as const;
-export const mediaKindSchema = z.enum(MEDIA_KINDS);
-export type MediaKind = z.infer<typeof mediaKindSchema>;
-
-/** A 32-byte AES-256 content key, base64 (44 chars). */
-export const mediaKeySchema = z.base64().length(44);
-/** The AES-GCM nonce, base64. 12 bytes is the norm; the bound leaves room. */
-export const mediaNonceSchema = base64Schema(64);
-
-export const mediaThumbnailSchema = z.object({
-  blobId: blobIdSchema,
-  key: mediaKeySchema,
-  nonce: mediaNonceSchema,
-  sha256: sha256HexSchema,
-  width: nonNegativeIntSchema,
-  height: nonNegativeIntSchema,
-});
-export type MediaThumbnail = z.infer<typeof mediaThumbnailSchema>;
 
 const v = z.literal(APP_MESSAGE_VERSION);
 
@@ -113,25 +89,6 @@ export const deliveredMessageSchema = z.object({
   v,
   t: z.literal('delivered'),
   upTo: eventRefSchema,
-});
-export const mediaMessageSchema = z.object({
-  v,
-  t: z.literal('media'),
-  blobId: blobIdSchema,
-  key: mediaKeySchema,
-  nonce: mediaNonceSchema,
-  /** Of the CIPHERTEXT as uploaded — what `X-Allo-Blob-Sha256` carried. */
-  sha256: sha256HexSchema,
-  mime: z.string().min(1).max(MAX_MIME_LENGTH),
-  filename: z.string().min(1).max(MAX_FILENAME_LENGTH),
-  /** Plaintext size in bytes. */
-  size: nonNegativeIntSchema,
-  kind: mediaKindSchema,
-  width: nonNegativeIntSchema.optional(),
-  height: nonNegativeIntSchema.optional(),
-  durationMs: nonNegativeIntSchema.optional(),
-  caption: z.string().max(MAX_CAPTION_LENGTH).optional(),
-  thumbnail: mediaThumbnailSchema.optional(),
 });
 /** Group metadata. E2EE, so the server never learns a name. */
 export const conversationMessageSchema = z.object({
@@ -211,7 +168,7 @@ export const contactMessageSchema = z.object({
  * A sticker from Oxy's shared catalogue (`@oxy.so/stickers`), by reference.
  *
  * The animation itself is public — the same bytes for every conversation that
- * sends it — so it is not re-uploaded as an encrypted blob: the receiver
+ * sends it — so it is not uploaded encrypted: the receiver
  * resolves `stickerId` through Oxy and fetches the files from Oxy's CDN.
  * `sha256` is the animation's hash as the SENDER saw it, and the receiver
  * checks the bytes it fetched against it before drawing them, so the CDN
@@ -341,7 +298,6 @@ export const appMessageSchema = z.discriminatedUnion('t', [
   reactionMessageSchema,
   readMessageSchema,
   deliveredMessageSchema,
-  mediaMessageSchema,
   conversationMessageSchema,
   pollMessageSchema,
   pollVoteMessageSchema,

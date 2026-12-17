@@ -69,6 +69,10 @@ open), and uploaded as a private, encrypted Oxy file of the sender's, at most 10
 and a BlurHash travel only inside the MLS message. Oxy and Allo's server see an opaque file of a size, never what it is
 or which conversation it belongs to.
 
+**History on a new device.** The account's other device sends a new device each chat's messages with no prompt,
+sealed (HPKE) to that device's transfer key alone and posted as an app message only it receives (ADR 0003 §4). The
+server relays ciphertext it cannot open and stores no archive.
+
 **Push.** A chat's push says "New message" with the conversation and event ids and nothing else.
 
 **What is not end to end, on purpose.** A standard channel (ADR 0004) is public: the server stores its posts and
@@ -81,10 +85,10 @@ What the server sees, who the design defends against and what it does not defend
 
 Each of these is planned in ADR 0003 (section in brackets) or not planned at all; none of it runs today.
 
-- **History on a new device** (§4). A new device reads messages from its join onward. Nothing sends it the history the
-  person's other devices hold.
 - **A backup** (§4.3, optional, later). Losing every device loses the messages held on them; the server holds nothing
-  it could restore them from.
+  it could restore them from. The retired app's phrase backup and history offers, and Allo's own blob store, were deleted
+  on 2026-12-17: history on a new device comes from the account's other devices inside the groups (ADR 0003 §4), and a
+  file is an Oxy file sealed on the device (ADR 0005).
 - **Self-monitoring, audit proofs and gossip** (§3.2). A device does not yet check its own account's history proof, does
   not verify an audit proof between two epochs it holds (it takes a newer signed epoch under the pinned keys), and does
   not compare roots with other members. Settings → Devices lists what the server says (`GET /v1/devices`), not a

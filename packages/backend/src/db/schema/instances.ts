@@ -24,10 +24,10 @@ export type InstancePushProvider = (typeof PUSH_PROVIDERS)[number];
  * `signing_public_key` is the raw 32-byte Ed25519 public key, base64. Unique
  * per account so the same key cannot enrol twice under one account.
  *
- * `transfer_public_key` is the raw 32-byte X25519 public key, base64, that a
- * donor instance seals an archive key to (`history_offers.sealed_key`). Nullable
- * because Phase 2 rows predate it; an offer to such a row is refused with
- * `transfer_key_missing`. `POST /v1/devices` requires it.
+ * `transfer_public_key` is the raw 32-byte X25519 public key, base64, that
+ * what is for this one device alone is sealed to (the engine's history for a
+ * new device, a status key); Key Transparency publishes it beside the signing
+ * key. Nullable because Phase 2 rows predate it. `POST /v1/devices` requires it.
  *
  * `push_token` is a credential for a third party's push service and is
  * registered in `protectedColumns.ts`: it never leaves the process in a

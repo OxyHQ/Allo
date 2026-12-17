@@ -9,7 +9,7 @@
  *
  * Allo Plus unlocks Original upload quality. A chat's photos and videos are
  * sealed on the device (MLS) before they reach Allo, so this server cannot see
- * what quality a blob was encoded at: the app reads this answer
+ * what quality a file was encoded at: the app reads this answer
  * (`GET /api/plus`) to decide whether it may send Original, and any limit the
  * server later holds for Plus asks here.
  */

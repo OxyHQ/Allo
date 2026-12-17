@@ -5,7 +5,9 @@
 > (`packages/engine`, OpenMLS): its rules are in [`docs/agent-rules/the-allo-platform.md`](../agent-rules/the-allo-platform.md)
 > and [ADR 0003](../adr/0003-e2e-every-app-key-transparency.md), its operations in `packages/engine/src/api.rs`, and
 > [`docs/encryption.mdx`](../encryption.mdx) explains it. What follows is kept as the record of what the retired app did;
-> the ADRs cite its sections.
+> the ADRs cite its sections. The server side of sections 4 and 12 to 15 is gone too: the blob store (`/v1/blobs`),
+> history offers and the account backup were deleted with their tables on 2026-12-17 (#493). Files are Oxy files
+> sealed on the device (ADR 0005), and a new device's history is the engine's in-group sync.
 
 This page describes the protocol the tree implements: MLS groups relayed by
 the Allo backend, an instance model that binds every leaf to an enrolled

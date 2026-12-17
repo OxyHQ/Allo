@@ -29,7 +29,6 @@ const event: ConversationEvent = {
   senderAccountId: OBJECT_ID,
   senderInstanceId: UUID_V7,
   payload: B64,
-  blobIds: [],
   createdAt: ISO,
 };
 
@@ -45,15 +44,12 @@ describe('conversationEventSchema', () => {
       }).success,
     ).toBe(true);
   });
-  it('rejects an unknown kind, a colon-bearing account id that is not the server, and 17 blob ids', () => {
+  it('rejects an unknown kind and a colon-bearing account id that is not the server', () => {
     expect(conversationEventSchema.safeParse({ ...event, kind: 'hologram' }).success).toBe(false);
     expect(
       conversationEventSchema.safeParse({ ...event, senderAccountId: 'allo:other' }).success,
     ).toBe(false);
-    expect(
-      conversationEventSchema.safeParse({ ...event, blobIds: Array(17).fill(UUID_V7) }).success,
-    ).toBe(false);
-    const { blobIds: _omit, ...missing } = event;
+    const { payload: _omit, ...missing } = event;
     expect(conversationEventSchema.safeParse(missing).success).toBe(false);
   });
 });
@@ -106,9 +102,10 @@ describe('submitEventRequestSchema', () => {
       true,
     );
     expect(submitEventRequestSchema.safeParse(commit).success).toBe(true);
-    expect(submitEventRequestSchema.safeParse({ ...message, blobIds: [UUID_V7] }).success).toBe(
-      true,
-    );
+    // `blobIds` went with the blob store: a body that still carries it is read without it.
+    const legacy = submitEventRequestSchema.safeParse({ ...message, blobIds: [UUID_V7] });
+    expect(legacy.success).toBe(true);
+    expect(legacy.data).not.toHaveProperty('blobIds');
   });
   it('rejects a commit without commit info', () => {
     const { commit: _omit, ...bare } = commit;
@@ -139,7 +136,7 @@ describe('submitEventRequestSchema', () => {
         .success,
     ).toBe(false);
   });
-  it('rejects kinds a client may not submit, an over-long payload and 17 blob ids', () => {
+  it('rejects kinds a client may not submit and an over-long payload', () => {
     expect(submitEventRequestSchema.safeParse({ ...message, kind: 'control' }).success).toBe(false);
     expect(submitEventRequestSchema.safeParse({ ...message, kind: 'mls_welcome' }).success).toBe(
       false,
@@ -149,9 +146,6 @@ describe('submitEventRequestSchema', () => {
         ...message,
         payload: 'A'.repeat(MAX_EVENT_PAYLOAD_BASE64_LENGTH + 4),
       }).success,
-    ).toBe(false);
-    expect(
-      submitEventRequestSchema.safeParse({ ...message, blobIds: Array(17).fill(UUID_V7) }).success,
     ).toBe(false);
   });
   it('a welcome needs at least one recipient', () => {

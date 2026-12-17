@@ -306,7 +306,6 @@ describe('user subject provider', () => {
       'payload',
       'keyPackage',
       'instanceId',
-      'blobId',
     ]) {
       expect(serialised).not.toContain(forbidden);
     }

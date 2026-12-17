@@ -7,15 +7,12 @@
  * `threat-model.md` §5, because the audience is something the server
  * necessarily learns in order to deliver.
  *
- * `statuses.payload` is AES-256-GCM ciphertext stored INLINE rather than as a
- * blob: the envelope is a few hundred bytes (what kind, the words, the key and
- * digest of any media), and a blob would be a second round trip for every
- * status in a list. The media itself is a blob, named inside that envelope,
- * fetched only when somebody opens the update.
- *
- * `status_blob_ids` duplicates what the ciphertext already names, for the same
- * reason `history_offers.chunk_blob_ids` does: retention has to be answerable
- * with `blobs.id = any(...)` by a server that cannot read the envelope.
+ * `statuses.payload` is AES-256-GCM ciphertext stored INLINE: the envelope is
+ * a few hundred bytes (what kind, the words, the Oxy file, key and digest of
+ * any media), and a file would be a second round trip for every status in a
+ * list. The media itself is an Oxy file of the poster's, named inside that
+ * envelope and fetched only when somebody opens the update, the way a chat
+ * attachment is (ADR 0005). Allo stores no media of its own.
  *
  * Every row has a deadline, so every table here is registered in
  * `EXPIRY_SWEEP_TARGETS` with a leading index on the column the sweep reads.
@@ -40,8 +37,6 @@ export const statuses = pgTable(
     nonce: bytea().notNull(),
     /** Of the ciphertext, so a recipient verifies before decrypting. */
     sha256: text().notNull(),
-    /** The blobs the envelope names, so the collector can see them without reading it. */
-    blobIds: text().array().notNull().default([]),
     signature: text().notNull(),
     /** The author's own idempotency key, so a retried post is the same status. */
     idempotencyKey: text().notNull(),

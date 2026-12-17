@@ -20,7 +20,6 @@ src/
 ├── conversations.ts    # ConversationSummary, create/list, dmKeyFor()
 ├── events.ts           # ConversationEvent, SubmitEventRequest (+ CommitInfo), ControlEvent
 ├── sync.ts             # the delivery stream, cursors, Socket.IO event payloads
-├── blobs.ts            # encrypted blob upload/download
 ├── appMessage.ts       # the E2EE envelope (plaintext before MLS), encode/decode
 ├── api.ts              # legacy success/error envelope (directory routes only)
 ├── directory.ts        # people directory DTOs (the Oxy lookups, projected)

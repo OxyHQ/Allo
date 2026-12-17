@@ -7,15 +7,13 @@
  *
  * What this proves that the unit suites cannot: the engine's request signing, its MLS commits, Welcomes, external joins,
  * removals and attachment cipher all round-trip through THIS server's rules, and the server never holds a byte of
- * plaintext, asserted by searching every stored payload and blob.
+ * plaintext, asserted by searching every stored payload.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { and, eq } from 'drizzle-orm';
 import * as schema from '../../db/schema';
-import { createHash } from 'node:crypto';
-import { BLOB_SHA256_HEADER } from '@allo/shared-types';
-import type { Attachment, TestDevice } from './device';
+import type { Attachment } from './device';
 import {
   Harness,
   logMark,
@@ -224,8 +222,8 @@ describe('the engine against the real backend', () => {
     await waitHeld(bob, conv.id);
 
     // AlloSDK's attachment message (ADR 0005): the file sealed a chunk at a time under a fresh key (`fileKey`,
-    // `fileSeal`) and stored as ciphertext; the key travels only inside the MLS message. Here the ciphertext is kept in
-    // Allo's blob store, where the app keeps it in the person's Oxy files.
+    // `fileSeal`) and stored as ciphertext in the sender's Oxy files; the key travels only inside the MLS message.
+    // Oxy files is not this server, so a map stands in for it here: Allo never sees the file, sealed or not.
     const bytes = new Uint8Array(5000).map((_, i) => (i * 7) & 0xff);
     const caption = h.unique('cap');
     const key = await alice.engine.call<string>('fileKey');
@@ -238,7 +236,8 @@ describe('the engine against the real backend', () => {
       }),
       'base64',
     );
-    const uploaded = await uploadBlob(alice, sealed);
+    const uploaded = crypto.randomUUID();
+    const oxyFiles = new Map<string, Buffer>([[uploaded, sealed]]);
     const file: Attachment = {
       id: uploaded,
       key,
@@ -250,7 +249,7 @@ describe('the engine against the real backend', () => {
       name: 'data.bin',
     };
     await alice.exclusive(() =>
-      alice.postSealed(JSON.stringify({ v: 1, t: 'attachment', file, caption }), conv, [uploaded]),
+      alice.postSealed(JSON.stringify({ v: 1, t: 'attachment', file, caption }), conv),
     );
     await waitFor(async () => {
       await bob.sync();
@@ -259,7 +258,7 @@ describe('the engine against the real backend', () => {
     const got = bob.timeline(conv.id).find((m) => m.attachment)!;
     expect(got.text).toBe(caption);
     expect(got.attachment?.plain).toBe(5000);
-    const fetched = await downloadBlob(bob, got.attachment!.id);
+    const fetched = oxyFiles.get(got.attachment!.id)!;
     const opened = await bob.engine.call<string>('fileOpen', {
       key: got.attachment!.key,
       index: 0,
@@ -268,13 +267,8 @@ describe('the engine against the real backend', () => {
     });
     expect(Buffer.compare(Buffer.from(opened, 'base64'), Buffer.from(bytes))).toBe(0);
 
-    // The blob row holds ciphertext, is retained (referenced by the event), and no blob or payload anywhere contains a
-    // window of the plaintext.
-    const [blob] = await h.db.select().from(schema.blobs).where(eq(schema.blobs.id, uploaded));
-    expect(blob.expiresAt).toBeNull();
-    expect(blob.size).toBe(sealed.toString('base64').length);
+    // No payload anywhere contains a window of the plaintext.
     const window = Buffer.from(bytes.subarray(0, 64));
-    for (const stored of await h.allBlobBytes()) expect(stored.includes(window)).toBe(false);
     for (const payload of await h.allPayloads()) expect(payload.includes(window)).toBe(false);
     await stopAll(alice, bob);
   }, 60_000);
@@ -297,43 +291,3 @@ describe('the engine against the real backend', () => {
     ).toBe(true);
   });
 });
-
-/**
- * `POST /v1/blobs`, signed by the device: its id. The engine signs a request over its exact text, so the ciphertext goes up
- * as base64 text (the bytes Allo stores are that text).
- */
-async function uploadBlob(device: TestDevice, ciphertext: Buffer): Promise<string> {
-  const body = ciphertext.toString('base64');
-  const headers = await device.engine.call<Record<string, string>>('signRequest', {
-    method: 'POST',
-    target: '/v1/blobs',
-    timestampMs: Date.now(),
-    body,
-  });
-  const response = await fetch(`${h.baseUrl}/v1/blobs`, {
-    method: 'POST',
-    headers: {
-      ...headers,
-      authorization: device.bearer(),
-      'content-type': 'application/octet-stream',
-      [BLOB_SHA256_HEADER]: createHash('sha256').update(body).digest('hex'),
-    },
-    body,
-  });
-  expect(response.status).toBe(201);
-  return ((await response.json()) as { blobId: string }).blobId;
-}
-
-/** `GET /v1/blobs/:id`, signed by the device: the ciphertext. */
-async function downloadBlob(device: TestDevice, id: string): Promise<Buffer> {
-  const headers = await device.engine.call<Record<string, string>>('signRequest', {
-    method: 'GET',
-    target: `/v1/blobs/${id}`,
-    timestampMs: Date.now(),
-  });
-  const response = await fetch(`${h.baseUrl}/v1/blobs/${id}`, {
-    headers: { ...headers, authorization: device.bearer() },
-  });
-  expect(response.status).toBe(200);
-  return Buffer.from(await response.text(), 'base64');
-}

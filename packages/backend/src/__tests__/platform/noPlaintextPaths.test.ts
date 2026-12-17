@@ -187,7 +187,6 @@ describe('the contract', () => {
       ...extra,
     });
     expect(Object.keys(status).sort()).toEqual([
-      'blobIds',
       'expiresAt',
       'id',
       'idempotencyKey',

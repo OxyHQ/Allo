@@ -8,10 +8,10 @@ and query strings with them. This page is
 the human index of that package; the schema is the source of truth where the
 two disagree.
 
-Everything is JSON except blob bodies. Bytes travel as standard, padded
+Everything is JSON. Bytes travel as standard, padded
 base64 in JSON and as unpadded base64url in URLs and headers. Timestamps are
 ISO-8601 strings. Ids are opaque text (`idSchema`): a uuid v7, a 24-hex
-ObjectId or a 64-hex blob id all pass, and nothing may assume one of them.
+ObjectId or a 64-hex id all pass, and nothing may assume one of them.
 
 ## Errors
 
@@ -28,7 +28,7 @@ Every non-2xx answer is `ErrorResponse`:
 | `unauthorized` | 401 | no or invalid Oxy session; instance signature missing, stale or wrong |
 | `forbidden` | 403 | authenticated, but not allowed: not a member, not the owner, another account's instance |
 | `not_accepted` | 403 | the person takes no new chat from the caller: their "who can message you" (`details.reason`: `nobody`, `following`); a block either way stays `forbidden` |
-| `not_found` | 404 | the conversation, instance, event or blob does not exist for this caller |
+| `not_found` | 404 | the conversation, instance or event does not exist for this caller |
 | `validation_failed` | 400 | the body or query did not satisfy its schema; `details` carries the zod issues |
 | `epoch_conflict` | 409 | an event at a stale epoch, or a `PUT group-info` for an epoch that is not the current one; `details: EpochConflictDetails` `{ currentEpoch }` |
 | `group_info_missing` | 409 | an `external` or `resync` commit, but the server holds no `GroupInfo` for the conversation's current epoch (its last commit predates the field); wait for an elector |
@@ -36,9 +36,7 @@ Every non-2xx answer is `ErrorResponse`:
 | `instance_revoked` | 403 | the signing instance is `revoked` |
 | `key_packages_exhausted` | 409 | a claim found nothing for a required instance |
 | `idempotency_conflict` | 409 | the idempotency key was used before with a different body |
-| `payload_too_large` | 413 | event payload, blob or body over its bound |
-| `transfer_key_missing` | 409 | a history offer names a recipient that has no `transferPublicKey` yet |
-| `backup_not_found` | 404 | `DELETE /v1/accounts/me/backup` when the account has no backup |
+| `payload_too_large` | 413 | event payload or body over its bound |
 | `rate_limited` | 429 | slow down |
 | `unavailable` | 503 | a dependency is down; retry, do not sign out |
 | `internal` | 500 | a bug |
@@ -82,7 +80,7 @@ is, byte for byte:
   scheme or host (`/v1/sync?cursor=MA&limit=50`).
 - `timestampMs` is the same integer sent in `X-Allo-Timestamp`.
 - `bodySha256Hex` is the lowercase hex SHA-256 of the RAW body bytes as
-  transmitted — the serialised JSON, or the blob bytes — or of the empty
+  transmitted (the serialised JSON), or of the empty
   string (`e3b0c442…b855`, `EMPTY_BODY_SHA256_HEX`) when the request has no
   body.
 
@@ -138,8 +136,8 @@ row of the retired enrollment flow (the deleted `/v1/instances`) is no device: i
 `ClientInstance` carries `enrolledAt`, `revokedAt`, `lastSeenAt`, `approvedByInstanceId`, `approvalSignature`,
 `enrollmentChallenge` and `transferPublicKey` as always-present, nullable fields, mirroring the columns behind them;
 the approval fields are set only on rows of the retired flow. `transferPublicKey` (`x25519PublicKeySchema`, 44 chars)
-is the key a donor seals an archive key to when it offers this device its history (see "History" below); it is required
-at registration, and an offer to a row without one is refused with `transfer_key_missing`.
+is what is sealed to this one device alone (the history its account's other devices send it, a status key, see
+"Statuses" below); Key Transparency publishes it beside the signing key, and it is required at registration.
 
 ### Key packages (`keyPackages.ts`)
 
@@ -221,7 +219,7 @@ message.
 | POST | `/v1/conversations/:id/events` | instance-signed | `SubmitEventRequest` | `SubmitEventResponse` `{ event: { id, seq, createdAt } }` | `validation_failed`, `not_found`, `forbidden`, `epoch_conflict`, `idempotency_conflict`, `payload_too_large` |
 | GET | `/v1/conversations/:id/events?after=&limit=` | instance-signed | query `ListEventsQuery` | `ListEventsResponse` `{ events, hasMore }` | `not_found`, `validation_failed` |
 
-`SubmitEventRequest` is `{ idempotencyKey, kind: mls_commit|mls_proposal|app_message, epoch, payload: base64 ≤1 MiB, commit?: CommitInfo, blobIds?: 0..16 }`.
+`SubmitEventRequest` is `{ idempotencyKey, kind: mls_commit|mls_proposal|app_message, epoch, payload: base64 ≤1 MiB, commit?: CommitInfo }`.
 The schema enforces that `commit` is present exactly when `kind` is
 `mls_commit`, and that `commit.newEpoch === epoch + 1`. `CommitInfo` is
 `{ newEpoch, kind?: member|external|resync, addedLeaves: [{ instanceId, accountId }], removedLeaves: [instanceId], welcome?: { payload, recipients: [instanceId] (1..) }, groupInfo: base64 }`.
@@ -284,7 +282,7 @@ Server rules, one transaction under `FOR UPDATE` on the conversation:
 - `seq` is dense per conversation; deliveries are written in the same
   transaction and recipients are nudged after it commits.
 
-`ConversationEvent` is `{ id, conversationId, seq, kind, epoch, senderAccountId, senderInstanceId | null, payload: base64, blobIds, createdAt }`.
+`ConversationEvent` is `{ id, conversationId, seq, kind, epoch, senderAccountId, senderInstanceId | null, payload: base64, createdAt }`.
 `senderAccountId` and `senderInstanceId` are the server's labels, for routing only: a client takes who sent a message
 from its MLS credential, and whether it is its own from its sender data (`allo-engine`'s `open`), never from them.
 A `control` event has `senderAccountId` = `SERVER_SENDER_ID` (`allo:server`),
@@ -346,155 +344,6 @@ hands it back; it never compares two as text. `SyncDelivery` is
 `{ cursor, conversationId, event: ConversationEvent }`; acking a cursor acks
 everything up to it. `nextCursor` equals the request cursor when nothing came
 back.
-
-### Blobs (`blobs.ts`)
-
-| method | path | auth | request | response | errors |
-| --- | --- | --- | --- | --- | --- |
-| POST | `/v1/blobs` | instance-signed | raw `application/octet-stream` body, `Content-Length`, header `X-Allo-Blob-Sha256` (lowercase hex) | `UploadBlobResponse` `{ blobId, size }` | `validation_failed` (digest mismatch or missing), `payload_too_large` |
-| GET | `/v1/blobs/:id` | instance-signed | — | the bytes, `application/octet-stream` | `not_found` |
-
-The signature of a blob upload covers the blob bytes (`bodySha256Hex` is their
-digest, the same value as `X-Allo-Blob-Sha256`). Any authenticated instance may
-read a blob by id: ids are unguessable and the content is ciphertext whose key
-travels only inside a `media` app message. A blob nobody references expires
-seven days after upload; one referenced from an event's `blobIds` is kept.
-Bound: `DEFAULT_MAX_BLOB_BYTES` (25 MiB) unless the deployment says otherwise.
-
-### History (`archive.ts`, `historyOffers.ts`)
-
-How a new instance gets its timeline. A new instance is a new MLS leaf and
-live group state is NEVER copied between instances; history reaches it by an
-end-to-end-encrypted transfer from another instance of the same account (an
-offer), or by an encrypted backup (next section). The server stores ciphertext
-chunks, a signed manifest and a sealed key, and can open none of them.
-
-| method | path | auth | request | response | errors |
-| --- | --- | --- | --- | --- | --- |
-| POST | `/v1/instances/:id/history-offers` | instance-signed | `CreateHistoryOfferRequest` (`:id` is the recipient and must equal `recipientInstanceId`) | `HistoryOfferResponse` `{ offer }` | `validation_failed` (a non-`transfer` manifest included), `not_found` (recipient, or a chunk blob), `forbidden` (recipient is another account's, or a chunk blob is), `instance_not_active` (recipient), `transfer_key_missing`, `unauthorized` (bad manifest signature) |
-| GET | `/v1/instances/me/history-offers` | instance-signed | — | `ListHistoryOffersResponse` `{ offers }` — the caller's `pending` offers | — |
-| POST | `/v1/instances/me/history-offers/:id/consume` | instance-signed | — | `HistoryOfferResponse` `{ offer }` with `status: "consumed"` | `not_found` (not the caller's, or not pending) |
-
-`HistoryOffer` is `{ id, accountId, donorInstanceId, recipientInstanceId, manifest: ArchiveManifest, sealedKey, manifestSignature, status: pending|consumed|expired, createdAt, expiresAt }`.
-`CreateHistoryOfferRequest` is `{ recipientInstanceId, manifest, sealedKey, manifestSignature }`.
-
-Server rules for creating an offer: the donor (the signing instance) is
-active; the recipient is an active instance of the SAME account and has a
-`transferPublicKey` (else `409 transfer_key_missing`); every
-`manifest.chunkBlobIds` entry exists and belongs to the donor's account;
-`manifestSignature` verifies against the DONOR's signing key over
-`archiveManifestMessage(manifest)`; one pending offer per (donor, recipient) —
-a newer one marks the older `expired`. The offer expires `HISTORY_OFFER_TTL_MS`
-(7 days) after creation. On creation the server emits `history.offer
-{ offerId }` to `instance:<recipient>`. Blobs referenced by an offer are kept
-while it is pending and released for collection a day after it is consumed,
-expired or replaced.
-
-The recipient trusts nothing the server says about the donor. Before
-downloading a chunk it verifies the donor's enrollment chain, verifies
-`manifestSignature` against the donor's signing key, and opens `sealedKey`
-with its own transfer key; it imports only from a VERIFIED same-account
-instance.
-
-#### The archive
-
-`Archive` (`archiveV1Schema`) is the plaintext an instance exports. It exists
-only on devices:
-
-```ts
-type ArchiveV1 = {
-  v: 1; createdAt: iso; accountId; appId;
-  conversations: Array<{ id; kind; appId; title: string | null; memberAccountIds: string[]; createdAt }>;
-  events: Array<{ conversationId; eventId; seq; senderAccountId; senderInstanceId: string | null; sentAt; message: AppMessage }>;
-  mediaKeys: Array<{ conversationId; blobId; key: base64; nonce: base64; sha256: hex; thumbnail?: { blobId; key; nonce; sha256 } }>;
-};
-```
-
-Every event carries its DECRYPTED `AppMessage`, never MLS ciphertext.
-`encodeArchive` produces UTF-8 JSON (validating first, so a malformed archive
-is never encrypted); `decodeArchive` parses and validates, throwing
-`ArchiveDecodeError` on anything else — including an event whose `message` is
-not an `AppMessage`.
-
-The archive is encrypted client-side as CHUNKS: the `encodeArchive` bytes are
-split into pieces of at most `ARCHIVE_CHUNK_MAX_BYTES` (4 MiB); each piece is
-AES-256-GCM under the 32-byte archive key with a random 12-byte nonce PREFIXED
-to the ciphertext and the AAD `archiveChunkAad(i, n)` =
-`"allo-archive-v1:" + i + "/" + n` (`ARCHIVE_CHUNK_AAD_PREFIX`, index and
-total, so a chunk cannot be dropped, duplicated or reordered without the
-decryption failing); each chunk is uploaded as one blob through `POST /v1/blobs`.
-
-#### The manifest
-
-`ArchiveManifest` (`archiveManifestSchema`) is what the server stores about an
-archive:
-
-```ts
-type ArchiveManifest = {
-  v: 1; kind: "transfer" | "backup"; createdAt: iso;
-  conversationCount: number; eventCount: number;
-  chunkBlobIds: string[];   // 1..512, in order
-  plaintextSha256: hex;     // of the whole encodeArchive output, checked after decryption
-};
-```
-
-The producer signs it with its instance Ed25519 key over the UTF-8 bytes of
-`archiveManifestMessage(manifest)`, byte for byte:
-
-```
-"allo-archive-manifest-v1\n" + canonicalJson(manifest)
-```
-
-`canonicalJson` is JSON with object keys sorted recursively, no whitespace and
-`undefined` members omitted, so two producers serialising the same manifest
-sign the same bytes. `kind` is inside the signed bytes:
-`createHistoryOfferRequestSchema` refuses a manifest whose kind is not
-`transfer` and `putBackupRequestSchema` one whose kind is not `backup`, so a
-signature made for one cannot be replayed as the other.
-
-#### Sealing the archive key
-
-For a transfer, `sealedKey` is the 32-byte archive key sealed to the
-recipient's `transferPublicKey` with HPKE base mode, X25519-HKDF-SHA256 /
-AES-128-GCM, info `HISTORY_KEY_SEAL_INFO` = `"allo-history-key-v1"`; the wire
-value is `enc || ct`, base64 (`sealedKeySchema`, at most 4096 chars).
-
-### Backups (`backups.ts`)
-
-One encrypted archive per account, unlocked by a recovery phrase the user
-holds and the server never sees. If every device and the phrase are lost,
-history is gone.
-
-| method | path | auth | request | response | errors |
-| --- | --- | --- | --- | --- | --- |
-| PUT | `/v1/accounts/me/backup` | instance-signed | `PutBackupRequest` | `BackupResponse` `{ backup }` — replaces the previous backup | `validation_failed` (a non-`backup` manifest included), `not_found` / `forbidden` (a chunk blob), `unauthorized` (bad manifest signature) |
-| GET | `/v1/accounts/me/backup` | instance-signed | — | `BackupResponse` `{ backup: AccountBackup \| null }` — `null` when the account has none | — |
-| DELETE | `/v1/accounts/me/backup` | instance-signed | — | `204` | `backup_not_found` |
-
-`PutBackupRequest` is `{ manifest (kind "backup"), keyCheck, manifestSignature }`;
-`AccountBackup` is `{ accountId, instanceId, manifest, keyCheck, manifestSignature, updatedAt }`,
-where `instanceId` is the instance that wrote it and whose key verifies
-`manifestSignature` (checked at `PUT` time against the writing instance). The
-chunk blobs are kept while the backup exists and released a day after it is
-replaced or deleted.
-
-#### The backup key
-
-Derivation is a client concern, but the contract fixes it so every client
-derives the same key:
-
-- 12-word BIP39 (English) phrase → 128-bit entropy;
-- `HKDF-SHA256(ikm = entropy, salt = BACKUP_KDF_SALT, info = accountId)` →
-  32-byte backup key, with `BACKUP_KDF_SALT` = `"allo-backup-v1"`;
-- the backup key IS the archive key: the chunks are encrypted under it exactly
-  as described above.
-
-`keyCheck` is `HMAC-SHA256(key = backup key, message = BACKUP_KEY_CHECK_MESSAGE)`
-with `BACKUP_KEY_CHECK_MESSAGE` = `"allo-backup-key-check-v1"`, base64 of the
-32-byte output (`backupKeyCheckSchema`, 44 chars). A client that derives a key
-from a typed phrase compares its own HMAC to the stored `keyCheck` and refuses
-a wrong phrase before downloading a single chunk. The server stores and
-returns `keyCheck` and learns nothing from it.
 
 ### Directory (unchanged)
 
@@ -572,11 +421,12 @@ rows are operational and the sweep takes them a day later.
 | `GET /v1/statuses/:id/views` | instance | — | `ListStatusViewsResponse` `{ views, total }`; author only |
 
 One ciphertext, a key sealed per recipient DEVICE. The poster encrypts the
-whole update (its kind, its words, and the key and digest of any media blob)
-under a random per-status key, and HPKE-seals that key to each recipient
-instance's `transferPublicKey` with `info = STATUS_KEY_SEAL_INFO` — the same
-primitive a history offer uses, with its own domain separator. The server
-stores a body it cannot open and `N` sealed keys it cannot use.
+whole update (its kind, its words, and the Oxy file, key and digest of any
+media) under a random per-status key, and HPKE-seals that key to each recipient
+instance's `transferPublicKey` with `info = STATUS_KEY_SEAL_INFO`. The server
+stores a body it cannot open and `N` sealed keys it cannot use. A photo or
+video is an Oxy file of the poster's, sealed on the device exactly as a chat
+attachment is (ADR 0005): Allo stores no media.
 
 The audience is resolved on the DEVICE; the server is never asked who your
 contacts are. What it decides is delivery, and it refuses three kinds of
@@ -599,8 +449,8 @@ ciphertext, BEFORE decrypting; it also keeps the deadline it verified rather
 than a later claim.
 
 Expiry is the ordinary sweep: `statuses`, `status_keys` and `status_views` all
-carry the deadline, and the blobs the envelope named are dated a day out ahead
-of the delete, exactly as a history offer's chunks are.
+carry the deadline. The media the envelope names lives in the poster's Oxy
+files, which the sweep does not touch.
 
 ## Presence (`presence.ts`)
 
@@ -643,7 +493,6 @@ and `ClientToServerEvents` are the handler maps for Socket.IO's generics.
 | `call.incoming` | server → client (`instance:<rung device>`) | `CallIncomingEvent` `{ callId, conversationId, initiatorAccountId, mode, group }` | somebody is calling this device; the offer itself arrives encrypted, in the conversation |
 | `call.updated` | server → client | `CallUpdatedEvent` `{ callId, state, answeredByInstanceId, endReason }` | the call moved: answered elsewhere, declined, ended, or the ring gave up |
 | `status.posted` | server → client (`instance:<recipient>`) | `StatusPostedEvent` `{ statusId, authorAccountId }` | somebody this device holds a key for posted a status; re-read `GET /v1/statuses` |
-| `history.offer` | server → client (`instance:<recipient>`) | `HistoryOfferEvent` `{ offerId }` | another instance of the account offered this one its history; pull `GET /v1/instances/me/history-offers` and verify the donor before accepting |
 
 ## The application message (`appMessage.ts`)
 
@@ -652,17 +501,16 @@ never sees it. `encodeAppMessage` produces UTF-8 JSON (validating first, so a
 malformed envelope is never encrypted) and `decodeAppMessage` parses and
 validates, throwing `AppMessageDecodeError` on anything else. `v` is `1`;
 `t` is one of `text`, `edit`, `delete`, `reaction`, `read`, `delivered`,
-`media`, `conversation`, `poll`, `poll_vote`, `location`, `contact`, `pin`,
+`conversation`, `poll`, `poll_vote`, `location`, `contact`, `pin`,
 `typing`. A control kind carries `ctl: true`, and a receiver decodes with
 `decodeAppMessageOrIgnore`, which answers `null` for a marked kind it does not
 know rather than reporting a message it cannot read — so a kind added in a
 later release is ignored in silence by the releases before it. `EventRef` names another message as
 `{ kind: "event", conversationId, eventId }` once the server has assigned an
 id, or `{ kind: "local", conversationId, idempotencyKey }` while it is still
-the sender's local echo. A `media` message carries the blob id, the 32-byte
-content key, the nonce, the ciphertext digest, mime, filename, plaintext size,
-`kind: image|video|audio|voice|file`, optional dimensions, duration, caption
-and an encrypted thumbnail of the same shape.
+the sender's local echo. A file is AlloSDK's `attachment` message (ADR 0005),
+which names an Oxy file; the `media` kind that named a blob of Allo's own store
+went with that store.
 
 `{ v: 1, t: "delivered", upTo: EventRef }` is a delivery receipt: a RECEIVING
 instance sends it once it has imported everything up to `upTo`, encrypted like

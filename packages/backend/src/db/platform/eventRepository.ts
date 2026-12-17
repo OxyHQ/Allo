@@ -54,7 +54,6 @@ import { getDb, type AlloDatabaseOrTransaction, type AlloTransaction } from '../
 import { requireTransaction } from '../moderation/transactionGuard';
 import { conversationEvents, type EventKind } from '../schema/events';
 import { assertContactAllowed } from '../social/blockRepository';
-import { retainBlobs } from './blobRepository';
 import {
   findAddableInstances,
   findMember,
@@ -84,7 +83,6 @@ export const EVENT_COLUMNS = {
   senderAccountId: conversationEvents.senderAccountId,
   senderInstanceId: conversationEvents.senderInstanceId,
   payload: conversationEvents.payload,
-  blobIds: conversationEvents.blobIds,
   createdAt: conversationEvents.createdAt,
 } as const;
 
@@ -110,7 +108,6 @@ interface InsertEventInput {
   senderInstanceId: string | null;
   idempotencyKey: string | null;
   payload: Buffer;
-  blobIds: string[];
   /** One recipient device (`to`), for an app message the sender's own other device alone reads. */
   targetInstanceId?: string | null;
 }
@@ -292,7 +289,6 @@ export async function appendClientEvent(
   }
 
   const payload = Buffer.from(request.payload, 'base64');
-  const blobIds = request.blobIds ?? [];
   // Every leaf active at THIS epoch of a joined account, minus the sender. For
   // a commit that is exactly who must learn the epoch moved — the leaves it
   // removes included, whatever their account's row says.
@@ -322,13 +318,11 @@ export async function appendClientEvent(
         senderInstanceId: sender.instanceId,
         idempotencyKey: request.idempotencyKey,
         payload,
-        blobIds,
         targetInstanceId: request.to ?? null,
       },
       tx,
     );
     await insertDeliveries({ eventId: event.id, conversationId, instanceIds: recipients }, tx);
-    await retainBlobs(blobIds, tx);
     await updateConversationCounters(conversationId, { currentEpoch: epoch, lastSeq: seq }, tx);
     return {
       event: { id: event.id, seq, createdAt: event.createdAt },
@@ -489,12 +483,10 @@ export async function appendClientEvent(
       senderInstanceId: sender.instanceId,
       idempotencyKey: request.idempotencyKey,
       payload,
-      blobIds,
     },
     tx,
   );
   await insertDeliveries({ eventId: commitEvent.id, conversationId, instanceIds: recipients }, tx);
-  await retainBlobs(blobIds, tx);
 
   const welcomed = new Set(welcome?.recipients ?? []);
   for (const added of commit.addedLeaves) {
@@ -580,7 +572,6 @@ export async function appendClientEvent(
         senderInstanceId: sender.instanceId,
         idempotencyKey: null,
         payload: Buffer.from(welcome.payload, 'base64'),
-        blobIds: [],
       },
       tx,
     );
@@ -640,7 +631,6 @@ export async function appendControlEvent(
       senderInstanceId: null,
       idempotencyKey: null,
       payload: Buffer.from(JSON.stringify(input.control), 'utf8'),
-      blobIds: [],
     },
     tx,
   );

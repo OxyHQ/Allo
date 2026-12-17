@@ -94,6 +94,21 @@ describe('the migrations', () => {
       expect(names, `${table} is declared but was not created`).toContain(table);
     }
   });
+
+  it('drop the retired blob store, account backups and history offers, and the blob ids on events and statuses', async () => {
+    const tables = await client<{ table_name: string }[]>`
+      select table_name from information_schema.tables where table_schema = 'public'
+    `;
+    const names = tables.map((row) => row.table_name);
+    for (const retired of ['blobs', 'blob_bytes', 'account_backups', 'history_offers']) {
+      expect(names, `${retired} is retired`).not.toContain(retired);
+    }
+    const columns = await client<{ table_name: string }[]>`
+      select table_name from information_schema.columns
+      where table_schema = 'public' and column_name = 'blob_ids'
+    `;
+    expect(columns.map((row) => row.table_name)).toEqual([]);
+  });
 });
 
 describe('the expiry sweep', () => {
@@ -102,10 +117,8 @@ describe('the expiry sweep', () => {
     // table twice, and the whole point is that no deadline table is missing.
     const tables = EXPIRY_SWEEP_TARGETS.map((target) => getTableName(target.table)).sort();
     expect(tables).toEqual([
-      'blobs',
       'call_participants',
       'calls',
-      'history_offers',
       'instance_deliveries',
       'moderation_events',
       'moderation_outbox',

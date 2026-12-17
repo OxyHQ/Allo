@@ -22,7 +22,6 @@ import { createChatPrivacyRoutes } from './routes/chatPrivacy';
 import { createPlusRoutes } from './routes/plus';
 import profileSettingsRoutes from './routes/profileSettings';
 import reportsRoutes from './routes/reports';
-import { blobMaxBytes } from './services/platform/blobService';
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -77,7 +76,6 @@ export function createRuntimeApp(deps: { ecosystemActivity?: RequestHandler } = 
       chatPrivacy: createChatPrivacyRoutes(),
     },
     checkPostgres: checkPostgresHealth,
-    blobMaxBytes: blobMaxBytes(),
   });
   return { app, oxy };
 }

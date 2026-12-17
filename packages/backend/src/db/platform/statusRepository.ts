@@ -11,12 +11,10 @@
  * nobody should pay nothing for a feature it does not use.
  */
 
-import { and, desc, eq, gt, inArray, notExists, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { uuidv7 } from '@oxy.so/db';
 import { requireTransaction } from '../moderation/transactionGuard';
-import type { AlloDatabase, AlloDatabaseOrTransaction } from '../index';
-import { blobs } from '../schema/blobs';
-import { namedByBackup, namedByEvent, namedByPendingOffer } from './historyRepository';
+import type { AlloDatabaseOrTransaction } from '../index';
 import { statuses, statusKeys, statusViews } from '../schema/statuses';
 
 /** The whole row, ciphertext included. Named so the reader sees the opt-in. */
@@ -27,7 +25,6 @@ const STATUS_WITH_CIPHERTEXT = {
   payload: statuses.payload,
   nonce: statuses.nonce,
   sha256: statuses.sha256,
-  blobIds: statuses.blobIds,
   signature: statuses.signature,
   state: statuses.state,
   createdAt: statuses.createdAt,
@@ -46,7 +43,6 @@ export interface InsertStatusInput {
   payload: Buffer;
   nonce: Buffer;
   sha256: string;
-  blobIds: string[];
   signature: string;
   idempotencyKey: string;
   expiresAt: Date;
@@ -179,7 +175,7 @@ export async function holdsKey(
 
 /**
  * The author took it down. The row stays until its deadline so a device that
- * already has it can be told it is gone, and the blobs are released with it.
+ * already has it can be told it is gone.
  */
 export async function markStatusDeleted(
   id: string,
@@ -242,70 +238,6 @@ export async function listViews(
     total: rows.length,
   };
 }
-
-/**
- * `NOT EXISTS (a live status naming the blob)`.
- *
- * The blob collector consults this the way it consults pending offers, the
- * backup and events: a picture attached to a status that is still live must
- * not be reaped out from under it, whatever else stopped naming it.
- */
-export const namedByLiveStatus = (db: AlloDatabaseOrTransaction) =>
-  notExists(
-    db
-      .select({ one: sql`1` })
-      .from(statuses)
-      .where(
-        and(
-          sql`${statuses.expiresAt} > now()`,
-          eq(statuses.state, 'live'),
-          sql`${statuses.blobIds} @> array[${blobs.id}]::text[]`,
-        ),
-      ),
-  );
-
-/**
- * Date the blobs of every status past its deadline, so the collector reaps
- * them on its own schedule — unless something else still names them.
- *
- * The same shape as `releaseDueHistoryOffers`, and for the same reason: the
- * server cannot read the envelope that names a blob, so the deadline of the
- * thing that named it is all it has to go on. Returns how many blobs were
- * dated, which is what the sweep logs.
- */
-export async function releaseDueStatusBlobs(db: AlloDatabase): Promise<number> {
-  return db.transaction(async (tx) => {
-    const rows = await tx
-      .select({ blobIds: statuses.blobIds })
-      .from(statuses)
-      .where(sql`${statuses.expiresAt} <= now()`);
-    const ids = [...new Set(rows.flatMap((row) => row.blobIds))];
-    if (ids.length === 0) return 0;
-    const dated = await tx
-      .update(blobs)
-      .set({ expiresAt: sql`now() + make_interval(secs => ${STATUS_BLOB_RELEASE_TTL_MS / 1_000})` })
-      .where(
-        and(
-          inArray(blobs.id, ids),
-          namedByPendingOffer(tx),
-          namedByBackup(tx),
-          namedByEvent(tx),
-          namedByLiveStatus(tx),
-        ),
-      )
-      .returning({ id: blobs.id });
-    return dated.length;
-  });
-}
-
-/**
- * How long a released status blob survives.
- *
- * A day, like a history chunk's: a device that started fetching a picture just
- * as the status expired finishes, rather than failing halfway through on a
- * body that vanished.
- */
-export const STATUS_BLOB_RELEASE_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** Statuses of these ids that are still live. Used to keep a listing honest about what it hands back. */
 export async function liveStatusIds(

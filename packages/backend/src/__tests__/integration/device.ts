@@ -109,7 +109,6 @@ export interface ServerEvent {
   senderAccountId: string;
   senderInstanceId: string | null;
   payload: string;
-  blobIds?: string[];
   createdAt: string;
 }
 
@@ -120,7 +119,6 @@ export type Submit = {
   epoch: number;
   payload: string;
   commit?: Record<string, unknown>;
-  blobIds?: string[];
 };
 
 interface Opened {
@@ -749,7 +747,7 @@ export class TestDevice {
   }
 
   /** Seals one app message (`body`, its JSON) and posts it, looking up any account the engine cannot vouch for once. */
-  async postSealed(body: string, conversation: Held, blobIds?: string[]): Promise<string> {
+  async postSealed(body: string, conversation: Held): Promise<string> {
     let event: Submit;
     try {
       event = await this.engine.call<Submit>('seal', { groupId: conversation.groupId, text: body });
@@ -775,7 +773,6 @@ export class TestDevice {
         });
       }
     }
-    if (blobIds?.length) event.blobIds = blobIds;
     await this.save();
     const answer = await this.signed<{ event: { id: string } }>(
       'POST',

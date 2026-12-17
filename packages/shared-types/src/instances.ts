@@ -40,10 +40,10 @@ export const clientInstanceSchema = z.object({
   /** Raw 32-byte Ed25519 public key, base64. */
   signingPublicKey: ed25519PublicKeySchema,
   /**
-   * Raw 32-byte X25519 public key, base64: what a donor instance seals an
-   * archive key to when it offers this instance its history. `null` on an
-   * instance registered before the field existed; an offer to such an
-   * instance is refused with `transfer_key_missing`.
+   * Raw 32-byte X25519 public key, base64: what is sealed to this one device
+   * (the history its account's other devices send it, a status key). Key
+   * Transparency publishes it with the signing key. `null` on an instance
+   * registered before the field existed.
    */
   transferPublicKey: x25519PublicKeySchema.nullable(),
   status: instanceStatusSchema,

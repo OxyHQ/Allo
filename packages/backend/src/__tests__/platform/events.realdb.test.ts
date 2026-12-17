@@ -542,26 +542,23 @@ describe('POST /v1/conversations/:id/events', () => {
     expect(onProposal.status).toBe(400);
   });
 
-  it('keeps the blobs an event declares', async () => {
-    const { a, conversationId } = await dmBetween(h.app);
-    const upload = await a.uploadBlob(Buffer.from('encrypted media bytes'));
-    expect(upload.status).toBe(201);
-    let [blob] = await h.db
-      .select()
-      .from(schema.blobs)
-      .where(eq(schema.blobs.id, upload.body.blobId));
-    expect(blob.expiresAt).not.toBeNull();
+  it('accepts an event that still names blobIds, and neither stores nor answers them (the blob store is gone)', async () => {
+    const { a, b, conversationId } = await dmBetween(h.app);
     await a
       .signed('post', `/v1/conversations/${conversationId}/events`, {
         idempotencyKey: key(),
         kind: 'app_message',
         epoch: 1,
-        payload: base64('media-message'),
-        blobIds: [upload.body.blobId],
+        payload: base64('legacy-media-message'),
+        blobIds: ['0192a1b2-3c4d-7e5f-8a9b-0c1d2e3f4a5b'],
       })
       .expect(200);
-    [blob] = await h.db.select().from(schema.blobs).where(eq(schema.blobs.id, upload.body.blobId));
-    expect(blob.expiresAt).toBeNull();
+    const listed = await b.signed('get', `/v1/conversations/${conversationId}/events`);
+    const sent = listed.body.events.find(
+      (e: { payload: string }) => e.payload === base64('legacy-media-message'),
+    );
+    expect(sent).toBeDefined();
+    expect(sent).not.toHaveProperty('blobIds');
   });
 });
 

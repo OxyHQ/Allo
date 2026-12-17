@@ -25,15 +25,11 @@ import {
   type ExpirySweepTarget,
 } from '@oxy.so/db/expiry';
 import type { AlloDatabase } from './index';
-import { expireDueOffers } from './platform/historyRepository';
-import { blobs } from './schema/blobs';
 import { instanceDeliveries } from './schema/deliveries';
-import { historyOffers } from './schema/history';
 import { pushOutbox } from './schema/pushOutbox';
 import { moderationEvents, moderationOutbox } from './schema/moderation';
 import { callParticipants, calls } from './schema/calls';
 import { statuses, statusKeys, statusViews } from './schema/statuses';
-import { releaseDueStatusBlobs } from './platform/statusRepository';
 
 export const EXPIRY_SWEEP_TARGETS: readonly ExpirySweepTarget[] = [
   {
@@ -81,30 +77,6 @@ export const EXPIRY_SWEEP_TARGETS: readonly ExpirySweepTarget[] = [
       'stays in the feed.',
   },
   {
-    table: blobs,
-    column: blobs.expiresAt,
-    retentionSeconds: 0,
-    reason:
-      'Uploaded blobs nobody referenced within seven days. `expires_at` is ' +
-      'cleared to NULL the moment an event names the blob in its `blobIds`, so ' +
-      'a dated row is by definition one no message points at. Deleting it ' +
-      'cascades to `blob_bytes`. The blob collector (`workers/blobGc.ts`) ' +
-      'covers the case this sweep cannot see: an unreferenced blob whose ' +
-      'uploader instance was revoked before the seven days ran out.',
-  },
-  {
-    table: historyOffers,
-    column: historyOffers.expiresAt,
-    retentionSeconds: 0,
-    reason:
-      'History offers, dated seven days out at insert (`HISTORY_OFFER_TTL_MS`). ' +
-      'A pending offer the recipient never consumed is gone at its deadline, ' +
-      'along with the consumed and expired rows, which are only a record. The ' +
-      "row's chunk blobs are NOT deleted here: `releaseDueHistoryOffers` runs " +
-      'ahead of this sweep in `runExpirySweep` and dates them a day out, so ' +
-      'the blob sweep above reaps them on its own schedule.',
-  },
-  {
     table: calls,
     column: calls.expiresAt,
     retentionSeconds: 0,
@@ -134,10 +106,9 @@ export const EXPIRY_SWEEP_TARGETS: readonly ExpirySweepTarget[] = [
       'Status updates, dated 24 hours out at insert (`STATUS_LIFETIME_MS`) or ' +
       'at the moment the author took one down. Deleting the row cascades to ' +
       '`status_keys` and `status_views`, so the sealed keys go with the body ' +
-      'they open and nobody is left holding a key to nothing. The media blobs ' +
-      'are NOT deleted here: `releaseDueStatusBlobs` runs ahead of this sweep ' +
-      'and dates them, so the blob sweep above reaps them on its own schedule. ' +
-      'A device that already decrypted a status keeps what it has — the server ' +
+      'they open and nobody is left holding a key to nothing. A status names ' +
+      'its media as Oxy files of the author (ADR 0005), which this sweep does ' +
+      'not touch. A device that already decrypted a status keeps what it has — the server ' +
       'cannot reach into a phone, and the screens say so rather than implying ' +
       'it can.',
   },
@@ -165,20 +136,6 @@ export const EXPIRY_SWEEP_TARGETS: readonly ExpirySweepTarget[] = [
 ];
 
 /**
- * Mark every pending offer past its deadline `expired` and date its chunks.
- *
- * Runs in {@link runExpirySweep} BEFORE the deletes, in its own transaction, so
- * a `history_offers` row is never deleted while its chunk blobs still carry
- * `expires_at = null`. The sweep itself is a plain delete and cannot do this,
- * and the alternative — leaving it to the hourly blob collector — is a race the
- * minute-cadence sweep wins almost every time. The collector's orphan pass
- * stays as the backstop for a row that goes some other way.
- */
-export async function releaseDueHistoryOffers(db: AlloDatabase, now = new Date()): Promise<number> {
-  return db.transaction((tx) => expireDueOffers(now, undefined, tx));
-}
-
-/**
  * Run every target once.
  *
  * Always logs, whether or not it deleted anything: a sweep that reaps nothing
@@ -189,12 +146,6 @@ export async function runExpirySweep(
   db: AlloDatabase,
   log: { info: (message: string) => void; debug: (message: string) => void },
 ): Promise<readonly ExpirySweepResult[]> {
-  const released = await releaseDueHistoryOffers(db);
-  if (released > 0) log.info(`history offers expired ahead of the sweep: count=${released}`);
-  // Same shape, same reason: a status row must not be deleted while the blobs
-  // its envelope named still carry `expires_at = null` and no other referent.
-  const statusBlobs = await releaseDueStatusBlobs(db);
-  if (statusBlobs > 0) log.info(`status blobs dated ahead of the sweep: count=${statusBlobs}`);
   const results = await sweepAllExpiredRows(db, EXPIRY_SWEEP_TARGETS);
   const deleted = results.reduce((total, result) => total + result.deleted, 0);
   const summary = `expiry sweep: tablesSwept=${results.length} deleted=${deleted}`;

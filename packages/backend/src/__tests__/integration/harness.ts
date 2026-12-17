@@ -148,7 +148,6 @@ export class Harness implements DeviceServer {
       webhooks: express.Router(),
       api: { profile: express.Router(), reports: express.Router() },
       checkPostgres: checkPostgresHealth,
-      blobMaxBytes: 1024 * 1024,
       devices: harnessDevices(),
     });
     this.server = http.createServer(app);
@@ -226,12 +225,6 @@ export class Harness implements DeviceServer {
       .select({ payload: schema.conversationEvents.payload })
       .from(schema.conversationEvents);
     return rows.map((row) => Buffer.from(row.payload));
-  }
-
-  /** Every stored blob's bytes, for the same search. */
-  async allBlobBytes(): Promise<Buffer[]> {
-    const rows = await this.db.select({ data: schema.blobBytes.data }).from(schema.blobBytes);
-    return rows.map((row) => Buffer.from(row.data));
   }
 
   /** A message text no other test could have sent, remembered for the plaintext search. */

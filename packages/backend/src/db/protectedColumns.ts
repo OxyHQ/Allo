@@ -28,13 +28,12 @@ export const PROTECTED_COLUMNS = {
   /**
    * Messaging platform material. Ciphertext, MLS public material meant for
    * exactly one claimer, and a third party's push credential. Each has ONE
-   * legitimate reader, named at the opt-in: `GET /v1/blobs/:id` for the bytes,
-   * `GET …/events` and `GET /v1/sync` for the payload, the claim for a key
-   * package, the delivery worker for the token.
+   * legitimate reader, named at the opt-in: `GET …/events` and `GET /v1/sync`
+   * for the payload, the claim for a key package, the delivery worker for the
+   * token.
    */
   key_packages: ['data'],
   conversation_events: ['payload'],
-  blob_bytes: ['data'],
   client_instances: ['pushToken', 'callPushToken'],
   /**
    * The conversation's GroupInfo: public MLS material, but whoever holds it can
@@ -43,15 +42,6 @@ export const PROTECTED_COLUMNS = {
    * listing.
    */
   conversation_group_info: ['data'],
-  /**
-   * Archive key material. `sealed_key` is the archive key sealed to ONE
-   * recipient's transfer key and is for that recipient alone; `key_check` is
-   * an HMAC under the backup key, which a wrong-phrase guesser could grind
-   * against offline. Both are returned by exactly the routes that hand them to
-   * their owner (`historyRepository.ts` names the opt-in) and by no listing.
-   */
-  history_offers: ['sealedKey'],
-  account_backups: ['keyCheck'],
   /**
    * A status update's body, and the per-status key sealed to ONE recipient
    * device. The body is AES-256-GCM under a key the server never holds; the

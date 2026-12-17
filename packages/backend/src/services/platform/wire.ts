@@ -7,17 +7,14 @@
  */
 
 import type {
-  AccountBackup,
   ClientInstance,
   ConversationEvent,
   ConversationSummary,
-  HistoryOffer,
   Call,
   Status,
 } from '@allo/shared-types';
 import type { ConversationRow, LeafRow, MemberRow } from '../../db/platform/conversationRepository';
 import type { EventReadRow } from '../../db/platform/eventRepository';
-import type { AccountBackupRow, HistoryOfferRow } from '../../db/platform/historyRepository';
 import type { InstanceRow } from '../../db/platform/instanceRepository';
 import type { CallParticipantRow, CallRow } from '../../db/platform/callRepository';
 import type { StatusRow } from '../../db/platform/statusRepository';
@@ -56,43 +53,6 @@ export function publishedChallenge(
   return row.enrollmentChallenge;
 }
 
-/**
- * The offer as the recipient (and the donor, in its `POST` answer) sees it,
- * sealed key included: that is what the row is for. `manifest` is the stored
- * jsonb, which was parsed with `archiveManifestSchema` on the way in.
- */
-export function toHistoryOffer(row: HistoryOfferRow): HistoryOffer {
-  return {
-    id: row.id,
-    accountId: row.accountId,
-    donorInstanceId: row.donorInstanceId,
-    recipientInstanceId: row.recipientInstanceId,
-    manifest: row.manifest,
-    sealedKey: row.sealedKey,
-    manifestSignature: row.manifestSignature,
-    status: row.status,
-    createdAt: iso(row.createdAt),
-    expiresAt: iso(row.expiresAt),
-  };
-}
-
-export function toAccountBackup(row: AccountBackupRow): AccountBackup {
-  return {
-    accountId: row.accountId,
-    instanceId: row.instanceId,
-    manifest: row.manifest,
-    keyCheck: row.keyCheck,
-    manifestSignature: row.manifestSignature,
-    updatedAt: iso(row.updatedAt),
-  };
-}
-
-/**
- * A status as ONE device receives it: the ciphertext, and the key sealed to
- * that device. `sealedKey` is `null` for the author's own listing, which is
- * the one case where the reader already holds the key — and `null` rather than
- * omitted, as everywhere else here.
- */
 /** A call and its rung devices, as any participant may see it. */
 export function toCall(row: CallRow, participants: readonly CallParticipantRow[]): Call {
   return {
@@ -119,6 +79,12 @@ export function toCall(row: CallRow, participants: readonly CallParticipantRow[]
   };
 }
 
+/**
+ * A status as ONE device receives it: the ciphertext, and the key sealed to
+ * that device. `sealedKey` is `null` for the author's own listing, which is
+ * the one case where the reader already holds the key — and `null` rather than
+ * omitted, as everywhere else here.
+ */
 export function toStatus(row: StatusRow, sealedKey: string | null): Status {
   return {
     id: row.id,
@@ -127,7 +93,6 @@ export function toStatus(row: StatusRow, sealedKey: string | null): Status {
     payload: row.payload.toString('base64'),
     nonce: row.nonce.toString('base64'),
     sha256: row.sha256,
-    blobIds: row.blobIds,
     sealedKey,
     signature: row.signature,
     createdAt: iso(row.createdAt),
@@ -145,7 +110,6 @@ export function toConversationEvent(row: EventReadRow): ConversationEvent {
     senderAccountId: row.senderAccountId,
     senderInstanceId: row.senderInstanceId,
     payload: Buffer.from(row.payload).toString('base64'),
-    blobIds: row.blobIds,
     createdAt: iso(row.createdAt),
   };
 }

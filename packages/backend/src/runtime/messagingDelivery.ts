@@ -2,7 +2,6 @@
  * handshakes establish identity; they never grant a reusable delivery lease. */
 import { SERVER_SENDER_ID, type ServerToClientEvents } from '@allo/shared-types';
 import { MESSAGE_ACCESS_MAX_RESOURCES } from '@oxy.so/contracts';
-import { oxy } from '../oxy';
 import { liveMessagingRecipients } from '../services/platform/recipientAuthority';
 import { notificationProvenance } from '../db/platform/notificationPolicyRepository';
 import {
@@ -29,13 +28,6 @@ const stringField = (payload: unknown, key: string): string | null =>
   typeof payload === 'object' && payload !== null && typeof Reflect.get(payload, key) === 'string'
     ? Reflect.get(payload, key)
     : null;
-
-/**
- * The ordinary-account gate a `history.offer` must still pass at delivery:
- * opaque archives have no conversation coverage, so no supervised action
- * applies. Built once; it re-asks Oxy on every delivery.
- */
-const archiveSocketAuth = oxy.middleware.socket();
 
 export class MessagingDelivery {
   private pending: Notification[] = [];
@@ -162,14 +154,6 @@ export class MessagingDelivery {
       const decisions = await deliveryDecisions(dispatches.map((item) => item.resource));
       for (const { socket, notification, resource } of dispatches) {
         if (!decisions.get(resource.resourceId)?.allowed) continue;
-        if (notification.event === 'history.offer') {
-          // Opaque archives have no conversation coverage. The canonical
-          // ordinary-account gate must still hold at delivery, after queuing.
-          const allowed = await new Promise<boolean>((resolve) => {
-            void archiveSocketAuth(socket, (error) => resolve(!error)).catch(() => resolve(false));
-          });
-          if (!allowed) continue;
-        }
         socket.emit(notification.event, notification.payload as never);
       }
     } catch (error) {

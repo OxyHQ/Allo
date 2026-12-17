@@ -52,12 +52,10 @@ import {
   startModerationOutboxDispatcher,
   stopModerationOutboxDispatcher,
 } from './src/services/moderation/ModerationOutboxDispatcher';
-import { blobMaxBytes } from './src/services/platform/blobService';
 import { logger } from './src/utils/logger';
 import { startCallRingWorker, stopCallRingWorker } from './src/workers/callRingWorker';
 import { startKtPublisher, stopKtPublisher } from './src/workers/ktPublisher';
 import { assertKtReady } from './src/services/kt/ktDirectory';
-import { startBlobGc, stopBlobGc } from './src/workers/blobGc';
 import { startDeliveryWorker, stopDeliveryWorker } from './src/workers/deliveryWorker';
 
 registerGlobalErrorHandlers();
@@ -72,7 +70,6 @@ function validateEnvironment(): { databaseUrl: string; port: number } {
       'DATABASE_URL is not set. Every route in this service runs on Postgres and cannot answer without it.',
     );
   }
-  blobMaxBytes();
   // Local dev default only — ECS injects PORT (8080). 4140 is Allo's slot in the per-app port map.
   const port = Number(process.env.PORT ?? 4140);
   if (!Number.isInteger(port) || port < 1) throw new Error('PORT must be a positive integer');
@@ -97,7 +94,6 @@ async function stopWorkers(): Promise<void> {
   presenceHub = null;
   await Promise.allSettled([
     stopDeliveryWorker(),
-    stopBlobGc(),
     stopCallRingWorker(),
     stopKtPublisher(),
     closePresenceStore(),
@@ -138,7 +134,6 @@ export async function bootServer(): Promise<void> {
     startExpirySweep(getDb(), logger);
     startModerationOutboxDispatcher();
     startDeliveryWorker({ db });
-    startBlobGc({ db });
     startCallRingWorker({ db });
     startKtPublisher();
 

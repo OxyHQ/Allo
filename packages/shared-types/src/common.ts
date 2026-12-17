@@ -24,8 +24,8 @@ export const base64UrlSchema = (max?: number) => {
 
 /**
  * An opaque text id. Covers a uuid v7 (36 chars, hyphens), a 24-character hex
- * ObjectId and a 32-byte-hex blob id (64 chars) — one alphabet, one length
- * band, no format assumption.
+ * ObjectId and a 64-character hex id — one alphabet, one length band, no
+ * format assumption.
  */
 export const ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 export const idSchema = z.string().regex(ID_PATTERN, 'expected an opaque text id');
@@ -35,7 +35,6 @@ export const accountIdSchema = idSchema;
 export const instanceIdSchema = idSchema;
 export const conversationIdSchema = idSchema;
 export const eventIdSchema = idSchema;
-export const blobIdSchema = idSchema;
 
 /** The product an instance belongs to: `allo`, `mention`, … */
 export const APP_ID_PATTERN = /^[a-z][a-z0-9-]{1,31}$/;
@@ -85,8 +84,6 @@ export const ALLO_ERROR_CODES = [
   'key_packages_exhausted',
   'idempotency_conflict',
   'payload_too_large',
-  'transfer_key_missing',
-  'backup_not_found',
   'rate_limited',
   'handle_taken',
   'gone',

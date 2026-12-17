@@ -136,8 +136,9 @@ This metadata is the price of a server-relayed design and is not hidden from the
 - **Malicious JavaScript on a web origin.** It can use the origin's device keys while it runs and read what the page
   draws. Non-extractable keys stop export only. A strict Content Security Policy and Trusted Types on every page of the
   origin are the defence ADR 0003 §5.3 asks for; Allo's `bloom.json` declares none for allo.you yet.
-- **Losing every device.** History is gone: no transfer and no backup exist (ADR 0003 §4, planned). The account itself
-  is not lost: signing in on a new device registers it, and the old devices are removed from the Oxy session.
+- **Losing every device.** History is gone: it comes only from the account's other devices (ADR 0003 §4), and no
+  backup exists (§4.3, planned). The account itself is not lost: signing in on a new device registers it, and the old
+  devices are removed from the Oxy session.
 - **Metadata and traffic analysis.** Section 5 in full; no cover traffic.
 - **A malicious member.** MLS authenticates members; it does not stop one from leaking.
 - **Denial of service by the backend.** It can refuse to relay, drop deliveries or lie about membership; clients
@@ -177,8 +178,7 @@ individual MLS commits or advance a conversation's sequence past denied cipherte
 
 The retired app hid cached conversations while authority was unknown or denied; AlloSDK's screens have no such
 presentation gate yet, so a supervised account's device shows what it already decrypted. No central policy request
-contains message plaintext or attachment keys. The retired history-offer and backup routes stay closed to supervised
-accounts until they are deleted.
+contains message plaintext or attachment keys.
 
 Deployment requires the reviewed Allo Oxy application capabilities `safety:messaging:v1`,
 `safety:messaging-delivery:v1` and the service scope `safety:decide`; missing authority fails closed.
