@@ -56,12 +56,15 @@ it). Once a member's verified list lacks the device, the conversation's elector 
 the group without it. The server stops delivering to the revoked device at once.
 
 **State on the device.** The engine's whole state (identity, groups, key packages), the verified device lists and the
-device's record of its chats (the last 200 messages of each conversation) are one blob sealed with AES-256-GCM under a
-random storage key (`exportSealed`). The blob and the key live in Bloom's `SecretVault`: the Keystore on Android, the
-Keychain on iOS, and on the web IndexedDB under a non-extractable WebCrypto key. On the web the engine runs in a worker of its
-own (Bloom's `@worker extern module`): the engine's memory is only the worker's, and the storage key is made there and read
-from the vault there, so neither ever reaches the page's thread. The worker refuses a request from the page that names a
-storage key, so the page cannot have the state sealed under a key it knows.
+device's record of its chats (the last 200 messages of each conversation) are one envelope (`exportSealed(under:)`): the
+engine seals the blob with AES-256-GCM under a fresh 32-byte data key made for that one save, and the data key is sealed
+under the device's `IsolatedKey`, a key the platform's key store holds and never lets out (the Keystore on Android, the
+Keychain on iOS, and on the web a non-extractable AES-GCM `CryptoKey` in IndexedDB, which `exportKey` refuses). The envelope
+is kept in Bloom's `SecretVault`. On the web the engine runs in a worker of its own (Bloom's `@worker extern module`): the
+engine's memory, the data key and the state in the clear are only the worker's, never the page's. The worker refuses a
+request from the page that names a storage key, so the page cannot have the state sealed under a key it knows. A state saved
+before the envelope (under a raw storage key in the vault) is moved once at start: saved as an envelope, the envelope opened
+to check it, and only then the raw key deleted.
 
 **Attachments.** A photo, video or file is encoded at the person's upload quality, then sealed on the device in 1 MiB
 chunks under a fresh 32-byte key with AES-256-GCM (a STREAM construction: a chunk moved or a file cut short does not

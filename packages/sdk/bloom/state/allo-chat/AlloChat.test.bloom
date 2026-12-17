@@ -685,7 +685,7 @@ func deferredDelivery() async -> [String] {
   let waiting = mention.conversations.first?.id ?? ""
   out.append("\(alloIsPending(waiting)) " + mention.thread(waiting).map { "\($0.text):\($0.pending)" }.joined("|"))
   out.append(server.pending.joined(",") + " told " + told.joined(","))
-  let saved = (try? await SecretVault(name: "vault.test.chat.deferred.alice").get("state")) ?? none
+  let saved = (try? await SecretVault(name: "vault.test.chat.deferred.alice").get("sealed")) ?? none
   out.append("sealed \(saved != none && KeyValueStore(name: "test.chat.deferred.alice").string("alice") == none)")
   // Nothing is ready while Bob has no device.
   await mention.deliverPending()
@@ -757,7 +757,7 @@ func restart() async -> [String] {
 }
 
 test("the device and its chats survive a restart, kept in the vault: no second registration") {
-  #expect(await restart() == ["true sent", "true true a-mention antes", "sent", "antes|después", "state,storage-key true a-mention"])
+  #expect(await restart() == ["true sent", "true true a-mention antes", "sent", "antes|después", "sealed true a-mention"])
 }
 
 @MainActor
@@ -913,20 +913,116 @@ func movedFromLocalStorage() async -> [String] {
   let name = "test.chat.moved.alice"
   let first = chat(server, "alice", "a-mention", store: name)
   let _ = await first.start()
-  // A device from before the vault kept its sealed state in the key-value store (the web's `localStorage`).
+  // A device from before the vault kept its sealed state in the key-value store (the web's `localStorage`), its raw storage key in
+  // the vault.
   let vault = SecretVault(name: "vault." + name)
-  let bytes = (try? await vault.get("state")) ?? none
-  KeyValueStore(name: name).set(JSON.stringify(jsonObject(["sealed": String.encode(alloStandardBase64(base64URLEncoded(bytes ?? [])))])), for: "alice")
+  let bytes = (try? await backToLegacy(name)) ?? []
+  KeyValueStore(name: name).set(JSON.stringify(jsonObject(["sealed": String.encode(alloStandardBase64(base64URLEncoded(bytes)))])), for: "alice")
   let _ = try? await vault.delete("state")
   let registered = server.registrations
   let again = chat(server, "alice", "a-mention", store: name)
   let ok = await again.start()
-  let moved = (try? await vault.get("state")) ?? none
-  return ["\(ok) \(server.registrations == registered) \(again.deviceId ?? "-") \(moved != none) \(KeyValueStore(name: name).string("alice") == none) \(server.replaced.count)"]
+  let kept = ((try? await vault.keys()) ?? []).joined(",")
+  return ["\(ok) \(server.registrations == registered) \(again.deviceId ?? "-") \(kept) \(KeyValueStore(name: name).string("alice") == none) \(server.replaced.count)"]
 }
 
 test("a state kept in localStorage before is read once, moved to the vault, and is the same device") {
-  #expect(await movedFromLocalStorage() == ["true true a-mention true true 0"])
+  #expect(await movedFromLocalStorage() == ["true true a-mention sealed true 0"])
+}
+
+/// Turns the device saved in the vault `vault.<name>` back into how a device was kept before the envelope: the state sealed under a
+/// raw storage key, both in the vault, and no isolated key. The data key is opened here with the device's key, which code of the
+/// origin can use (never read): the bytes the old state was sealed under.
+func backToLegacy(_ name: String) async throws -> [Int] {
+  let vault = SecretVault(name: "vault." + name)
+  let key = IsolatedKey(name: "vault.\(name).state")
+  let envelope = try await vault.get("sealed") ?? []
+  let size = envelope[1]
+  let dataKey = try await key.open(envelope.dropFirst(2).prefix(size), context: "allo.engine.state")
+  let state = envelope.dropFirst(2 + size)
+  try await vault.put(dataKey, for: "storage-key")
+  try await vault.put(state, for: "state")
+  try await vault.delete("sealed")
+  try await key.delete()
+  return state
+}
+
+/// What the vault `vault.<name>` gives the page: its keys, whether a raw storage key or a state in the clear is there, and the
+/// envelope's version byte.
+func pageSees(_ name: String) async -> String {
+  let vault = SecretVault(name: "vault." + name)
+  let keys = ((try? await vault.keys()) ?? []).joined(",")
+  let raw = ((try? await vault.get("storage-key")) ?? none) == none
+  let old = ((try? await vault.get("state")) ?? none) == none
+  let envelope = ((try? await vault.get("sealed")) ?? none) ?? []
+  let version = envelope.first ?? 0
+  let isolated = (try? await IsolatedKey(name: "vault.\(name).state").exists()) ?? false
+  return "\(keys) \(raw) \(old) \(version) \(isolated)"
+}
+
+@MainActor
+func movedToEnvelope() async -> [String] {
+  let server = FakeAllo()
+  let name = "test.chat.envelope.alice"
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.envelope.bob")
+  let _ = await bob.start()
+  let first = chat(server, "alice", "a-mention", store: name)
+  let _ = await first.start()
+  let _ = await first.send("antes", to: "bob")
+  // A web device of before: its state sealed under a raw storage key the page could read from the vault.
+  let _ = try? await backToLegacy(name)
+  var out = [await pageSees(name)]
+  let registered = server.registrations
+  let again = chat(server, "alice", "a-mention", store: name)
+  let ok = await again.start()
+  out.append("\(ok) \(server.registrations == registered) \(again.deviceId ?? "-") " + again.messages.map { $0.text }.joined("|"))
+  // Moved once, at the root: the vault holds only the envelope, and no key the page could read.
+  out.append(await pageSees(name))
+  let third = chat(server, "alice", "a-mention", store: name)
+  out.append("\(await third.start()) \(server.registrations == registered) " + third.messages.map { $0.text }.joined("|"))
+  return out
+}
+
+test("a state sealed under the vault's raw key is moved once to the envelope, and the page is left no key or state to read") {
+  #expect(await movedToEnvelope() == [
+    "state,storage-key false false 0 false",
+    "true true a-mention antes",
+    "sealed true true 2 true",
+    "true true antes",
+  ])
+}
+
+@MainActor
+func interruptedMove() async -> [String] {
+  let server = FakeAllo()
+  let name = "test.chat.interrupted.alice"
+  let _ = await chat(server, "alice", "a-mention", store: name).start()
+  let vault = SecretVault(name: "vault." + name)
+  let state = (try? await backToLegacy(name)) ?? []
+  let raw = ((try? await vault.get("storage-key")) ?? none) ?? []
+  let registered = server.registrations
+  let moved = chat(server, "alice", "a-mention", store: name)
+  var out = ["\(await moved.start()) \(server.registrations == registered) " + (await pageSees(name))]
+  // Stopped after the envelope was written and before the old state was deleted: the envelope opens, the old state goes.
+  let _ = try? await vault.put(raw, for: "storage-key")
+  let _ = try? await vault.put(state, for: "state")
+  let finished = chat(server, "alice", "a-mention", store: name)
+  out.append("\(await finished.start()) \(server.registrations == registered) " + (await pageSees(name)))
+  // Stopped while the envelope was being written (it does not open): the old state is moved again, the same device.
+  let _ = try? await vault.put(raw, for: "storage-key")
+  let _ = try? await vault.put(state, for: "state")
+  let _ = try? await vault.put([2, 1, 9], for: "sealed")
+  let retried = chat(server, "alice", "a-mention", store: name)
+  out.append("\(await retried.start()) \(server.registrations == registered) \(server.replaced.count) " + (await pageSees(name)))
+  return out
+}
+
+test("a move to the envelope stopped anywhere finishes at the next start, never losing the device") {
+  #expect(await interruptedMove() == [
+    "true true sealed true true 2 true",
+    "true true sealed true true 2 true",
+    "true true 0 sealed true true 2 true",
+  ])
 }
 
 @MainActor
@@ -942,11 +1038,11 @@ func lostStateReplaces() async -> [String] {
   let _ = await chat(server, "alice", "a-mention", store: name).start()
   // The saved state stops opening (altered, or sealed under a key that is gone): never a silent new device.
   let vault = SecretVault(name: "vault." + name)
-  let _ = try? await vault.put([1, 2, 3, 4], for: "state")
+  let _ = try? await vault.put([1, 2, 3, 4], for: "sealed")
   let again = chat(server, "alice", "a-mention", store: name)
   var out = ["\(await again.start()) \(server.registrations) " + server.replaced.joined(",") + " \(logged.lines.count)"]
-  // The storage key itself is gone (the site's storage partly cleared): the same.
-  let _ = try? await vault.delete("storage-key")
+  // The state's key itself is gone (the site's storage partly cleared): the same.
+  let _ = try? await IsolatedKey(name: "vault.\(name).state").delete()
   let third = chat(server, "alice", "a-mention", store: name)
   out.append("\(await third.start()) \(server.registrations) " + server.replaced.joined(",") + " \(logged.lines.count)")
   Logger.setSink { _, _, _, _ in }

@@ -64,8 +64,9 @@ chats:
 - **Registration.** The first `start()` asks the engine for an Ed25519 signing key and an X25519 transfer key, registers
   with `POST /v1/devices` (the Oxy session plus an Oxy app assertion on the web, or the app's public Oxy client id on
   Android), and uploads key packages. The device is active at once.
-- **State.** The engine's state, the verified device lists and the device's record of its chats are sealed under a
-  storage key and kept in Bloom's `SecretVault` (`allo.<accountId>`), one web tab writing at a time. A state that no
+- **State.** The engine's state, the verified device lists and the device's record of its chats are one envelope (a fresh
+  data key sealed under the device's non-extractable `IsolatedKey`) kept in Bloom's `SecretVault` (`allo.<accountId>`), one
+  web tab writing at a time. A state that no
   longer opens registers again with `replaces`, which revokes the device it was.
 - **Trust.** Before it encrypts to an account, it reads `GET /v1/kt/epoch` (its keys must be Allo's, compiled into the engine; a newer epoch is
   reached through `GET /v1/kt/audit`'s append-only proof) and the

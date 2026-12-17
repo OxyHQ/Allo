@@ -18,7 +18,8 @@ truth), [ADR 0004](../adr/0004-channels.md), [ADR 0005](../adr/0005-encrypted-at
 | MLS group state, key package private parts | Inside the device's sealed engine state | That device |
 | Device signing key (Ed25519) | The device's sealed engine state | That device; its public half is in the log |
 | Device transfer key (X25519) | The device's sealed engine state | That device; its public half is in the log (for history transfer, not built) |
-| Storage key (AES-256-GCM, seals the device's state) | Bloom's `SecretVault`: Keystore, Keychain, or IndexedDB under a non-extractable WebCrypto key; on the web made and opened only in the engine's worker | That device |
+| State key (`IsolatedKey`, AES-256-GCM, seals each save's data key) | The platform's key store, never exported: Keystore, Keychain, or a non-extractable WebCrypto key in IndexedDB; on the web used only in the engine's worker | That device |
+| Data key (AES-256-GCM, seals the device's state, fresh at each save) | Nowhere at rest in the clear: sealed under the state key inside the envelope; on the web only in the engine's worker, for one call | That device |
 | The device's record (its chats, the last 200 messages of each, waiting messages) | Inside the sealed state | That device |
 | The log's keys (`ALLO_KT_VRF_KEY`, `ALLO_KT_SIGNING_KEY`) | SSM SecureStrings, created once by the deploy, never rotated | The backend task |
 | Device lists (id, app, platform, public keys, state) | `client_instances`, `device_directory_updates` and the log | Public by design: any signed-in Oxy account can look another up (`/v1/kt/lookup/:accountId`) |
@@ -38,7 +39,7 @@ conversation or attachment.
 | A client claiming to be a first-party app it is not | On Android registration has no attestation (B6): with the person's session it can register a device labelled as Allo or Mention. |
 | Oxy fully compromised (sessions and app assertions) | Can mint a session for any account and register a device for it. |
 | A thief of an unlocked device | Has whatever the OS releases: that device's keys and the messages it holds. |
-| Malicious script on a web origin (allo.you, mention.org) | Runs with the page's authority: can use that origin's device keys while it runs (through the engine's worker, and through the vault: IndexedDB and the wrapping key are the origin's) and read what the page shows; cannot export the non-extractable wrapping key, cannot read the engine's memory (a worker of its own) and cannot have the state sealed under a key it chose. |
+| Malicious script on a web origin (allo.you, mention.org) | Runs with the page's authority: can use that origin's device keys while it runs (through the engine's worker, and through the vault: IndexedDB and the wrapping key are the origin's) and read what the page shows; cannot export the non-extractable wrapping or state key, cannot read the engine's memory (a worker of its own), finds no key's bytes in the vault, and cannot have the state sealed under a key it chose. |
 | Malicious member | Is a legitimate member: reads everything sent to the group and can leak it. |
 | Network attacker | Sees and alters traffic outside TLS, or terminates TLS at a compromised edge. |
 

@@ -147,11 +147,11 @@ export interface DeviceOptions {
   replaces?: string;
 }
 
-/** A device's sealed state, what an app keeps between runs (`exportSealed` under the storage key its vault holds). */
+/** A device's sealed state, what an app keeps between runs (the envelope, its data key sealed under the device's isolated key). */
 export interface SavedDevice {
   accountId: string;
   deviceId: string;
-  /** The device's vault (the process's memory), which holds its storage key. */
+  /** The name of the device's isolated key (the process's memory). */
   vault: string;
   sealed: string;
   options: DeviceOptions;
@@ -197,7 +197,7 @@ export class TestDevice {
     options: DeviceOptions = {},
   ): Promise<TestDevice> {
     const device = new TestDevice(server, await Engine.create(), accountId, options);
-    await Engine.makeStorageKey(device.vault);
+    await Engine.makeStateKey(device.vault);
     await device.useTestLog();
     await device.register();
     // As `boot` does: the key packages go up right after the registration, before the log publishes the device (its
@@ -215,7 +215,7 @@ export class TestDevice {
     options: DeviceOptions = saved.options,
   ): Promise<TestDevice> {
     const engine = await Engine.create();
-    await engine.callKeyed('restoreSealed', { sealed: saved.sealed }, saved.vault);
+    await engine.restoreWrapped(saved.vault, saved.sealed);
     const device = new TestDevice(server, engine, saved.accountId, options);
     device.vault = saved.vault;
     await device.useTestLog();
@@ -294,7 +294,7 @@ export class TestDevice {
         accountId: this.accountId,
         deviceId: this.deviceId,
         vault: this.vault,
-        sealed: await this.engine.callKeyed<string>('exportSealed', {}, this.vault),
+        sealed: await this.engine.exportWrapped(this.vault),
         options: this.options,
       };
     });

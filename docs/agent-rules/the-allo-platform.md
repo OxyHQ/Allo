@@ -42,8 +42,9 @@ no approval, no PIN and no recovery phrase. A retry of the same registration is 
 Why: sign in with Oxy and chat at once (ADR 0003, B1).
 
 **A device's state survives, or it is replaced, never duplicated.** The engine's state, the verified device lists and
-the device's record of its chats are one blob sealed under a storage key, kept in Bloom's `SecretVault`
-(`allo.<accountId>`: the Keystore or Keychain on a phone, IndexedDB under a non-extractable WebCrypto key on the web).
+the device's record of its chats are one envelope kept in Bloom's `SecretVault` (`allo.<accountId>`): the state sealed under
+a fresh data key, the data key sealed under the device's `IsolatedKey` (`<vault>.state`: the Keystore or Keychain on a phone,
+a non-extractable `CryptoKey` in IndexedDB on the web). No key's bytes are ever kept in the vault.
 One tab of a web origin writes it at a time (`withExclusiveLock`). A state that no longer opens is logged, and the next
 registration names the device it was (`replaces`), which the server revokes in the same transaction. Never let an
 installation register a second device beside its first, and never keep keys in `localStorage` or a cookie. Why: in
@@ -128,9 +129,10 @@ its own, so never bring one back. Only the enrollment columns of `client_instanc
 switch. The backend's integration suites drive it with the real engine (`packages/backend/src/__tests__/integration/`,
 `AlloChat`'s flows), never with a second client.
 
-**A web device is only as safe as its page.** On the web the vault's wrapping key is a non-extractable `CryptoKey`, so a
-script cannot export the keys, and the engine runs in a worker of its own (`AlloEngineWeb`, Bloom's `@worker extern module`)
-that makes and reads the storage key there: never pass a storage key from the page, the worker refuses it. But a script
+**A web device is only as safe as its page.** On the web the state's `IsolatedKey` and the vault's wrapping key are
+non-extractable `CryptoKey`s, so a script cannot export them, and the engine runs in a worker of its own (`AlloEngineWeb`,
+Bloom's `@worker extern module`) that makes the data key, seals and opens the state there: never pass a storage key from the
+page (the worker refuses it), and never keep a key's bytes in the vault again. But a script
 running in the origin can still use the keys while it runs and read what the page shows. Every page of an origin that runs the engine needs a strict Content Security Policy (`script-src` with
 `'wasm-unsafe-eval'` for the engine and no `'unsafe-inline'`, `'unsafe-eval'` or third-party script) and Trusted Types
 (ADR 0003 §5.3). Allo's `bloom.json` declares no such policy for allo.you yet.

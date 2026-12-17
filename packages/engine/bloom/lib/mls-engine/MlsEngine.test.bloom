@@ -82,10 +82,10 @@ test("a saved state reopens and keeps reading") {
   let first = try await alice.commit(GROUP, add: [try await bob.keyPackages(1)[0].wire])
   let _ = try await alice.mergePending(GROUP)
   let _ = try await bob.joinWelcome(first.welcome ?? "")
-  let vault = SecretVault(name: "test.engine.reopen")
-  try await MlsEngine.makeStorageKey(in: vault, key: "storage-key")
+  let key = IsolatedKey(name: "test.engine.reopen")
+  try await key.create()
   let reopened = try await MlsEngine.create()
-  try await reopened.restoreSealed(try await bob.exportSealed(in: vault, key: "storage-key"), in: vault, key: "storage-key")
+  try await reopened.restoreSealed(try await bob.exportSealed(under: key), under: key)
   let again = try await alice.encrypt(GROUP, text: "otra vez")
   #expect(try await reopened.process(GROUP, message: again).text == "otra vez")
   try await bob.close()
@@ -128,39 +128,84 @@ test("nothing is added or sealed for a device no verified list holds") {
   #expect(accounts == ["alice"])
 }
 
-test("the state at rest opens only under its storage key, which comes from the vault and never from the page") {
+test("the state at rest is an envelope that opens only under its isolated key, and no key ever crosses to the page") {
   let (alice, _) = try await pair()
-  let vault = SecretVault(name: "test.engine.at-rest")
-  #expect(!(try await MlsEngine.hasStorageKey(in: vault, key: "storage-key")))
-  try await MlsEngine.makeStorageKey(in: vault, key: "storage-key")
-  try await MlsEngine.makeStorageKey(in: vault, key: "another-key")
-  #expect(try await MlsEngine.hasStorageKey(in: vault, key: "storage-key"))
-  // The key is in the vault the app's Bloom code opens too (one vault, as a browser's IndexedDB is).
-  #expect((try await vault.get("storage-key") ?? []).count == 32)
-  let sealed = try await alice.exportSealed(in: vault, key: "storage-key")
-  let other = try await MlsEngine.create()
-  var refused = ""
+  let key = IsolatedKey(name: "test.engine.at-rest")
+  let another = IsolatedKey(name: "test.engine.at-rest.another")
+  var absent = false
   do {
-    try await other.restoreSealed(sealed, in: vault, key: "another-key")
-  } catch let failure as MlsEngineError {
-    refused = failure.code
+    let _ = try await alice.exportSealed(under: key)
+  } catch IsolatedKeyError.absent {
+    absent = true
   }
-  #expect(refused == "decrypt")
+  #expect(absent)
+  try await key.create()
+  try await another.create()
+  let sealed = try await alice.exportSealed(under: key)
+  // Version 2, then the data key sealed under the isolated key (1 + 12 + 32 + 16 bytes), then the state.
+  let bytes = mlsBase64Bytes(sealed)
+  #expect(bytes[0] == 2)
+  #expect(bytes[1] == 61)
+  // A fresh data key each time: two exports of one state differ.
+  #expect(try await alice.exportSealed(under: key) != sealed)
+  let other = try await MlsEngine.create()
+  var wrong = false
+  do {
+    try await other.restoreSealed(sealed, under: another)
+  } catch IsolatedKeyError.wrongKey {
+    wrong = true
+  }
+  #expect(wrong)
+  var gone = false
+  do {
+    try await other.restoreSealed(sealed, under: IsolatedKey(name: "test.engine.no-such-key"))
+  } catch IsolatedKeyError.absent {
+    gone = true
+  }
+  #expect(gone)
+  // A storage key sent with the request (one the sender knows) is never taken on the web, to seal or to open.
+  let handle = try await engineCreate()
+  let known = JSON.parse(try await engineHandle(handle, "{\"op\":\"exportSealed\",\"storageKey\":\"KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio=\"}"))
+  #expect(known["error"]?["code"]?.string == "invalid_request")
+  // Nor is anything sealed under a raw key from the vault: the vault's key opens only a state saved before the envelope.
+  let vault = SecretVault(name: "test.engine.at-rest")
+  try await vault.put(SecureRandom.bytes(32), for: "storage-key")
+  let legacy = JSON.parse(try await engineHandleKeyed(handle, "{\"op\":\"exportSealed\"}", vault.name, "storage-key"))
+  #expect(legacy["error"]?["code"]?.string == "invalid_request")
+  let _ = try await engineFree(handle)
+  try await other.restoreSealed(sealed, under: key)
+  let headers = try await other.signRequest(method: "GET", target: "/v1/sync", timestampMs: 1)
+  #expect(headers["X-Allo-Instance"] == "a1")
+}
+
+test("a state saved before the envelope opens once with the vault's raw key, and is then saved as an envelope") {
+  let (alice, _) = try await pair()
+  // A state as it was saved before: the engine's state sealed under a raw key the vault holds. Made here from an envelope whose
+  // isolated key the test imported (an app never knows its key's bytes).
+  let raw = SecureRandom.bytes(32)
+  let maker = IsolatedKey(name: "test.engine.legacy.maker")
+  try await maker.importKey(raw)
+  let envelope = mlsBase64Bytes(try await alice.exportSealed(under: maker))
+  let size = envelope[1]
+  let dataKey = try await maker.open(envelope.dropFirst(2).prefix(size), context: "allo.engine.state")
+  let vault = SecretVault(name: "test.engine.legacy")
+  try await vault.put(dataKey, for: "storage-key")
+  let legacy = mlsStandardBase64(base64URLEncoded(envelope.dropFirst(2 + size)))
+  let reopened = try await MlsEngine.create()
+  try await reopened.restoreLegacySealed(legacy, in: vault, key: "storage-key")
+  let key = IsolatedKey(name: "test.engine.legacy")
+  try await key.create()
+  let again = try await MlsEngine.create()
+  try await again.restoreSealed(try await reopened.exportSealed(under: key), under: key)
+  #expect((try await again.signRequest(method: "GET", target: "/", timestampMs: 1))["X-Allo-Instance"] == "a1")
+  let fresh = try await MlsEngine.create()
   var missing = ""
   do {
-    try await other.restoreSealed(sealed, in: vault, key: "no-such-key")
+    try await fresh.restoreLegacySealed(legacy, in: vault, key: "no-such-key")
   } catch let failure as MlsEngineError {
     missing = failure.code
   }
   #expect(missing == "no_storage_key")
-  // A storage key sent with the request (one the sender knows) is never taken on the web: the state is sealed only under the vault's.
-  let handle = try await engineCreate()
-  let known = JSON.parse(try await engineHandle(handle, "{\"op\":\"exportSealed\",\"storageKey\":\"KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio=\"}"))
-  #expect(known["error"]?["code"]?.string == "invalid_request")
-  let _ = try await engineFree(handle)
-  try await other.restoreSealed(sealed, in: vault, key: "storage-key")
-  let headers = try await other.signRequest(method: "GET", target: "/v1/sync", timestampMs: 1)
-  #expect(headers["X-Allo-Instance"] == "a1")
 }
 
 test("a private channel: only an admin creates it, and a follower seals only reactions") {

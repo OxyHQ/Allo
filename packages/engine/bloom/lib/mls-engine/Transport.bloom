@@ -1,14 +1,19 @@
-// The web and the tests: the engine's wasm build through the binding module `AlloEngineWeb`, in a worker of its own. The storage
-// key is read from the vault in the worker, so it never reaches the page.
+// The web and the tests: the engine's wasm build through the binding module `AlloEngineWeb`, in a worker of its own. The state is
+// sealed there, under a data key made there and sealed under the device's `IsolatedKey`, so neither a key nor the state in the
+// clear reaches the page.
 
 import AlloEngineWeb
 
 func transportCreate() async throws -> Int { try await engineCreate() }
 func transportFromState(_ state: String) async throws -> Int { try await engineFromState(state) }
 func transportHandle(_ handle: Int, _ request: String) async throws -> String { try await engineHandle(handle, request) }
+func transportExportWrapped(_ handle: Int, key: IsolatedKey) async throws -> String {
+  try await engineExportWrapped(handle, key.name)
+}
+func transportRestoreWrapped(_ handle: Int, key: IsolatedKey, sealed: String) async throws -> String {
+  try await engineRestoreWrapped(handle, key.name, sealed)
+}
 func transportHandleKeyed(_ handle: Int, _ request: String, vault: String, key: String) async throws -> String {
   try await engineHandleKeyed(handle, request, vault, key)
 }
-func transportStorageKey(vault: String, key: String) async throws -> Int { try await storageKeyState(vault, key) }
-func transportMakeStorageKey(vault: String, key: String) async throws -> Int { try await makeStorageKey(vault, key) }
 func transportFree(_ handle: Int) async throws -> Bool { try await engineFree(handle) }

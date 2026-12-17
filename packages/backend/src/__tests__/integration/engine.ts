@@ -9,41 +9,43 @@
 interface EngineWeb {
   engineCreate(): Promise<number>;
   engineHandle(handle: number, request: string): Promise<string>;
-  engineHandleKeyed(handle: number, request: string, vault: string, key: string): Promise<string>;
-  makeStorageKey(vault: string, key: string): Promise<number>;
-  useVault(store: {
-    secretVaultGet(vault: string, key: string): Promise<number[]>;
-    secretVaultPut(
-      vault: string,
-      key: string,
-      bytes: readonly number[],
-      policy: string,
-    ): Promise<number>;
-  }): void;
+  engineExportWrapped(handle: number, key: string): Promise<string>;
+  engineRestoreWrapped(handle: number, key: string, sealed: string): Promise<string>;
+  useKeys(store: IsolatedKeys['store']): void;
+  memoryIsolatedKeys(): IsolatedKeys;
   engineFree(handle: number): Promise<boolean>;
+}
+
+/** The devices' isolated keys (`IsolatedKey` in an app): non-extractable `CryptoKey`s in the process's memory. */
+interface IsolatedKeys {
+  create(name: string): Promise<void>;
+  store: {
+    sealWithIsolatedKey(
+      name: string,
+      plain: Uint8Array<ArrayBuffer>,
+      context: string,
+    ): Promise<Uint8Array<ArrayBuffer>>;
+    openWithIsolatedKey(
+      name: string,
+      sealed: Uint8Array<ArrayBuffer>,
+      context: string,
+    ): Promise<Uint8Array<ArrayBuffer>>;
+  };
 }
 
 let loaded: Promise<EngineWeb> | undefined;
 
 /**
- * The devices' vault (`SecretVault` in an app): memory, for the process. The engine reads a device's storage key from it
- * and never takes one with a request, as on the web.
+ * The devices' isolated keys: the engine's state at rest is an envelope whose data key is sealed under one, and no key is ever
+ * taken with a request, as on the web.
  */
-const vaults = new Map<string, number[]>();
+let keys: IsolatedKeys | undefined;
 
 function web(): Promise<EngineWeb> {
   loaded ??= (import('../../../../engine/web/index.js') as Promise<EngineWeb>).then(
     (engine) => {
-      engine.useVault({
-        secretVaultGet: async (vault, key) => {
-          const bytes = vaults.get(`${vault}/${key}`);
-          return bytes ? [0, ...bytes] : [1];
-        },
-        secretVaultPut: async (vault, key, bytes) => {
-          vaults.set(`${vault}/${key}`, [...bytes]);
-          return 0;
-        },
-      });
+      keys = engine.memoryIsolatedKeys();
+      engine.useKeys(keys.store);
       return engine;
     },
     (error: unknown) => {
@@ -55,9 +57,6 @@ function web(): Promise<EngineWeb> {
   );
   return loaded;
 }
-
-/** The vault's key of a device's storage key, as AlloChat's. */
-const STORAGE_KEY = 'storage-key';
 
 /** An engine error (`{error: {code, message, accounts?, head?, wanted?}}`). */
 export class EngineError extends Error {
@@ -95,27 +94,26 @@ export class Engine {
     return reply.ok as T;
   }
 
-  /** `exportSealed` / `restoreSealed`, under the storage key the vault `vault` holds (`makeStorageKey`). */
-  async callKeyed<T = unknown>(
-    op: string,
-    fields: Record<string, unknown>,
-    vault: string,
-  ): Promise<T> {
-    const text = await (await web()).engineHandleKeyed(
-      this.handle,
-      JSON.stringify({ op, ...fields }),
-      vault,
-      STORAGE_KEY,
-    );
+  /** The state at rest under the isolated key `key` (`makeStateKey`): the envelope. */
+  async exportWrapped(key: string): Promise<string> {
+    return Engine.ok<string>(await (await web()).engineExportWrapped(this.handle, key));
+  }
+
+  /** Makes this engine the one `exportWrapped` sealed under `key`. */
+  async restoreWrapped(key: string, sealed: string): Promise<void> {
+    await Engine.ok(await (await web()).engineRestoreWrapped(this.handle, key, sealed));
+  }
+
+  private static ok<T>(text: string): T {
     const reply = JSON.parse(text) as Reply;
     if (reply.error) throw new EngineError(reply.error.code, reply.error.message);
     return reply.ok as T;
   }
 
-  /** A new storage key in the vault `vault`. */
-  static async makeStorageKey(vault: string): Promise<void> {
-    const code = await (await web()).makeStorageKey(vault, STORAGE_KEY);
-    if (code !== 0) throw new EngineError('vault', `the vault kept no storage key (${code})`);
+  /** A new isolated key `key`, a device's (`IsolatedKey.create()`). */
+  static async makeStateKey(key: string): Promise<void> {
+    await web();
+    await keys?.create(key);
   }
 
   async free(): Promise<void> {

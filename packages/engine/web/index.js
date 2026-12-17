@@ -6,8 +6,11 @@ export {
   engineCreate,
   engineFromState,
   engineHandle,
+  engineExportWrapped,
+  engineRestoreWrapped,
   engineHandleKeyed,
-  makeStorageKey,
+  useKeys,
   useVault,
   engineFree,
 } from '../bloom/bindings/AlloEngineWeb/engine-web.ts';
+export { memoryIsolatedKeys } from './memory-keys.ts';
