@@ -165,14 +165,10 @@ struct AlloGroupPicker: View {
               ListItem(person.name)
               .supporting(person.handle.isEmpty ? "" : "@\(person.handle)")
               .prefix(Avatar(people.picture(person.avatar), { name: person.name }))
-              .trailing(
-                picked.contains(where: { $0.id == person.id })
-                  ? Icon(.checkboxCircleFill).foreground(.accent).label(String(localized: "allo.group.picked", defaultValue: "Picked"))
-                  : Icon(.checkboxBlankCircleLine).foreground(.muted),
-              )
+              .checkable(Binding(get: picked.contains(where: { $0.id == person.id }), set: { _ in toggle(person) }))
+              .selectionLabel(String(localized: "allo.group.pick", args: ["name": person.name], defaultValue: "Pick {name}"))
               .label(person.name)
               .testID("allo-group-person-\(person.id)")
-              .onPress { toggle(person) }
               .id(person.id)
             }
           }
@@ -219,8 +215,7 @@ struct AlloGroupInfo: View {
   @State private var busy: Bool = false
   @State private var failed: Bool = false
 
-  // Not `run`: Kotlin's scope function of that name is what the Android backend writes for an `if let`, and a member would shadow it.
-  func perform(_ action: () async -> Bool) {
+  func run(_ action: () async -> Bool) {
     busy = true
     failed = false
     Task {
@@ -233,7 +228,7 @@ struct AlloGroupInfo: View {
   func rename(_ group: AlloConversation) {
     let next = name.trimmed()
     if next == group.name { return }
-    perform({ await chat.renameGroup(conversationId, name: next) })
+    run({ await chat.renameGroup(conversationId, name: next) })
   }
 
   func remove(_ group: AlloConversation, _ account: String) {
@@ -246,7 +241,7 @@ struct AlloGroupInfo: View {
         destructive: true,
       )
       if sure {
-        perform({ await chat.setGroupMembers(conversationId, accounts: group.members.filter { $0 != account }) })
+        run({ await chat.setGroupMembers(conversationId, accounts: group.members.filter { $0 != account }) })
       }
     }
   }
