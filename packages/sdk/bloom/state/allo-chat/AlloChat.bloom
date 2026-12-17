@@ -487,11 +487,13 @@ struct AlloSealedState: Codable, Equatable {
   let sealed: String
 }
 
-/// The vault's key of the sealed state (the engine's state and this device's record, sealed under `storage-key`).
-let ALLO_STATE_KEY = "state"
-/// The vault's key of the storage key the state is sealed under. Only the engine reads it (`MlsEngine.exportSealed(in:)`): on the web
-/// it is made and opened in the engine's worker, never on the page.
-let ALLO_STORAGE_KEY = "storage-key"
+/// The vault's key of the state at rest (the engine's state and this device's record): the envelope `MlsEngine.exportSealed(under:)`
+/// makes, ciphertext only, its data key sealed under the device's `IsolatedKey` (`AlloChat.stateKey`), whose bytes no code sees.
+let ALLO_SEALED_KEY = "sealed"
+/// Before the envelope, the vault's key of the state sealed under a raw storage key, and of that key. Read once by `openEngine`,
+/// saved again as an envelope, then deleted: after that the vault holds no key the page could read.
+let ALLO_LEGACY_STATE_KEY = "state"
+let ALLO_LEGACY_STORAGE_KEY = "storage-key"
 /// The lock one tab of an origin holds while it changes the device's state.
 func alloDeviceLock(_ accountId: String) -> String {
   "allo.device.\(accountId)"
@@ -567,6 +569,9 @@ public final class AlloChat {
   @ObservationIgnored let transport: AlloTransport
   @ObservationIgnored let store: KeyValueStore
   @ObservationIgnored let vault: SecretVault
+  /// The key the state at rest is sealed under (`"<vault>.state"`): a non-extractable `CryptoKey` on the web, used only in the
+  /// engine's worker; the Keystore on Android, the Keychain on iOS.
+  @ObservationIgnored let stateKey: IsolatedKey
   /// A test's fixed signing key (base64 secret, public), so its Key Transparency answers can be made ahead. Set by the
   /// module's tests before `start()`; internal, so no host can pin a device's key.
   @ObservationIgnored var fixedKey: (String, String)? = none
@@ -603,7 +608,9 @@ public final class AlloChat {
     self.host = host
     self.transport = transport ?? AlloTransport.http(host.apiURL)
     self.store = store
-    self.vault = vault ?? SecretVault(name: "allo.\(host.accountId)")
+    let held = vault ?? SecretVault(name: "allo.\(host.accountId)")
+    self.vault = held
+    self.stateKey = IsolatedKey(name: "\(held.name).state")
   }
 
   /// The account this device belongs to.
@@ -725,7 +732,7 @@ public final class AlloChat {
         return
       }
       let engine = try await MlsEngine.create()
-      try await engine.restoreSealed(sealed, in: self.vault, key: ALLO_STORAGE_KEY)
+      try await engine.restoreSealed(sealed, under: self.stateKey)
       try await self.adopt(engine)
       self.generation = self.store.string(self.generationKey) ?? ""
     } catch {
@@ -733,63 +740,120 @@ public final class AlloChat {
     }
   }
 
-  /// The engine from the vault's sealed state (or, once, from where it was kept before), or a new one. The storage key in
-  /// the vault, or a new one made there (by the engine's side alone: this code never holds it). A state that is there but does not
-  /// open is never dropped in silence: it is logged, and the device it was is what the next registration replaces.
+  /// The engine from the vault's sealed state, or a new one. A state saved before the envelope (under the vault's raw storage key,
+  /// or before that in `KeyValueStore`) is moved once (`migrate`). A state that is there but does not open is never dropped in
+  /// silence: it is logged, and the device it was is what the next registration replaces.
   func openEngine() async throws -> MlsEngine {
     let known = self.store.string(self.deviceKey)
-    var hasKey = false
     var sealed: String? = none
+    var legacy: String? = none
+    var names: [String] = []
+    var hasKey = false
     do {
-      hasKey = try await MlsEngine.hasStorageKey(in: self.vault, key: ALLO_STORAGE_KEY)
+      names = try await self.vault.keys()
       sealed = try await self.readSealed()
+      if names.contains(ALLO_LEGACY_STATE_KEY) {
+        legacy = try await self.readLegacy()
+      }
+      hasKey = try await self.stateKey.exists()
     } catch SecretVaultError.unreadable {
       // The vault's wrapping key is gone (the site's storage partly cleared, an app restored without its Keystore key).
       self.log.error("the chat device's vault no longer opens; this installation registers again in place of its device")
       self.lose(known)
       try await self.vault.wipe()
-      hasKey = false
+      names = []
       sealed = none
+      legacy = none
     }
-    var moved = false
-    if sealed == none, let before = self.store.value(AlloSealedState.self, for: self.host.accountId) {
-      // Kept in `KeyValueStore` before (the web's `localStorage`): read once, then kept in the vault.
-      sealed = before.sealed
-      moved = true
+    if legacy == none, let before = self.store.value(AlloSealedState.self, for: self.host.accountId) {
+      // Kept in `KeyValueStore` before (the web's `localStorage`), under the vault's raw storage key too.
+      legacy = before.sealed
     }
-    if !hasKey {
-      if sealed != none || known != none {
-        self.log.error("the chat device's storage key is gone; this installation registers again in place of its device")
-        self.lose(known)
-        sealed = none
+    let leftovers = legacy != none || names.contains(ALLO_LEGACY_STORAGE_KEY)
+    if let held = sealed {
+      var why = "has lost its key"
+      if hasKey {
+        let engine = try await MlsEngine.create()
+        do {
+          try await engine.restoreSealed(held, under: self.stateKey)
+          try await self.adopt(engine)
+          self.generation = self.store.string(self.generationKey) ?? ""
+          // A move that saved the envelope and stopped before deleting what it moved finishes here.
+          if leftovers {
+            await self.dropLegacy()
+          }
+          return engine
+        } catch {
+          why = "did not open (\(error.localizedDescription))"
+        }
       }
-      try await MlsEngine.makeStorageKey(in: self.vault, key: ALLO_STORAGE_KEY)
-    }
-    let engine = try await MlsEngine.create()
-    guard let held = sealed else {
-      if known != none && self.lostDevice == none {
-        self.log.error("the chat device's saved state is gone; this installation registers again in place of its device")
+      let _ = try? await self.vault.delete(ALLO_SEALED_KEY)
+      if legacy == none {
+        self.log.error("the chat device's saved state \(why); this installation registers again in place of its device")
         self.lose(known)
+        return try await self.freshEngine()
       }
-      return engine
+      self.log.error("the chat device's saved state \(why); the state it was moved from is moved again")
+    }
+    if let old = legacy {
+      if let engine = await self.migrate(old) {
+        return engine
+      }
+      self.log.error("the chat device's saved state did not open; this installation registers again in place of its device")
+      self.lose(known)
+      await self.dropLegacy()
+      return try await self.freshEngine()
+    }
+    if known != none && self.lostDevice == none {
+      self.log.error("the chat device's saved state is gone; this installation registers again in place of its device")
+      self.lose(known)
+    }
+    return try await self.freshEngine()
+  }
+
+  /// A new engine, its state's key made when there is none.
+  func freshEngine() async throws -> MlsEngine {
+    try await self.stateKey.create()
+    return try await MlsEngine.create()
+  }
+
+  /// A state saved before the envelope (`old`, under the vault's raw storage key), moved once: opened (the raw key read by the
+  /// engine's side, on the web its worker), saved again as an envelope under `stateKey`, the envelope opened to check it, and only
+  /// then the raw key and the old state deleted. Stopped anywhere, the next start finds a whole state: the old one (moved again)
+  /// or the envelope (which then deletes the old one). None when the old state does not open.
+  func migrate(_ old: String) async -> MlsEngine? {
+    let engine: MlsEngine
+    do {
+      engine = try await MlsEngine.create()
+      try await engine.restoreLegacySealed(old, in: self.vault, key: ALLO_LEGACY_STORAGE_KEY)
+      try await self.adopt(engine)
+    } catch {
+      self.log.error("the chat device's state saved before its key moved did not open: \(error.localizedDescription)")
+      return none
     }
     do {
-      try await engine.restoreSealed(held, in: self.vault, key: ALLO_STORAGE_KEY)
-      try await self.adopt(engine)
-      self.generation = self.store.string(self.generationKey) ?? ""
-    } catch {
-      self.log.error("the chat device's saved state did not open (\(error.localizedDescription)); this installation registers again in place of its device")
-      self.lose(known)
-      let _ = try? await self.vault.delete(ALLO_STATE_KEY)
-      self.store.remove(self.host.accountId)
-      return try await MlsEngine.create()
-    }
-    if moved {
-      self.engine = engine
+      try await self.stateKey.create()
       try await self.save()
-      self.store.remove(self.host.accountId)
+      guard let written = try await self.readSealed() else {
+        throw AlloStepError(code: "not_saved")
+      }
+      let check = try await MlsEngine.create()
+      try await check.restoreSealed(written, under: self.stateKey)
+      try await check.close()
+      await self.dropLegacy()
+    } catch {
+      // The old state stays whole: the next start moves it again.
+      self.log.error("the chat device's state opened but did not move yet: \(error.localizedDescription)")
     }
     return engine
+  }
+
+  /// Deletes what was kept before the envelope: the raw storage key and the state sealed under it (the vault), and the copy in
+  /// `KeyValueStore`. After this the vault holds no key's bytes.
+  func dropLegacy() async {
+    let _ = try? await self.vault.delete(ALLO_LEGACY_STORAGE_KEY)
+    let _ = try? await self.vault.delete(ALLO_LEGACY_STATE_KEY)
+    self.store.remove(self.host.accountId)
   }
 
   /// Takes `engine`'s state as this device's: its record (one row per person: what waited for someone with a chat now is
@@ -822,9 +886,17 @@ public final class AlloChat {
     self.store.remove(self.deviceKey)
   }
 
-  /// The sealed state in the vault, none when there is none.
+  /// The state at rest in the vault (the envelope), none when there is none.
   func readSealed() async throws -> String? {
-    guard let bytes = try await self.vault.get(ALLO_STATE_KEY) else {
+    guard let bytes = try await self.vault.get(ALLO_SEALED_KEY) else {
+      return none
+    }
+    return alloStandardBase64(base64URLEncoded(bytes))
+  }
+
+  /// The state saved before the envelope, none when there is none.
+  func readLegacy() async throws -> String? {
+    guard let bytes = try await self.vault.get(ALLO_LEGACY_STATE_KEY) else {
       return none
     }
     return alloStandardBase64(base64URLEncoded(bytes))
@@ -956,6 +1028,7 @@ public final class AlloChat {
     self.lostDevice = none
     self.generation = ""
     let _ = try? await self.vault.wipe()
+    let _ = try? await self.stateKey.delete()
     self.engine = none
     self.deviceId = none
     self.releaseAttachments()
@@ -971,11 +1044,11 @@ public final class AlloChat {
       return
     }
     try await engine.setAppData(JSON.encode(AlloChatRecord.self, self.record))
-    let sealed = try await engine.exportSealed(in: self.vault, key: ALLO_STORAGE_KEY)
+    let sealed = try await engine.exportSealed(under: self.stateKey)
     let next = SecureRandom.hex(byteCount: 8)
     self.store.set(next, for: self.generationKey)
     do {
-      try await self.vault.put(alloBase64Bytes(sealed), for: ALLO_STATE_KEY, policy: .thisDeviceOnly)
+      try await self.vault.put(alloBase64Bytes(sealed), for: ALLO_SEALED_KEY, policy: .thisDeviceOnly)
     } catch {
       self.log.error("the chat device's state could not be saved: \(error.localizedDescription)")
       throw error

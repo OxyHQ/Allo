@@ -2,10 +2,15 @@
 // each call one JSON request and reply (`packages/engine/src/api.rs`).
 //
 // It runs in a worker of its own (Bloom's `@worker`), never on the page's thread: the engine's memory (the device's keys, every group's
-// secrets) is only the worker's. The state's storage key never crosses either: the worker reads it from the account's `SecretVault`
-// (`engineHandleKeyed`, the same IndexedDB the app's vault is, under its non-extractable wrapping key) and hands it to the engine
-// itself, and it refuses a request from the page that names one (`exportSealed`, `restoreSealed` come only keyed), so the page cannot
-// have the state sealed under a key it knows.
+// secrets) is only the worker's. At rest the state is an envelope (`engineExportWrapped`, version 2): the engine seals it under a
+// fresh 32-byte data key made here for that one export, and the data key is sealed under the device's `IsolatedKey` (Bloom's
+// non-extractable AES-GCM `CryptoKey` in IndexedDB, `@oxy.so/bloom-language/dom/isolated-key`). The data key exists only in this
+// worker, for one call; no key the page could read ever seals the state. The worker refuses a request from the page that names a
+// storage key (`exportSealed`, `restoreSealed`), so the page cannot have the state sealed under a key it knows.
+//
+// A state saved before the envelope (sealed under a raw storage key in the account's `SecretVault`) is opened once, by
+// `engineHandleKeyed` (`restoreSealed` only, the key read here from the vault), and saved again as an envelope (AlloChat's
+// migration, which then deletes the raw key).
 //
 // The engine itself (OpenMLS, about 1.8 MB of wasm) is never part of the page: its wasm-bindgen glue and its bytes are two modules
 // `scripts/build-wasm.sh` writes beside this file (`web/allo_engine.js`, `web/allo_engine_wasm.js`, the bytes as base64; not
@@ -38,6 +43,29 @@ export function useVault(store: Vault): void {
     return;
   given = store;
 }
+
+/** The two calls of Bloom's isolated keys (`IsolatedKey`'s) the envelope uses: they throw `IsolatedKeyError`'s cases by name. */
+type Keys = Pick<
+  typeof import('@oxy.so/bloom-language/dom/isolated-key'),
+  'sealWithIsolatedKey' | 'openWithIsolatedKey'
+>;
+
+let givenKeys: Keys | undefined;
+
+/** Bloom's isolated keys, the worker's (IndexedDB): imported at the first envelope, as the vault is. */
+function keys(): Promise<Keys> {
+  return givenKeys ? Promise.resolve(givenKeys) : import('@oxy.so/bloom-language/dom/isolated-key');
+}
+
+/** A tool's own isolated keys in place of Bloom's (the bench and the backend's harness, outside a Bloom build), as `useVault`. */
+export function useKeys(store: Keys): void {
+  if (
+    typeof store?.sealWithIsolatedKey !== 'function' ||
+    typeof store?.openWithIsolatedKey !== 'function'
+  )
+    return;
+  givenKeys = store;
+}
 type Glue = {
   default: (options: { module_or_path: BufferSource }) => Promise<unknown>;
   AlloEngine: { new (): Engine; fromState(state: string): Engine };
@@ -63,7 +91,7 @@ function missingBuild(error: unknown): Error {
   return failure;
 }
 
-function bytesOf(base64: string): Uint8Array {
+function bytesOf(base64: string): Uint8Array<ArrayBuffer> {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
@@ -109,7 +137,7 @@ function refusal(code: string, message: string): string {
   return JSON.stringify({ error: { code, message } });
 }
 
-/** The requests that take a storage key: only `engineHandleKeyed` sends them, with the vault's. */
+/** The requests that take a storage key: never from the page (the envelope's calls make theirs here). */
 const KEYED = new Set(['exportSealed', 'restoreSealed']);
 
 /** The op a request names, none when it is not a JSON object. */
@@ -131,23 +159,95 @@ export async function engineHandle(handle: number, request: string): Promise<str
   if (KEYED.has(opOf(request) ?? '')) {
     return refusal(
       'invalid_request',
-      'the storage key comes from the vault: send it with engineHandleKeyed',
+      'the state is sealed in the worker: use engineExportWrapped and engineRestoreWrapped',
     );
   }
   return engine.handle(request);
 }
 
 /** Standard base64 of `bytes`. */
-function base64Of(bytes: readonly number[]): string {
+function base64Of(bytes: ArrayLike<number>): string {
   let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i] ?? 0);
   return btoa(binary);
 }
 
+/** The envelope's version byte, and the context its data key is sealed for. */
+const ENVELOPE = 2;
+const DATA_KEY_CONTEXT = 'allo.engine.state';
+
 /**
- * One request to the engine `handle` that takes the state's storage key (`exportSealed`, `restoreSealed`), with the key read here from
- * the vault `vaultName` at `key`, never from the page. The vault's failure is the reply's error: `no_storage_key` when there is none,
- * `vault_<code>` when the vault does not open (`SecretVault`'s codes: 2 unavailable, 3 unreadable, 4 failed).
+ * The engine `handle`'s state at rest, sealed under the isolated key `key` (the device's; made by the app with `IsolatedKey.create()`):
+ * `{ok: envelope}`, the envelope standard base64 of `[2, n, the data key sealed under key (n bytes), the state the engine sealed under
+ * the data key]`. Throws `'absent'` when there is no such key (`IsolatedKeyError`, typed across the worker).
+ */
+export async function engineExportWrapped(handle: number, key: string): Promise<string> {
+  const engine = engines.get(handle);
+  if (!engine) return refusal('invalid_state', 'no engine');
+  const store = await keys();
+  const dataKey = crypto.getRandomValues(new Uint8Array(32));
+  try {
+    const reply = JSON.parse(
+      engine.handle(JSON.stringify({ op: 'exportSealed', storageKey: base64Of(dataKey) })),
+    ) as { ok?: string; error?: unknown };
+    if (reply.error !== undefined || typeof reply.ok !== 'string') return JSON.stringify(reply);
+    const wrapped = await store.sealWithIsolatedKey(key, dataKey, DATA_KEY_CONTEXT);
+    const state = bytesOf(reply.ok);
+    const envelope = new Uint8Array(2 + wrapped.length + state.length);
+    envelope[0] = ENVELOPE;
+    envelope[1] = wrapped.length;
+    envelope.set(wrapped, 2);
+    envelope.set(state, 2 + wrapped.length);
+    return JSON.stringify({ ok: base64Of(envelope) });
+  } finally {
+    dataKey.fill(0);
+  }
+}
+
+/**
+ * Makes the engine `handle` the one `engineExportWrapped` sealed under the isolated key `key`: the engine's reply (`decrypt` when
+ * the state does not open, `invalid_request` for what is no envelope). Throws `'wrongKey'` when the data key does not open under
+ * `key`, `'absent'` when there is no such key.
+ */
+export async function engineRestoreWrapped(
+  handle: number,
+  key: string,
+  sealed: string,
+): Promise<string> {
+  const engine = engines.get(handle);
+  if (!engine) return refusal('invalid_state', 'no engine');
+  let envelope: Uint8Array;
+  try {
+    envelope = bytesOf(sealed);
+  } catch {
+    return refusal('invalid_request', 'the sealed state is not base64');
+  }
+  const size = envelope[1] ?? 0;
+  if (envelope[0] !== ENVELOPE || envelope.length < 2 + size)
+    return refusal('invalid_request', 'not an envelope of the state (version 2)');
+  const store = await keys();
+  const dataKey = await store.openWithIsolatedKey(
+    key,
+    envelope.slice(2, 2 + size),
+    DATA_KEY_CONTEXT,
+  );
+  try {
+    return engine.handle(
+      JSON.stringify({
+        op: 'restoreSealed',
+        storageKey: base64Of(dataKey),
+        sealed: base64Of(envelope.subarray(2 + size)),
+      }),
+    );
+  } finally {
+    dataKey.fill(0);
+  }
+}
+
+/**
+ * A state saved before the envelope, opened once: `restoreSealed` with the raw storage key read here from the vault `vaultName` at
+ * `key`, never from the page. Nothing is sealed under that key any more. The vault's failure is the reply's error: `no_storage_key`
+ * when there is none, `vault_<code>` when the vault does not open (`SecretVault`'s codes: 2 unavailable, 3 unreadable, 4 failed).
  */
 export async function engineHandleKeyed(
   handle: number,
@@ -163,8 +263,11 @@ export async function engineHandleKeyed(
   } catch {
     return refusal('invalid_request', 'not a JSON request');
   }
-  if (!KEYED.has(String(body.op ?? '')))
-    return refusal('invalid_request', `${String(body.op)} takes no storage key`);
+  if (body.op !== 'restoreSealed')
+    return refusal(
+      'invalid_request',
+      `${String(body.op)}: only a saved state is opened with the vault's key`,
+    );
   const answer = await (await vault()).secretVaultGet(vaultName, key);
   const code = answer[0] ?? 4;
   if (code === 1) return refusal('no_storage_key', `no ${key} in the vault`);
@@ -172,23 +275,6 @@ export async function engineHandleKeyed(
   const bytes = answer.slice(1);
   try {
     return engine.handle(JSON.stringify({ ...body, storageKey: base64Of(bytes) }));
-  } finally {
-    bytes.fill(0);
-  }
-}
-
-/** Whether the vault `vaultName` holds the storage key `key`: `SecretVault`'s code (0 there, 1 absent, 2 unavailable, 3 unreadable, 4 failed). */
-export async function storageKeyState(vaultName: string, key: string): Promise<number> {
-  const answer = await (await vault()).secretVaultGet(vaultName, key);
-  answer.fill(0, 1);
-  return answer[0] ?? 4;
-}
-
-/** A new storage key (32 random bytes) kept in the vault `vaultName` at `key`: `SecretVault`'s code (0 kept). */
-export async function makeStorageKey(vaultName: string, key: string): Promise<number> {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  try {
-    return await (await vault()).secretVaultPut(vaultName, key, [...bytes], 'thisDeviceOnly');
   } finally {
     bytes.fill(0);
   }

@@ -1,17 +1,20 @@
 // The engine's web build, for the web and the tests (`engine-web.ts` beside this file, which loads the engine itself only when the
-// first one is made), in a worker of its own: the engine's memory and the state's storage key never reach the page's thread.
-// Engines are handles; each call is one JSON request and reply (`packages/engine/src/api.rs`). Imported by
-// `lib/mls-engine/Transport.bloom` only: Android and iOS use the native module.
+// first one is made), in a worker of its own: the engine's memory, the data key its state is sealed under and the state in the
+// clear never reach the page's thread. Engines are handles; each call is one JSON request and reply (`packages/engine/src/api.rs`).
+// Imported by `lib/mls-engine/Transport.bloom` only: Android and iOS use the native module.
 
 @worker extern module "./engine-web" {
   public func engineCreate() async throws -> Int
   public func engineFromState(_ state: String) async throws -> Int
   public func engineHandle(_ handle: Int, _ request: String) async throws -> String
-  /// `request` (`exportSealed`, `restoreSealed`) with the storage key the worker reads from the vault `vault` at `key`.
+  /// The state at rest: an envelope (version 2) whose data key is sealed under the `IsolatedKey` named `key`. Throws
+  /// `IsolatedKeyError.absent` when there is no such key.
+  public func engineExportWrapped(_ handle: Int, _ key: String) async throws -> String
+  /// The engine from an envelope `engineExportWrapped` made under the `IsolatedKey` named `key`. Throws
+  /// `IsolatedKeyError.wrongKey` or `.absent`.
+  public func engineRestoreWrapped(_ handle: Int, _ key: String, _ sealed: String) async throws -> String
+  /// A state saved before the envelope (`restoreSealed`), opened with the raw storage key the worker reads from the vault `vault`
+  /// at `key`: only to save it again as an envelope.
   public func engineHandleKeyed(_ handle: Int, _ request: String, _ vault: String, _ key: String) async throws -> String
-  /// `SecretVault`'s code for the storage key `key` of `vault`: 0 there, 1 absent, else the vault's failure.
-  public func storageKeyState(_ vault: String, _ key: String) async throws -> Int
-  /// A new storage key, made and kept in the worker: `SecretVault`'s code (0 kept).
-  public func makeStorageKey(_ vault: String, _ key: String) async throws -> Int
   public func engineFree(_ handle: Int) async throws -> Bool
 }

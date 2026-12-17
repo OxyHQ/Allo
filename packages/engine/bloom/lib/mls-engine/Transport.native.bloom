@@ -1,5 +1,7 @@
-// Android and iOS: the engine's native library through the native module `AlloEngine`. The storage key is read from the vault
-// here (the app's process is the engine's), and handed to the engine with the request that takes it.
+// Android and iOS: the engine's native library through the native module `AlloEngine`. The app's process is the engine's, so the
+// envelope is made here: a fresh data key, the state the engine seals under it, the data key sealed under the device's
+// `IsolatedKey` (the Android Keystore, the iOS Keychain). A state saved before the envelope is opened once with the raw storage key
+// read from the vault here.
 
 import AlloEngine
 
@@ -24,6 +26,7 @@ func vaultRead(_ vault: String, _ key: String) async -> [Int] {
   }
 }
 
+/// A state saved before the envelope (`restoreSealed` only), opened with the raw storage key at `key` of the vault `vault`.
 func transportHandleKeyed(_ handle: Int, _ request: String, vault: String, key: String) async throws -> String {
   let read = await vaultRead(vault, key)
   let code = read.first ?? 4
@@ -32,23 +35,41 @@ func transportHandleKeyed(_ handle: Int, _ request: String, vault: String, key: 
     return JSON.stringify(jsonObject(["error": jsonObject(["code": String.encode(named)])]))
   }
   var fields = JSON.parse(request).object ?? [:]
+  if fields["op"]?.string != "restoreSealed" {
+    return JSON.stringify(jsonObject(["error": jsonObject(["code": String.encode("invalid_request")])]))
+  }
   fields["storageKey"] = String.encode(mlsStandardBase64(base64URLEncoded(read.dropFirst())))
   return try await engineHandle(handle, JSON.stringify(jsonObject(fields)))
 }
 
-func transportStorageKey(vault: String, key: String) async throws -> Int {
-  (await vaultRead(vault, key)).first ?? 4
+/// The engine's reply `{ok: envelope}` (`engine-web.ts`'s format: standard base64 of `[2, n, the data key sealed under key (n bytes),
+/// the state sealed under the data key]`), or its error.
+func transportExportWrapped(_ handle: Int, key: IsolatedKey) async throws -> String {
+  let dataKey = SecureRandom.bytes(32)
+  let request = jsonObject(["op": String.encode("exportSealed"), "storageKey": String.encode(mlsStandardBase64(base64URLEncoded(dataKey)))])
+  let reply = JSON.parse(try await engineHandle(handle, JSON.stringify(request)))
+  guard let state = reply["ok"]?.string else {
+    return JSON.stringify(reply)
+  }
+  let wrapped = try await key.seal(dataKey, context: MLS_DATA_KEY_CONTEXT)
+  let envelope = [MLS_ENVELOPE, wrapped.count] + wrapped + mlsBase64Bytes(state)
+  return JSON.stringify(jsonObject(["ok": String.encode(mlsStandardBase64(base64URLEncoded(envelope)))]))
 }
 
-func transportMakeStorageKey(vault: String, key: String) async throws -> Int {
-  do {
-    try await SecretVault(name: vault).put(SecureRandom.bytes(32), for: key, policy: .thisDeviceOnly)
-    return 0
-  } catch SecretVaultError.unavailable {
-    return 2
-  } catch {
-    return 4
+/// The engine made the one `transportExportWrapped` sealed under `key`: its reply.
+func transportRestoreWrapped(_ handle: Int, key: IsolatedKey, sealed: String) async throws -> String {
+  let envelope = mlsBase64Bytes(sealed)
+  let size = envelope.count > 1 ? envelope[1] : 0
+  if envelope.count < 2 + size || envelope[0] != MLS_ENVELOPE {
+    return JSON.stringify(jsonObject(["error": jsonObject(["code": String.encode("invalid_request")])]))
   }
+  let dataKey = try await key.open(envelope.dropFirst(2).prefix(size), context: MLS_DATA_KEY_CONTEXT)
+  let request = jsonObject([
+    "op": String.encode("restoreSealed"),
+    "storageKey": String.encode(mlsStandardBase64(base64URLEncoded(dataKey))),
+    "sealed": String.encode(mlsStandardBase64(base64URLEncoded(envelope.dropFirst(2 + size)))),
+  ])
+  return try await engineHandle(handle, JSON.stringify(request))
 }
 
 func transportFree(_ handle: Int) async throws -> Bool { try await engineFree(handle) }
