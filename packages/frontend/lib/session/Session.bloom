@@ -23,6 +23,9 @@ public let alloAPIBase = BuildConfig.alloApi
 /// Oxy's API (`BuildConfig.oxyApi`): the account, the people, their names and pictures.
 public let oxyAPIBase = BuildConfig.oxyApi
 
+/// Homiio's API (`BuildConfig.homiioApi`): a managed team's source, its operations begun and finalized as the person.
+public let homiioAPIBase = BuildConfig.homiioApi
+
 /// Oxy's CDN (`OXY_CLOUD_URL`).
 let oxyCloud = "https://cloud.oxy.so"
 
@@ -130,5 +133,10 @@ public final class Session {
   /// Oxy's API as the person (the people's names and pictures, who they follow).
   public func oxyClient() -> HTTPClient {
     account.client(languageClient(oxyAPIBase, language))
+  }
+
+  /// Homiio's API as the person (Oxy's session, as every Oxy product takes it): a managed team's operations.
+  public func homiioClient() -> HTTPClient {
+    account.client(languageClient(homiioAPIBase, language))
   }
 }

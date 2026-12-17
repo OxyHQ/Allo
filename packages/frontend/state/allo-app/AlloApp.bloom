@@ -116,6 +116,28 @@ public final class AlloApp {
     )
   }
 
+  /// The source of a managed team at `/team/<source>/<ref>` (docs/platform/managed-teams.md): Homiio's case operations, begun
+  /// (`open`: the one pending) and finalized as the person. None for a source this app does not know.
+  public func teamSource(_ name: String) -> AlloTeamSource? {
+    if name != "homiio" {
+      return none
+    }
+    let session = Session.shared
+    return AlloTeamSource(
+      name: name,
+      begin: { ref in
+        let answer = try await session.homiioClient().send(.post, "/api/evictions/\(percentEncoded(ref))/team-chat/operations", json: jsonObject(["action": String.encode("open")])).json()
+        guard let operation = alloTeamOperation(answer) else {
+          throw AlloTeamSourceError(code: "invalid_answer")
+        }
+        return operation
+      },
+      finalize: { id in
+        let _ = try await session.homiioClient().send(.post, "/api/team-chat/finalize", json: jsonObject(["operationId": String.encode(id)]))
+      },
+    )
+  }
+
   /// The reader's channels, the public reads signed out.
   public func channels() -> AlloChannels {
     let session = Session.shared
@@ -207,4 +229,9 @@ public final class AlloApp {
     }
     self.signedInAccount = account
   }
+}
+
+/// A managed team's source answered what it should not (an operation of another shape).
+public struct AlloTeamSourceError: Error, Equatable {
+  public let code: String
 }

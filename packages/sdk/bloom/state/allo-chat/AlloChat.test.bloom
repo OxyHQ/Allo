@@ -136,6 +136,9 @@ final class FakeAllo {
   var online: [String: Bool] = [:]
   var settingsReads = 0
   var waitingCount = 0
+  /// Managed teams, by their team reference (`x-allo-team-capability`): the conversation, and the source's record it is.
+  var teams: [String: String] = [:]
+  var teamRecords: [String: String] = [:]
   /// Each device's push token, as `PUT /v1/devices/me/push` gave it (`provider:token`), gone after its `DELETE`.
   var pushTokens: [String: String] = [:]
 
@@ -295,7 +298,7 @@ final class FakeAllo {
         return fail(403, "forbidden")
       }
       self.registrations += 1
-      self.accountOf[id] = id.hasPrefix("a-") ? "alice" : "bob"
+      self.accountOf[id] = id.hasPrefix("a-") ? "alice" : id.hasPrefix("d-") ? "dana" : "bob"
       var answer: [String: JSONValue] = ["device": jsonObject(["id": String.encode(id)]), "applicationId": String.encode("app"), "directoryUpdateId": String.encode("u1")]
       if let lost = request.body?["replaces"]?.string {
         self.replaced.append(lost)
@@ -392,7 +395,30 @@ final class FakeAllo {
       let channel = jsonObject(["id": String.encode("chan-\(handle)"), "handle": String.encode(handle), "kind": String.encode("private"), "conversationId": String.encode(conversation.id)])
       return reply(201, jsonObject(["conversation": conversation.summary(), "created": Bool.encode(true), "channel": channel]))
     }
+    if path == "/v1/teams/prepare" || path == "/v1/teams/finish" {
+      // A team operation: the team its reference names, answered to its owner (the snapshot).
+      guard let id = self.teams[request.headers["x-allo-team-capability"] ?? ""], let held = self.conversations.first(where: { $0.id == id }) else {
+        return fail(404, "not_found")
+      }
+      if held.admins.first != account || (request.headers["x-homiio-team-operation"] ?? "").isEmpty {
+        return fail(403, "forbidden")
+      }
+      return reply(200, jsonObject(["conversationId": String.encode(held.id), "memberAccountIds": strings(held.members), "frozen": Bool.encode(path == "/v1/teams/prepare")]))
+    }
+    if path.hasPrefix("/v1/managed-teams/homiio/") {
+      // A member's read of the team: the same 404 for a team that does not exist and one the caller is not in.
+      let record = path.replacingOccurrences(of: "/v1/managed-teams/homiio/", with: "")
+      guard let reference = self.teamRecords.first(where: { $0.value == record })?.key, let id = self.teams[reference], let held = self.conversations.first(where: { $0.id == id }), held.members.contains(account) else {
+        return fail(404, "not_found")
+      }
+      return reply(200, jsonObject(["conversationId": String.encode(held.id), "source": String.encode("homiio"), "sourceReference": String.encode(record), "ownerAccountId": String.encode(held.admins.first ?? ""), "frozen": Bool.encode(false)]))
+    }
     if path == "/v1/conversations" && request.method == "POST" && request.body?["kind"]?.string == "group" {
+      // One group per team operation: a second creation for the same team converges on the first.
+      let reference = request.headers["x-allo-team-capability"] ?? ""
+      if request.body?["teamOperationId"] != none, let id = self.teams[reference], let held = self.conversations.first(where: { $0.id == id }) {
+        return reply(200, jsonObject(["conversation": held.summary(), "created": Bool.encode(false)]))
+      }
       // A group: the creator its owner, the others members, every added leaf Welcomed.
       let others = (request.body?["memberAccountIds"]?.array ?? []).compactMap { $0.string }
       let conversation = FakeConversation(id: "conv\(self.conversations.count + 1)", groupId: request.body?["mlsGroupId"]?.string ?? "", members: [account] + others)
@@ -411,6 +437,9 @@ final class FakeAllo {
         }
       }
       self.conversations.append(conversation)
+      if request.body?["teamOperationId"] != none {
+        self.teams[reference] = conversation.id
+      }
       return reply(201, jsonObject(["conversation": conversation.summary(), "created": Bool.encode(true)]))
     }
     if path == "/v1/conversations" && request.method == "POST" {
@@ -1788,5 +1817,73 @@ test("a group: made with every listed device, everyone posts, only its admin cha
     "hola a todos|solo nosotros dana:1",
     "true 0",
     "alice",
+  ])
+}
+
+/// A managed team's source as a test holds it: one record's pending operation (its members), and what was finalized.
+final class FakeTeamSource {
+  var targets: [String] = []
+  var operation = 0
+  var finalized: [String] = []
+
+  func source(_ server: FakeAllo) -> AlloTeamSource {
+    AlloTeamSource(
+      name: "homiio",
+      begin: { record in
+        let reference = "team-ref-" + record
+        server.teamRecords[reference] = record
+        return AlloTeamOperation(id: "op\(self.operation)", targetAccountIds: self.targets, finalized: self.finalized.contains("op\(self.operation)"), capability: "cap-op\(self.operation)", teamReference: reference)
+      },
+      finalize: { id in self.finalized.append(id) },
+    )
+  }
+}
+
+func teamOutcome(_ outcome: AlloTeamOutcome) -> String {
+  switch outcome {
+  case .opened(let id):
+    return "opened " + id
+  case .failed(let code):
+    return "failed " + code
+  }
+}
+
+@MainActor
+func managedTeamFlow() async -> [String] {
+  let server = FakeAllo()
+  let alice = chat(server, "alice", "a-mention", store: "test.chat.team.alice")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.team.bob")
+  let dana = chat(server, "dana", "d-allo", store: "test.chat.team.dana")
+  let homiio = FakeTeamSource()
+  var out: [String] = []
+  out.append("\(await bob.start()) \(await dana.start()) \(await alice.start())")
+  // The case's owner opens the team: the group made for the operation, finalized at the source, released.
+  homiio.targets = ["alice", "bob"]
+  let first = await alice.completeManagedTeam(homiio.source(server), ref: "case-1", name: "Equipo")
+  out.append("\(teamOutcome(first)) \(homiio.finalized.joined(","))")
+  // Opened again (the same operation, finalized already): the same conversation, nothing made twice.
+  let again = await alice.completeManagedTeam(homiio.source(server), ref: "case-1", name: "Equipo")
+  out.append("\(teamOutcome(again)) \(server.conversations.count)")
+  // A collaborator resolves straight to it; someone outside it gets nothing (as for a team that does not exist).
+  await bob.sync()
+  out.append("\(await bob.managedTeam(source: "homiio", ref: "case-1")?.conversationId ?? "-") \(await dana.managedTeam(source: "homiio", ref: "case-1")?.conversationId ?? "-") \(await bob.managedTeam(source: "homiio", ref: "case-2")?.conversationId ?? "-")")
+  // Homiio swaps Bob for Dana: the owner's next open converges the group on it.
+  homiio.operation = 1
+  homiio.targets = ["alice", "dana"]
+  let swapped = await alice.completeManagedTeam(homiio.source(server), ref: "case-1", name: "Equipo")
+  await dana.sync()
+  await bob.sync()
+  let held = alice.conversations.first { $0.group }
+  out.append("\(teamOutcome(swapped)) \((held?.members ?? []).joined(",")) \(homiio.finalized.joined(",")) dana:\(dana.conversations.count) bob:\(bob.conversations.count)")
+  return out
+}
+
+test("a managed team: its owner completes the source's operation once, a member resolves to it, and a change converges") {
+  #expect(await managedTeamFlow() == [
+    "true true true",
+    "opened conv1 op0",
+    "opened conv1 1",
+    "conv1 - -",
+    "opened conv1 alice,dana op0,op1 dana:1 bob:0",
   ])
 }
