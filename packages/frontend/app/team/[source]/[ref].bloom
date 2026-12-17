@@ -1,0 +1,93 @@
+import AlloApp
+import AlloChat
+import AlloInbox
+import Conversation
+import Session
+import Shell
+
+/// A managed team (`/team/<source>/<ref>`, a Homiio case's `/team/homiio/<caseId>`; docs/platform/managed-teams.md): the team's
+/// conversation, AlloSDK's own screen. A member reaches it straight (`GET /v1/managed-teams/:source/:ref`); its owner first completes
+/// what the source has pending (opening the team, someone added or removed there): the group made once, its members set to the
+/// source's, Allo's word awaited, the source finalized. Anyone else gets the same "not available" as for a team that does not exist.
+struct TeamScreen: View {
+  let source: String
+  let ref: String
+
+  var body: some View {
+    SessionGate(
+      title: String(localized: "team.title", defaultValue: "Team chat"),
+      description: String(localized: "auth.description", defaultValue: "Sign in with your Oxy account. Your chats are end-to-end encrypted on every device you use."),
+      content: TeamConversation(source: source, ref: ref),
+    )
+  }
+}
+
+/// What the team page is doing: finding or completing the team, its conversation, or why it is not here.
+enum TeamPhase: Equatable {
+  case working
+  case open(String)
+  case unavailable
+  case failed
+}
+
+/// Which phase a failure of the owner's completion is: refused or unknown (not this person's team: Allo refused it, or Homiio
+/// would not begin an operation for them) is unavailable, anything else (the network, a member still joining) can be tried again.
+func teamPhase(failure code: String) -> TeamPhase {
+  if code == "forbidden" || code == "not_found" || code == "status_403" || code == "status_404" || code == "source_failed" {
+    return TeamPhase.unavailable
+  }
+  return TeamPhase.failed
+}
+
+private struct TeamConversation: View {
+  let source: String
+  let ref: String
+
+  @State private var phase: TeamPhase = TeamPhase.working
+  @State private var attempt: Int = 0
+
+  func resolve() async {
+    guard let chat = AlloApp.shared.chat() else {
+      return
+    }
+    phase = TeamPhase.working
+    if let team = await chat.managedTeam(source: source, ref: ref), team.ownerAccountId != chat.accountId {
+      phase = TeamPhase.open(team.conversationId)
+      return
+    }
+    guard let teamSource = AlloApp.shared.teamSource(source) else {
+      phase = TeamPhase.unavailable
+      return
+    }
+    switch await chat.completeManagedTeam(teamSource, ref: ref, name: String(localized: "team.title", defaultValue: "Team chat")) {
+    case .opened(let id):
+      phase = TeamPhase.open(id)
+    case .failed(let code):
+      phase = teamPhase(failure: code)
+    }
+  }
+
+  var body: some View {
+    switch phase {
+    case .open(let id):
+      if let chat = AlloApp.shared.chat() {
+        AlloConversationScreen(chat: chat, people: AlloApp.shared.people(), conversationId: id, onClosed: { dismiss() })
+      }
+    case .working:
+      ScrollView { ConversationSkeleton() }
+      .frame(width: .full)
+      .topToolbar(TopToolbar(String(localized: "team.title", defaultValue: "Team chat")))
+      .task(id: attempt) { await resolve() }
+    case .unavailable:
+      EmptyState(String(localized: "team.unavailable", defaultValue: "This team chat isn't available"))
+      .description(String(localized: "team.unavailableHint", defaultValue: "It may not exist, or you're not in it."))
+      .action(Button(String.common(.retry)).onPress { attempt += 1 })
+      .topToolbar(TopToolbar(String(localized: "team.title", defaultValue: "Team chat")))
+    case .failed:
+      EmptyState(String(localized: "team.failed", defaultValue: "The team chat couldn't be set up yet"))
+      .description(String(localized: "team.failedHint", defaultValue: "Nothing was lost. Try again."))
+      .action(Button(String.common(.retry)).onPress { attempt += 1 })
+      .topToolbar(TopToolbar(String(localized: "team.title", defaultValue: "Team chat")))
+    }
+  }
+}

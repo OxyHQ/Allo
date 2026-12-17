@@ -61,6 +61,9 @@
   "config": {
     "alloApi": { "debug": "http://localhost:4140", "release": "https://api.allo.you" },
     "oxyApi": "https://api.oxy.so",
+    // `BuildConfig.homiioApi`: Homiio's API, which owns a managed team's policy (`/team/homiio/<caseId>`; docs/platform/managed-teams.md).
+    // Production in every build, as Oxy's: the case and its operation are Homiio's, read as the person.
+    "homiioApi": "https://api.homiio.com",
   },
   "web": {
     "documents": { "origin": "https://api.allo.you", "host": "allo.you" },

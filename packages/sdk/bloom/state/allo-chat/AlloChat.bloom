@@ -228,6 +228,67 @@ public struct AlloConversation: Codable, Equatable, Identifiable {
   public var admins: [String] = []
 }
 
+/// A managed team a member reaches (`GET /v1/managed-teams/:source/:ref`): its conversation, its owner, and whether an operation
+/// of its source holds it (no message goes until it is released).
+public struct AlloManagedTeam: Equatable {
+  public let conversationId: String
+  public let ownerAccountId: String
+  public let frozen: Bool
+}
+
+/// What completing a managed team came to: its conversation, or why not (a code: Allo's, the engine's, `team_pending`,
+/// `source_failed`).
+public enum AlloTeamOutcome: Equatable {
+  case opened(String)
+  case failed(String)
+}
+
+/// A managed team's operation as its source answers it (Homiio's `begin`): the members the team must have, whether the source
+/// already finalized it, and the two grants Allo checks (the operation's capability and the team's reference).
+public struct AlloTeamOperation: Equatable {
+  public let id: String
+  public let targetAccountIds: [String]
+  public let finalized: Bool
+  public let capability: String
+  public let teamReference: String
+}
+
+/// The product whose record owns a managed team's policy (Homiio's cases), as the host reaches it over the person's session:
+/// `begin` begins, or resumes, its operation on a record (the one pending, for the owner); `finalize` finalizes it once Allo
+/// confirmed the members. AlloSDK holds no such client of its own.
+public struct AlloTeamSource {
+  public let name: String
+  public let begin: (String) async throws -> AlloTeamOperation
+  public let finalize: (String) async throws -> Void
+
+  public init(name: String, begin: (String) async throws -> AlloTeamOperation, finalize: (String) async throws -> Void) {
+    self.name = name
+    self.begin = begin
+    self.finalize = finalize
+  }
+}
+
+/// A source's private operation as its API answers it (`{operation: {id, targetAccountIds, finalized, …}, capability,
+/// teamReference}`, under `data` or not); none for any other shape.
+public func alloTeamOperation(_ answer: JSONValue) -> AlloTeamOperation? {
+  let body = answer["data"] ?? answer
+  guard let operation = body["operation"], let id = operation["id"]?.string, let capability = body["capability"]?.string, let reference = body["teamReference"]?.string else {
+    return none
+  }
+  return AlloTeamOperation(
+    id: id,
+    targetAccountIds: (operation["targetAccountIds"]?.array ?? []).compactMap { $0.string },
+    finalized: operation["finalized"]?.bool ?? false,
+    capability: capability,
+    teamReference: reference,
+  )
+}
+
+/// The headers a team operation's requests carry: the team's reference and the source's operation capability.
+func alloTeamHeaders(_ operation: AlloTeamOperation) -> [String: String] {
+  ["x-allo-team-capability": operation.teamReference, "x-homiio-team-operation": operation.capability]
+}
+
 /// The other person of a direct conversation, and whether it is a message request to the reader.
 public struct AlloDirectMember: Equatable {
   public let peer: String
@@ -851,7 +912,7 @@ public final class AlloChat {
   }
 
   /// One instance-signed request: the Oxy bearer and the device's signature over the exact target and body.
-  func signed(_ method: String, _ path: String, query: [String: String] = [:], body: JSONValue? = none) async throws -> JSONValue {
+  func signed(_ method: String, _ path: String, query: [String: String] = [:], body: JSONValue? = none, extra: [String: String] = [:]) async throws -> JSONValue {
     guard let engine = self.engine else {
       throw AlloStepError(code: "not_started")
     }
@@ -862,6 +923,9 @@ public final class AlloChat {
     let text = body.map { JSON.stringify($0) } ?? ""
     let now = Int(Date.now.millisecondsSince1970.floor())
     var headers = try await engine.signRequest(method: method, target: target, timestampMs: now, body: text)
+    for (name, value) in extra {
+      headers[name] = value
+    }
     headers["authorization"] = bearer
     let reply = await self.transport.send(AlloRequest(method: method, path: path, query: query, headers: headers, body: body))
     do {
@@ -1749,7 +1813,7 @@ public final class AlloChat {
     return try await self.exclusive { try await self.createGroupNow(accounts, name: name) }
   }
 
-  func createGroupNow(_ accounts: [String], name: String) async throws -> AlloConversation {
+  func createGroupNow(_ accounts: [String], name: String, team: AlloTeamOperation? = none) async throws -> AlloConversation {
     guard let engine = self.engine else {
       throw AlloStepError(code: "not_started")
     }
@@ -1761,15 +1825,29 @@ public final class AlloChat {
     let claimed = try await self.claimVerified(others + [self.host.accountId], engine)
     let prepared = try await engine.prepareGroup(accounts: others, name: name, claimed: claimed)
     try await self.save()
+    var request = prepared.request.object ?? [:]
+    if let operation = team {
+      // A managed team's group, made by its source's operation (one group per operation: a second creation converges).
+      request["teamOperationId"] = String.encode(operation.id)
+    }
     var created: JSONValue = JSONValue.null
     do {
-      created = try await self.signed("POST", "/v1/conversations", body: prepared.request)
+      created = try await self.signed("POST", "/v1/conversations", body: jsonObject(request), extra: team.map { alloTeamHeaders($0) } ?? [:])
     } catch let failure as AlloStepError {
       let _ = await self.reported("forgetting a group") { try await engine.deleteGroup(prepared.groupId) }
       throw failure
     }
     guard let id = created["conversation"]?["id"]?.string else {
       throw AlloStepError(code: "invalid_answer")
+    }
+    if created["created"]?.bool == false {
+      // The operation's group exists already (an answer lost before): ours goes, that one is joined, as a resync when this
+      // device's leaf is already in it.
+      let _ = await self.reported("forgetting a group") { try await engine.deleteGroup(prepared.groupId) }
+      let theirs = created["conversation"]?["mlsGroupId"]?.string ?? ""
+      let joined = try await self.join(AlloConversation(id: id, groupId: theirs, peer: "", group: true))
+      await self.refreshRoster(joined.id)
+      return self.record.conversations.first(where: { $0.id == id }) ?? joined
     }
     if prepared.request["initialCommit"] != none {
       let _ = try await engine.mergePending(prepared.groupId)
@@ -1905,6 +1983,113 @@ public final class AlloChat {
     self.publish()
     let _ = await self.reported("saving the chats") { try await self.save() }
     return true
+  }
+
+  // MARK: Managed teams (docs/platform/managed-teams.md)
+
+  /// The managed team at `allo.you/team/<source>/<ref>` this account is a member of (`GET /v1/managed-teams/:source/:ref`): its
+  /// conversation, its owner and whether an operation holds it; none for a team that does not exist or this account is not in
+  /// (Allo answers both alike).
+  public func managedTeam(source: String, ref: String) async -> AlloManagedTeam? {
+    if !(await self.start()) {
+      return none
+    }
+    guard let answer = try? await self.signed("GET", "/v1/managed-teams/\(percentEncoded(source))/\(percentEncoded(ref))") else {
+      return none
+    }
+    let team = answer["team"] ?? answer
+    guard let id = team["conversationId"]?.string else {
+      return none
+    }
+    return AlloManagedTeam(conversationId: id, ownerAccountId: team["ownerAccountId"]?.string ?? "", frozen: team["frozen"]?.bool ?? false)
+  }
+
+  /// Completes, as its owner, the operation `source` holds pending on its record `ref` (opening the team, adding or removing
+  /// someone, as the source began it), and answers the team's conversation: the group made once for the operation (`name` its
+  /// name), its members set to exactly the operation's, Allo's confirmation awaited, the source's operation finalized, the team
+  /// released. Only this device seals anything (the source never holds a key). A step that fails leaves the same operation for
+  /// the next try, and says its code: Allo's, the engine's, `team_pending` (this device is still joining the team),
+  /// `source_failed` (the source did not answer as it should).
+  public func completeManagedTeam(_ source: AlloTeamSource, ref: String, name: String) async -> AlloTeamOutcome {
+    if !(await self.start()) {
+      return AlloTeamOutcome.failed("unavailable")
+    }
+    var begun: AlloTeamOperation? = none
+    do {
+      begun = try await source.begin(ref)
+    } catch {
+      self.log.error("\(source.name) \(ref): its team operation could not be begun: \(error.localizedDescription)")
+      return AlloTeamOutcome.failed("source_failed")
+    }
+    guard let operation = begun else {
+      return AlloTeamOutcome.failed("source_failed")
+    }
+    do {
+      let id = try await self.exclusive { try await self.completeManagedTeamNow(source, operation, name: name) }
+      return AlloTeamOutcome.opened(id)
+    } catch let failure as AlloStepError {
+      return AlloTeamOutcome.failed(failure.code)
+    } catch let failure as MlsEngineError {
+      return AlloTeamOutcome.failed(failure.code)
+    } catch {
+      return AlloTeamOutcome.failed("failed")
+    }
+  }
+
+  func completeManagedTeamNow(_ source: AlloTeamSource, _ operation: AlloTeamOperation, name: String) async throws -> String {
+    let headers = alloTeamHeaders(operation)
+    let access = jsonObject(["operationId": String.encode(operation.id)])
+    var snapshot = JSONValue.null
+    do {
+      snapshot = try await self.signed("POST", "/v1/teams/prepare", body: access, extra: headers)
+    } catch let failure as AlloStepError {
+      if failure.code != "not_found" && failure.code != "status_404" {
+        throw failure
+      }
+      let _ = try await self.createGroupNow(operation.targetAccountIds, name: name, team: operation)
+      snapshot = try await self.signed("POST", "/v1/teams/prepare", body: access, extra: headers)
+    }
+    guard let conversationId = snapshot["conversationId"]?.string else {
+      throw AlloStepError(code: "invalid_answer")
+    }
+    if !operation.finalized {
+      await self.syncNow()
+      if self.record.conversations.first(where: { $0.id == conversationId }) == none {
+        // Made from another of the owner's devices: this one joins it by itself first.
+        await self.joinMissingNow()
+      }
+      guard let held = self.record.conversations.first(where: { $0.id == conversationId }) else {
+        throw AlloStepError(code: "team_pending")
+      }
+      let target = operation.targetAccountIds.sorted()
+      if held.members.sorted() != target {
+        if !(await self.setGroupMembersNow(conversationId, accounts: target, name: none)) {
+          throw AlloStepError(code: "team_members")
+        }
+      }
+      try await self.confirmMembers(conversationId, target)
+      try await source.finalize(operation.id)
+    }
+    let finished = try await self.signed("POST", "/v1/teams/finish", body: access, extra: headers)
+    return finished["conversationId"]?.string ?? conversationId
+  }
+
+  /// Waits (up to 30 s) until Allo's membership of `conversationId` is exactly `accounts`: a team's source is finalized only on
+  /// Allo's word, never on a commit merely sent.
+  func confirmMembers(_ conversationId: String, _ accounts: [String]) async throws {
+    let wanted = accounts.sorted()
+    for _ in 0..<60 {
+      let answer = try await self.signed("GET", "/v1/conversations/\(percentEncoded(conversationId))")
+      let joined = (answer["conversation"]?["members"]?.array ?? [])
+        .filter { $0["state"]?.string == "joined" }
+        .compactMap { $0["accountId"]?.string }
+        .sorted()
+      if joined == wanted {
+        return
+      }
+      do { try await sleep(for: .milliseconds(500.0)) } catch { break }
+    }
+    throw AlloStepError(code: "team_unconfirmed")
   }
 
   // MARK: Private channels (ADR 0004, 5)
