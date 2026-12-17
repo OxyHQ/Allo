@@ -294,6 +294,15 @@ public struct MlsChannel: Codable, Equatable {
   public let dropped: Int
 }
 
+/// What the engine knows of a group (rule 8): its accounts and admins (as its context names them), whether this device's
+/// account is an admin, and its name (empty when it has none), which only its members read.
+public struct MlsGroupMembers: Codable, Equatable {
+  public let accounts: [String]
+  public let admins: [String]
+  public let admin: Bool
+  public let name: String
+}
+
 /// What `removeRevoked` found in a group: `clean` (nothing to remove), `selfRevoked` (this device is the one removed),
 /// `selfLeft` (this device's account is one that left),
 /// `waiting` (another device, the elector, commits it) or `commit` (then `event`, the commit to post; pending until
@@ -672,6 +681,67 @@ public struct MlsEngine: Equatable {
       event: event == JSONValue.null ? none : event,
       refused: (ok["refused"]?.array ?? []).compactMap { $0.string },
     )
+  }
+
+  /// A group (rule 8) of this device's account, its admin, and `accounts` (the others), named `name`, ready to post
+  /// (`POST /v1/conversations` with `kind: "group"`): every verified device in `claimed` is added; one the log does not list
+  /// is `refused`, and an account with none stays in the group, its devices joining by themselves later. Pending until
+  /// `mergePending` (`created: true`) or `deleteGroup`.
+  public func prepareGroup(accounts: [String], name: String, claimed: JSONValue, conversationKey: String? = none, commitKey: String? = none) async throws -> MlsDirect {
+    var fields: [String: JSONValue] = [
+      "accounts": Array.encode(accounts, { String.encode($0) }),
+      "name": String.encode(name),
+      "claimed": claimed,
+    ]
+    if let key = conversationKey {
+      fields["conversationKey"] = String.encode(key)
+    }
+    if let key = commitKey {
+      fields["commitKey"] = String.encode(key)
+    }
+    let ok = try await self.json("prepareGroup", fields)
+    return MlsDirect(
+      groupId: ok["groupId"]?.string ?? "",
+      request: ok["request"] ?? JSONValue.null,
+      groupInfo: ok["groupInfo"]?.string,
+      refused: (ok["refused"]?.array ?? []).compactMap { $0.string },
+    )
+  }
+
+  /// An admin's commit writing a group's accounts (the whole list, this account in it), and its admins and name when given,
+  /// as the event to post: a new account's verified devices in `claimed` are added, an account left out loses every leaf in
+  /// the same commit. Pending until `mergePending`. A member who is no admin throws `forbidden`.
+  public func groupRoster(_ groupId: String, accounts: [String], admins: [String]? = none, name: String? = none, claimed: JSONValue, key: String? = none) async throws -> MlsAddition {
+    var fields: [String: JSONValue] = [
+      "groupId": String.encode(groupId),
+      "accounts": Array.encode(accounts, { String.encode($0) }),
+      "claimed": claimed,
+    ]
+    if let list = admins {
+      fields["admins"] = Array.encode(list, { String.encode($0) })
+    }
+    if let named = name {
+      fields["name"] = String.encode(named)
+    }
+    if let k = key {
+      fields["key"] = String.encode(k)
+    }
+    let ok = try await self.json("groupRoster", fields)
+    let event = ok["event"]
+    return MlsAddition(
+      event: event == JSONValue.null ? none : event,
+      refused: (ok["refused"]?.array ?? []).compactMap { $0.string },
+    )
+  }
+
+  /// The group a conversation is (rule 8), or none for a conversation that is no group.
+  public func groupMembers(_ groupId: String) async throws -> MlsGroupMembers? {
+    let ok = try await self.json("groupMembers", ["groupId": String.encode(groupId)])
+    if ok.object == none {
+      return none
+    }
+    let decode = MlsGroupMembers.self.decode
+    return try decode(ok, "groupMembers")
   }
 
   /// The channel a group is, or none for a conversation that is no channel.

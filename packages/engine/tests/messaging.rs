@@ -350,6 +350,8 @@ async fn kt_fixture() {
         ("alice", "a-allo", "app-allo", 12),
         ("bob", "b-allo", "app-allo", 13),
         ("alice", "a-new", "app-allo", 14),
+        // A third account with a device, for groups (AlloSDK's group tests; its tests' Carol has none).
+        ("dana", "d-allo", "app-allo", 15),
     ];
     // Each device's transfer key as its engine derives it from the fixed signing key (`createIdentity` with a key).
     let transfer_of = |id: &str, seed: u8| {
@@ -378,9 +380,12 @@ async fn kt_fixture() {
     )])
     .await
     .unwrap();
-    kt.publish(vec![("bob".into(), device_list_value(&[entry_of(&devices[2])]))])
-        .await
-        .unwrap();
+    kt.publish(vec![
+        ("bob".into(), device_list_value(&[entry_of(&devices[2])])),
+        ("dana".into(), device_list_value(&[entry_of(&devices[4])])),
+    ])
+    .await
+    .unwrap();
     let signed = |at: &allo_kt::SignedEpoch, proof: Option<&[u8]>| {
         let mut v =
             json!({ "epoch": at.epoch, "rootHash": B64.encode(&at.root_hash), "signature": B64.encode(&at.signature) });
@@ -398,6 +403,7 @@ async fn kt_fixture() {
     head["signingPublicKey"] = keys["signingPublicKey"].clone();
     let (pa, aa) = kt.lookup("alice").await.unwrap();
     let (pb, ab) = kt.lookup("bob").await.unwrap();
+    let (pc, ac) = kt.lookup("dana").await.unwrap();
     kt.publish(vec![(
         "alice".into(),
         device_list_value(&[entry_of(&devices[0]), entry_of(&devices[1]), entry_of(&devices[3])]),
@@ -409,6 +415,7 @@ async fn kt_fixture() {
     later["signingPublicKey"] = keys["signingPublicKey"].clone();
     let (pa3, aa3) = kt.lookup("alice").await.unwrap();
     let (pb3, ab3) = kt.lookup("bob").await.unwrap();
+    let (pc3, ac3) = kt.lookup("dana").await.unwrap();
     // Then Alice removes her Mention device.
     kt.publish(vec![(
         "alice".into(),
@@ -421,6 +428,7 @@ async fn kt_fixture() {
     revoked["signingPublicKey"] = keys["signingPublicKey"].clone();
     let (pa4, aa4) = kt.lookup("alice").await.unwrap();
     let (pb4, ab4) = kt.lookup("bob").await.unwrap();
+    let (pc4, ac4) = kt.lookup("dana").await.unwrap();
     // Alice's whole history at the last stage: Mention's device shows though the list no longer holds it.
     let (ha4, hat4) = kt.history("alice").await.unwrap();
     let seeds: serde_json::Map<String, Value> = devices
@@ -447,11 +455,11 @@ async fn kt_fixture() {
         "audit": audits,
         "seeds": seeds,
         "epoch": head,
-        "lookup": { "alice": signed(&aa, Some(&pa)), "bob": signed(&ab, Some(&pb)) },
+        "lookup": { "alice": signed(&aa, Some(&pa)), "bob": signed(&ab, Some(&pb)), "dana": signed(&ac, Some(&pc)) },
         "laterEpoch": later,
-        "laterLookup": { "alice": signed(&aa3, Some(&pa3)), "bob": signed(&ab3, Some(&pb3)) },
+        "laterLookup": { "alice": signed(&aa3, Some(&pa3)), "bob": signed(&ab3, Some(&pb3)), "dana": signed(&ac3, Some(&pc3)) },
         "revokedEpoch": revoked,
-        "revokedLookup": { "alice": signed(&aa4, Some(&pa4)), "bob": signed(&ab4, Some(&pb4)) },
+        "revokedLookup": { "alice": signed(&aa4, Some(&pa4)), "bob": signed(&ab4, Some(&pb4)), "dana": signed(&ac4, Some(&pc4)) },
         "revokedHistory": { "alice": signed(&hat4, Some(&ha4)) },
     });
     // The fixture must verify as the engine verifies it, stage after stage through its audits.

@@ -56,7 +56,7 @@ func values(_ list: [JSONValue]) -> JSONValue {
 final class FakeConversation {
   let id: String
   let groupId: String
-  /// `dm` or `channel` (ADR 0004): a channel's followers are added to `members` when approved.
+  /// `dm`, `group` or `channel` (ADR 0004): a channel's followers are added to `members` when approved.
   var kind: String = "dm"
   var members: [String]
   /// A channel's admins: only they post (`app_message` beyond 1 KiB) or commit as members.
@@ -140,7 +140,7 @@ final class FakeAllo {
   var pushTokens: [String: String] = [:]
 
   init() {
-    for id in ["a-mention", "a-allo", "b-allo", "a-new"] {
+    for id in ["a-mention", "a-allo", "b-allo", "a-new", "d-allo"] {
       self.idsByKey[seed(id).1] = id
     }
   }
@@ -392,6 +392,27 @@ final class FakeAllo {
       let channel = jsonObject(["id": String.encode("chan-\(handle)"), "handle": String.encode(handle), "kind": String.encode("private"), "conversationId": String.encode(conversation.id)])
       return reply(201, jsonObject(["conversation": conversation.summary(), "created": Bool.encode(true), "channel": channel]))
     }
+    if path == "/v1/conversations" && request.method == "POST" && request.body?["kind"]?.string == "group" {
+      // A group: the creator its owner, the others members, every added leaf Welcomed.
+      let others = (request.body?["memberAccountIds"]?.array ?? []).compactMap { $0.string }
+      let conversation = FakeConversation(id: "conv\(self.conversations.count + 1)", groupId: request.body?["mlsGroupId"]?.string ?? "", members: [account] + others)
+      conversation.kind = "group"
+      conversation.admins = [account]
+      conversation.leaves[me] = account
+      if let first = request.body?["initialCommit"] {
+        conversation.epoch = 1
+        conversation.groupInfo = first["commit"]?["groupInfo"]?.string ?? ""
+        for leaf in first["commit"]?["addedLeaves"]?.array ?? [] {
+          conversation.leaves[leaf["instanceId"]?.string ?? ""] = leaf["accountId"]?.string ?? ""
+        }
+        let welcome = first["commit"]?["welcome"]?["payload"]?.string ?? ""
+        for to in (first["commit"]?["welcome"]?["recipients"]?.array ?? []).compactMap({ $0.string }) {
+          self.deliver(to, conversation, "mls_welcome", me, welcome)
+        }
+      }
+      self.conversations.append(conversation)
+      return reply(201, jsonObject(["conversation": conversation.summary(), "created": Bool.encode(true)]))
+    }
     if path == "/v1/conversations" && request.method == "POST" {
       let peer = request.body?["memberAccountIds"]?[0]?.string ?? ""
       if self.onePerPair, let held = self.conversations.first(where: { c in c.kind == "dm" && (c.members + c.left).contains(peer) && (c.members + c.left).contains(account) }) {
@@ -486,6 +507,13 @@ final class FakeAllo {
           for to in (request.body?["commit"]?["welcome"]?["recipients"]?.array ?? []).compactMap({ $0.string }) {
             self.deliver(to, conversation, "mls_welcome", me, welcome)
           }
+          // A group's membership changes with the commit (the server's rule: removing another account is an owner's or
+          // admin's).
+          let gone = (request.body?["commit"]?["removedAccountIds"]?.array ?? []).compactMap { $0.string }
+          if !gone.isEmpty && !conversation.admins.contains(account) {
+            return fail(403, "forbidden")
+          }
+          conversation.members = conversation.members.filter { !gone.contains($0) } + (request.body?["commit"]?["addedAccountIds"]?.array ?? []).compactMap { $0.string }
         } else if let target = request.body?["to"]?.string {
           // An app message for one device (`to`): another active leaf of the sender's own account, and only it.
           if conversation.leaves[target] != account || target == me {
@@ -1704,4 +1732,61 @@ func accountSwitchMidSend() async -> [String] {
 
 test("an account's attachments act only while it is in front: an account switch mid-send moves no file between accounts") {
   #expect(await accountSwitchMidSend() == ["data:,ana", "none", "refused", "0 0"])
+}
+
+@MainActor
+func groupChat() async -> [String] {
+  let server = FakeAllo()
+  let alice = chat(server, "alice", "a-mention", store: "test.chat.group.alice")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.group.bob")
+  let dana = chat(server, "dana", "d-allo", store: "test.chat.group.dana")
+  var out: [String] = []
+  out.append("\(await bob.start()) \(await dana.start()) \(await alice.start())")
+  // Alice makes a group with Bob and Dana: every device the log lists of the three is in it.
+  let made = try? await alice.createGroup(["bob", "dana"], name: "Viaje")
+  out.append("\(made?.group == true) \(made?.name ?? "-") \((made?.members ?? []).joined(",")) \((made?.admins ?? []).joined(","))")
+  await bob.sync()
+  await dana.sync()
+  let held = bob.conversations.first { $0.group }
+  out.append("\(bob.conversations.count) \(held?.name ?? "-") \((held?.members ?? []).joined(",")) \(held?.peer ?? "-")")
+  // Everyone posts, everyone reads.
+  out.append(outcomeName(await bob.reply("hola a todos", in: held?.id ?? "")))
+  await alice.sync()
+  await dana.sync()
+  out.append(alice.messages.map { "\($0.sender):\($0.text)" }.joined("|") + " " + dana.messages.map { "\($0.sender):\($0.text)" }.joined("|"))
+  // Bob is no admin: he cannot change who is in it.
+  out.append("\(await bob.setGroupMembers(held?.id ?? "", accounts: ["alice", "bob"]))")
+  // Alice takes Dana out and renames it: Dana's device has it no more, Bob's sees the new list and name.
+  out.append("\(await alice.setGroupMembers(made?.id ?? "", accounts: ["alice", "bob"], name: "Viaje a Roma"))")
+  await bob.sync()
+  await dana.sync()
+  let after = bob.conversations.first { $0.group }
+  out.append("\(after?.name ?? "-") \((after?.members ?? []).joined(",")) dana:\(dana.conversations.count)")
+  // What Alice sends next reaches Bob, never Dana.
+  out.append(outcomeName(await alice.reply("solo nosotros", in: made?.id ?? "")))
+  await bob.sync()
+  await dana.sync()
+  out.append("\(bob.messages.map { $0.text }.joined("|")) dana:\(dana.messages.count)")
+  // Bob leaves; Alice, its admin, writes him out.
+  out.append("\(await bob.leaveGroup(after?.id ?? "")) \(bob.conversations.count)")
+  await alice.sync()
+  out.append((alice.conversations.first { $0.group }?.members ?? []).joined(","))
+  return out
+}
+
+test("a group: made with every listed device, everyone posts, only its admin changes who is in it and its name") {
+  #expect(await groupChat() == [
+    "true true true",
+    "true Viaje alice,bob,dana alice",
+    "1 Viaje alice,bob,dana ",
+    "sent",
+    "bob:hola a todos bob:hola a todos",
+    "false",
+    "true",
+    "Viaje a Roma alice,bob dana:0",
+    "sent",
+    "hola a todos|solo nosotros dana:1",
+    "true 0",
+    "alice",
+  ])
 }

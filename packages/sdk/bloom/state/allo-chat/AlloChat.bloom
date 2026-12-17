@@ -219,6 +219,13 @@ public struct AlloConversation: Codable, Equatable, Identifiable {
   public var request: Bool = false
   /// The other person left it (deleted the request, or the chat): the next message brings them back first (`bringBack`).
   public var peerLeft: Bool = false
+  /// A group (rule 8 of the engine): several accounts, every one of them posts; `peer` is empty.
+  public var group: Bool = false
+  /// A group's name, which only its members read (empty: none; the screens name it by its members).
+  public var name: String = ""
+  /// A group's accounts and, among them, its admins, as its MLS context names them (this account included).
+  public var members: [String] = []
+  public var admins: [String] = []
 }
 
 /// The other person of a direct conversation, and whether it is a message request to the reader.
@@ -1730,6 +1737,176 @@ public final class AlloChat {
     }
   }
 
+  // MARK: Groups
+
+  /// A group of this account (its admin) and `accounts`, named `name` (empty: none), in the same chat list as the 1:1 chats:
+  /// every device the log lists of every account is added; an account with none yet is still a member, and its devices
+  /// join by themselves later. Thrown codes are Allo's or the engine's.
+  public func createGroup(_ accounts: [String], name: String = "") async throws -> AlloConversation {
+    if !(await self.start()) {
+      throw AlloStepError(code: "unavailable")
+    }
+    return try await self.exclusive { try await self.createGroupNow(accounts, name: name) }
+  }
+
+  func createGroupNow(_ accounts: [String], name: String) async throws -> AlloConversation {
+    guard let engine = self.engine else {
+      throw AlloStepError(code: "not_started")
+    }
+    let others = accounts.filter { $0 != self.host.accountId }
+    if others.isEmpty {
+      throw AlloStepError(code: "invalid_request")
+    }
+    try await self.trustEpoch()
+    let claimed = try await self.claimVerified(others + [self.host.accountId], engine)
+    let prepared = try await engine.prepareGroup(accounts: others, name: name, claimed: claimed)
+    try await self.save()
+    var created: JSONValue = JSONValue.null
+    do {
+      created = try await self.signed("POST", "/v1/conversations", body: prepared.request)
+    } catch let failure as AlloStepError {
+      let _ = await self.reported("forgetting a group") { try await engine.deleteGroup(prepared.groupId) }
+      throw failure
+    }
+    guard let id = created["conversation"]?["id"]?.string else {
+      throw AlloStepError(code: "invalid_answer")
+    }
+    if prepared.request["initialCommit"] != none {
+      let _ = try await engine.mergePending(prepared.groupId)
+    }
+    if let info = prepared.groupInfo {
+      // Without it no device of a member with no key package yet can join by itself.
+      let _ = await self.retried("\(id): uploading the group's GroupInfo") {
+        let _ = try await self.signed("PUT", "/v1/conversations/\(percentEncoded(id))/group-info", body: jsonObject(["epoch": Int.encode(0), "data": String.encode(info)]))
+      }
+    }
+    let conversation = try await self.withRoster(AlloConversation(id: id, groupId: prepared.groupId, peer: "", group: true))
+    self.keep(conversation)
+    try await self.save()
+    return conversation
+  }
+
+  /// The key packages of every device the log lists of `accounts` but this one, claimed (`POST /v1/key-packages/claim`),
+  /// each account looked up first.
+  func claimVerified(_ accounts: [String], _ engine: MlsEngine) async throws -> JSONValue {
+    var instances: [String] = []
+    for account in accounts {
+      let _ = try await self.lookUp(account)
+      for device in (try await engine.verifiedDevices(account))?.devices ?? [] {
+        if device.id != self.deviceId && !instances.contains(device.id) {
+          instances.append(device.id)
+        }
+      }
+    }
+    if instances.isEmpty {
+      return Array.encode([JSONValue](), { $0 })
+    }
+    let claim = try await self.signed("POST", "/v1/key-packages/claim", body: jsonObject(["instanceIds": Array.encode(instances, { String.encode($0) })]))
+    return claim["keyPackages"] ?? Array.encode([JSONValue](), { $0 })
+  }
+
+  /// `conversation` with its group's members, admins and name as the engine holds them (unchanged when it is no group).
+  func withRoster(_ conversation: AlloConversation) async throws -> AlloConversation {
+    guard let engine = self.engine, let roster = try await engine.groupMembers(conversation.groupId) else {
+      return conversation
+    }
+    var next = conversation
+    next.group = true
+    next.members = roster.accounts
+    next.admins = roster.admins
+    next.name = roster.name
+    return next
+  }
+
+  /// Keeps what the engine now says of group `conversationId` (after a commit, a Welcome, a join).
+  func refreshRoster(_ conversationId: String) async {
+    guard let held = self.record.conversations.first(where: { $0.id == conversationId }), held.group else {
+      return
+    }
+    guard let fresh = try? await self.withRoster(held), fresh != held else {
+      return
+    }
+    self.record.conversations = self.record.conversations.map { $0.id == conversationId ? fresh : $0 }
+    self.publish()
+  }
+
+  /// Sets group `conversationId`'s members to `accounts` (the whole list, this account in it) and, when given, its name: an
+  /// admin's commit. A new account's listed devices are added, an account left out loses every device in the group in the
+  /// same commit. False when it could not (not an admin, or the network).
+  public func setGroupMembers(_ conversationId: String, accounts: [String], name: String? = none) async -> Bool {
+    if !(await self.start()) {
+      return false
+    }
+    return (try? await self.exclusive { await self.setGroupMembersNow(conversationId, accounts: accounts, name: name) }) ?? false
+  }
+
+  /// Renames group `conversationId` (an admin's commit); empty takes the name away.
+  public func renameGroup(_ conversationId: String, name: String) async -> Bool {
+    guard let held = self.record.conversations.first(where: { $0.id == conversationId }), held.group else {
+      return false
+    }
+    return await self.setGroupMembers(conversationId, accounts: held.members, name: name)
+  }
+
+  func setGroupMembersNow(_ conversationId: String, accounts: [String], name: String?) async -> Bool {
+    guard let engine = self.engine, let held = self.record.conversations.first(where: { $0.id == conversationId }), held.group else {
+      return false
+    }
+    var list = accounts.filter { !$0.isEmpty }
+    if !list.contains(self.host.accountId) {
+      list.append(self.host.accountId)
+    }
+    let ok = await self.reported("\(conversationId): changing the group's members") {
+      try await self.trustEpoch()
+      let joining = list.filter { !held.members.contains($0) }
+      let claimed = try await self.claimVerified(joining, engine)
+      let roster = try await engine.groupRoster(held.groupId, accounts: list, name: name, claimed: claimed)
+      guard let event = roster.event else {
+        return
+      }
+      try await self.save()
+      do {
+        let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversationId))/events", body: event)
+      } catch let failure as AlloStepError {
+        let _ = await self.reported("clearing a refused commit") { try await engine.clearPending(held.groupId) }
+        throw failure
+      }
+      let _ = try await engine.mergePending(held.groupId)
+      try await self.save()
+    }
+    await self.refreshRoster(conversationId)
+    if ok {
+      let _ = await self.reported("saving the group") { try await self.save() }
+    }
+    return ok
+  }
+
+  /// Leaves group `conversationId` (`POST /v1/conversations/:id/leave`): Allo stops delivering to this account's devices,
+  /// and the group's admin takes them out of the group. Forgotten here at once. False when Allo did not take it.
+  public func leaveGroup(_ conversationId: String) async -> Bool {
+    if !(await self.start()) {
+      return false
+    }
+    return (try? await self.exclusive { await self.leaveGroupNow(conversationId) }) ?? false
+  }
+
+  func leaveGroupNow(_ conversationId: String) async -> Bool {
+    guard let engine = self.engine, let held = self.record.conversations.first(where: { $0.id == conversationId }), held.group else {
+      return false
+    }
+    do {
+      let _ = try await self.signed("POST", "/v1/conversations/\(percentEncoded(conversationId))/leave")
+    } catch {
+      self.log.error("\(conversationId): leaving the group failed: \(error.localizedDescription)")
+      return false
+    }
+    let _ = await self.reported("forgetting a group") { try await engine.deleteGroup(held.groupId) }
+    self.record.conversations = self.record.conversations.filter { $0.id != conversationId }
+    self.publish()
+    let _ = await self.reported("saving the chats") { try await self.save() }
+    return true
+  }
+
   // MARK: Private channels (ADR 0004, 5)
 
   /// The private channel `channelId`'s conversation and the channel itself, one write (ADR 0004, 5): `channel` is the channel's
@@ -2287,6 +2464,8 @@ public final class AlloChat {
         if let group = opened.groupId {
           if let channel = try await engine.channelInfo(group) {
             self.keep(AlloConversation(id: conversationId, groupId: group, peer: "", channelId: channel.channelId))
+          } else if try await engine.groupMembers(group) != none {
+            self.keep(try await self.withRoster(AlloConversation(id: conversationId, groupId: group, peer: "", group: true)))
           } else {
             let direct = try await self.directOf(conversationId)
             self.keep(AlloConversation(id: conversationId, groupId: group, peer: direct.peer, request: direct.request))
@@ -2330,6 +2509,9 @@ public final class AlloChat {
           }
         }
       }
+      if opened.kind == "commit" && conversation?.group == true && opened.removedSelf != true {
+        await self.refreshRoster(conversationId)
+      }
       if opened.kind == "commit" {
         let added = opened.accountsAdded ?? []
         let removed = opened.accountsRemoved ?? []
@@ -2349,7 +2531,11 @@ public final class AlloChat {
         // The other person left (deleted the request, left the group): the elector takes every leaf of theirs out, so
         // nothing sealed after reaches them; they come back with `addDevices` when they write again.
         let account = opened.control?["accountId"]?.string ?? ""
-        if !account.isEmpty && account != self.host.accountId {
+        if held.group && held.admins.contains(self.host.accountId) && held.members.contains(account) && account != self.host.accountId {
+          // A member left a group: its admin writes it out of the members, every device of it with it (rule 8). Another
+          // admin's device may do it first; then this commit is refused and theirs arrives.
+          let _ = await self.setGroupMembersNow(held.id, accounts: held.members.filter { $0 != account }, name: none)
+        } else if !account.isEmpty && account != self.host.accountId {
           if account == held.peer {
             self.markPeerLeft(held.id, true)
           }
@@ -2396,7 +2582,7 @@ public final class AlloChat {
     }
   }
 
-  /// Every 1:1 conversation of the account this device is not in yet, joined by external commit from its stored GroupInfo
+  /// Every 1:1 conversation and group of the account this device is not in yet, joined by external commit from its stored GroupInfo
   /// (ADR 0003, 3.1): a device the log has just verified is in all its chats from its first start, as Telegram's are,
   /// with no prompt. Each member admits it only against its account's verified list. A conversation that cannot be joined
   /// now (no GroupInfo yet, the log not published) is tried again at the next start.
@@ -2405,14 +2591,19 @@ public final class AlloChat {
       return
     }
     for summary in listed["conversations"]?.array ?? [] {
-      guard let id = summary["id"]?.string, let group = summary["mlsGroupId"]?.string, summary["kind"]?.string == "dm" else {
+      guard let id = summary["id"]?.string, let group = summary["mlsGroupId"]?.string, summary["kind"]?.string == "dm" || summary["kind"]?.string == "group" else {
         continue
       }
       if self.record.conversations.contains(where: { $0.id == id }) {
         continue
       }
-      let member = alloDirectMember(summary, me: self.host.accountId)
       do {
+        if summary["kind"]?.string == "group" {
+          let joined = try await self.join(AlloConversation(id: id, groupId: group, peer: "", group: true))
+          await self.refreshRoster(joined.id)
+          continue
+        }
+        let member = alloDirectMember(summary, me: self.host.accountId)
         let _ = try await self.join(AlloConversation(id: id, groupId: group, peer: member.peer, request: member.request))
       } catch {
         self.log.warning("\(id) was not joined yet: \(error.localizedDescription)")
