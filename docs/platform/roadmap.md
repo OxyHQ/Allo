@@ -66,7 +66,7 @@ acceptance table below).
 
 > **2026-12-17: deleted.** Allo's blob store (`/v1/blobs`, `blobs`, `blob_bytes`, the `blobIds` of events and
 > statuses), history offers (`history_offers`) and the account backup (`account_backups`) delivered below went with their
-> routes and tables (migration `0026_retire_blobs_backups_history_offers`, PR_REF) after 14 days without a call. A file
+> routes and tables (migration `0026_retire_blobs_backups_history_offers`, #493) after 14 days without a call. A file
 > in a chat or a status is an Oxy file of the sender's, sealed on the device (ADR 0005); a new device's history is the
 > engine's in-group sync (ADR 0003 §4, #465).
 

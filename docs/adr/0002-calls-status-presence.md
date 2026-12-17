@@ -142,7 +142,7 @@ device's, and the screen says so rather than implying a remote delete.
 **View receipts are their own setting**, not a rider on read receipts, and they
 are coalesced and jittered for the reason in decision 3.
 
-**Amended 2026-12-17 (PR_REF): a status's media is an Oxy file.** The status
+**Amended 2026-12-17 (#493): a status's media is an Oxy file.** The status
 body stays inline (`statuses.payload`), and a photo or video it shows is sealed
 on the device and uploaded to the poster's Oxy files exactly as a chat
 attachment is (ADR 0005); the envelope names the file. Allo's blob store, the
