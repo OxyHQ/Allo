@@ -246,9 +246,9 @@ func alloInboxRows(_ chat: AlloChat, _ names: AlloInboxPeople, _ people: AlloPeo
   (requests ? chat.requests : chat.inbox).map { conversation in
     AlloInboxRow(
       id: conversation.id,
-      name: names.name(conversation.peer),
-      picture: people.picture(names.known[conversation.peer]?.avatar),
-      lastLine: alloLastLine(chat.thread(conversation.id), me: chat.accountId),
+      name: conversation.group ? alloGroupTitle(conversation, names: names, me: chat.accountId) : names.name(conversation.peer),
+      picture: conversation.group ? "" : people.picture(names.known[conversation.peer]?.avatar),
+      lastLine: conversation.group ? alloGroupLastLine(chat.thread(conversation.id), me: chat.accountId, names: names) : alloLastLine(chat.thread(conversation.id), me: chat.accountId),
       lastAt: conversation.lastAt,
       unread: conversation.unread,
     )
@@ -506,7 +506,7 @@ public struct AlloInboxScreen: View {
     // The people's names: read when the chats change, and each minute those Oxy could not answer are asked again.
     .task(id: chat.conversations.count) {
       while true {
-        await names.load(people, chat.conversations.map { $0.peer })
+        await names.load(people, chat.conversations.flatMap { $0.group ? $0.members : [$0.peer] }.filter { !$0.isEmpty })
         do { try await sleep(for: .seconds(60.0)) } catch { return }
       }
     }
@@ -577,12 +577,17 @@ struct AlloThreadRow: View {
   let me: String
   /// The message a link or a notification opened the conversation at: highlighted.
   var focus: String = ""
+  /// A group's people: each member's name over the first message of their run (none: a 1:1 chat, no names).
+  var authors: AlloInboxPeople? = none
 
   var body: some View {
     if line.index < 0 {
       ChatTranscript(label: line.day)
     } else {
-      AlloMessageRow(chat: chat, message: messages[line.index], mine: messages[line.index].sender == me, continues: line.continues, endsRun: line.endsRun, afterSeparator: line.afterSeparator, highlighted: !focus.isEmpty && messages[line.index].id == focus)
+      let message = messages[line.index]
+      let mine = message.sender == me
+      let author = !mine && !line.continues ? (authors?.name(message.sender) ?? "") : ""
+      AlloMessageRow(chat: chat, message: message, mine: mine, continues: line.continues, endsRun: line.endsRun, afterSeparator: line.afterSeparator, highlighted: !focus.isEmpty && message.id == focus, author: author)
     }
   }
 }
@@ -602,6 +607,8 @@ struct AlloMessageRow: View {
   let afterSeparator: Bool
   /// The message a link opened the conversation at.
   var highlighted: Bool = false
+  /// In a group, the sender's name over the first message of their run (empty: none).
+  var author: String = ""
 
   @State private var viewing: Bool = false
   @State private var playing: Bool = false
@@ -630,12 +637,21 @@ struct AlloMessageRow: View {
     let preview = message.attachment.flatMap { alloAttachmentPreview($0) }
     let shown = (state?.phase == "opened" ? state?.url : none) ?? preview ?? ""
     VStack(alignment: mine ? .trailing : .leading, spacing: .xxs) {
+      if !author.isEmpty {
+        // The name's line carries the run's top space (`conversationGap`); the bubble under it takes none.
+        Text(author)
+        .font(.caption1)
+        .foreground(.muted)
+        .padding(.horizontal, .lg)
+        .padding(.top, conversationGap(continues: false, afterSeparator: afterSeparator))
+      }
       ConversationTurnMenu(
         words: ConversationMenuWords(quick: "", reply: "", copy: String.common(.copy), select: ""),
         content: {
           ThreadBubble(
             mine: mine,
             continues: continues,
+            followsAuthor: !author.isEmpty,
             highlighted: highlighted,
             content: { AlloMessageWords(chat: chat, message: message, playing: playing, onOpen: { open() }) },
             onPressBubble: { press() },
@@ -993,9 +1009,11 @@ struct AlloChatConversation: View {
     // No conversation by that id: a person's account id starts one with them (`names` knows them once read).
     let starting = held == none && names.known[conversationId] != none && conversationId != chat.accountId
     let person = held?.peer ?? (starting ? conversationId : none)
-    let view = alloChatsView(chat.phase, holding: person != none)
+    let view = alloChatsView(chat.phase, holding: person != none || held?.group == true)
     let chrome = AlloConversationChrome(people: people, names: names, person: person, onProfile: onProfile)
-    if view == AlloChatsView.ready && person != none {
+    if view == AlloChatsView.ready && held?.group == true {
+      AlloGroupConversation(chat: chat, people: people, names: names, conversationId: shown, onClosed: onClosed, draft: draft, focus: focus)
+    } else if view == AlloChatsView.ready && person != none {
       AlloConversationLive(
         chat: chat,
         people: people,
@@ -1164,6 +1182,8 @@ struct AlloNewChat: View {
   @State private var draft: String = ""
   @State private var sending: Bool = false
   @State private var outcome: AlloSendOutcome? = none
+  /// New group: the picker of several people (`AlloGroupPicker`) in place of the one person's.
+  @State private var grouping: Bool = false
 
   func choose(_ chosen: AlloRecipient) {
     if let held = chat.conversation(with: chosen.id) {
@@ -1198,13 +1218,47 @@ struct AlloNewChat: View {
   }
 
   var body: some View {
+    // The one person's form, or New group's picker (its own search and toolbar).
+    if grouping {
+      AlloGroupPicker(chat: chat, people: people, onDone: { id in onOpen(id) })
+    } else {
+      AlloNewChatForm(chat: chat, people: people, model: model, query: $query, person: person, draft: $draft, sending: sending, notice: notice(), onChoose: { row in choose(row) }, onCancel: { person = none }, onSend: { send() }, onGroup: { grouping = true })
+    }
+  }
+}
+
+/// New message's form for one person: whom (Search over the people, and New group), then the first message to them.
+struct AlloNewChatForm: View {
+  let chat: AlloChat
+  let people: AlloPeople
+  let model: AlloSendModel
+  @Binding var query: String
+  let person: AlloRecipient?
+  @Binding var draft: String
+  let sending: Bool
+  let notice: String?
+  let onChoose: (AlloRecipient) -> Void
+  let onCancel: () -> Void
+  let onSend: () -> Void
+  let onGroup: () -> Void
+
+  var body: some View {
+    single()
+    .task(id: people.readerId ?? "") { await model.load(people) }
+    .task(id: query) {
+      do { try await sleep(for: .milliseconds(300.0)) } catch { return }
+      await model.search(people, query)
+    }
+  }
+
+  func single() -> View {
     VStack(alignment: .leading, spacing: .md) {
       if let to = person {
         ListItem(to.name)
         .supporting(to.handle.isEmpty ? "" : "@\(to.handle)")
         .prefix(Avatar(people.picture(to.avatar), { name: to.name }))
-        .trailing(Button(String.common(.cancel)).style(.plain).size(.compact).onPress { person = none })
-        if let said = notice() {
+        .trailing(Button(String.common(.cancel)).style(.plain).size(.compact).onPress { onCancel() })
+        if let said = notice {
           Text(said).font(.caption1).foreground(.destructive)
         }
         Composer(
@@ -1214,7 +1268,7 @@ struct AlloNewChat: View {
             placeholder: String(localized: "allo.send.message", defaultValue: "Write a message…"),
             maxLines: 4,
             busy: sending,
-            onSubmit: { _ in send() },
+            onSubmit: { _ in onSend() },
           },
         )
       } else {
@@ -1225,16 +1279,15 @@ struct AlloNewChat: View {
         .autocorrect(false)
         .onClearText { query = "" }
         .frame(width: .full)
-        AlloPeopleList(model: model, people: people, query: query, onChoose: { row in choose(row) })
+        ListItem(String(localized: "allo.group.new", defaultValue: "New group"))
+        .prefix(Icon(.groupLine).foreground(.muted))
+        .testID("allo-new-group")
+        .onPress { onGroup() }
+        AlloPeopleList(model: model, people: people, query: query, onChoose: { row in onChoose(row) })
       }
     }
     .frame(width: .full)
     .topToolbar(TopToolbar(String(localized: "allo.inbox.new", defaultValue: "New message")))
-    .task(id: people.readerId ?? "") { await model.load(people) }
-    .task(id: query) {
-      do { try await sleep(for: .milliseconds(300.0)) } catch { return }
-      await model.search(people, query)
-    }
   }
 }
 
