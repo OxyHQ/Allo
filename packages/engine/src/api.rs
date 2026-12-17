@@ -50,6 +50,9 @@
 //! | `channelAdmins` | `groupId`, `admins`, optional `key` | the commit event to post (an admin's) |
 //! | `channelInfo` | `groupId` | `{channelId, admins, members, admin, dropped}` or `null` (`members: null` in a channel from before the list) |
 //! | `channelMembers` | `groupId`, `members` (approved followers' accounts), optional `key` | the commit event to post (an admin's): approved accounts' devices may join, a dropped account's leaves are removed |
+//! | `prepareGroup` | `accounts` (the other accounts), `claimed`, optional `conversationKey`, `commitKey` | `{groupId, request, groupInfo, refused}`: a group whose admin this account is (rule 8) |
+//! | `groupRoster` | `groupId`, `accounts` (the whole new list, this account in it), optional `admins`, `claimed` (new accounts' devices), `key` | `{event, refused}`: an admin's commit; a new account's verified devices are added, a dropped account's leaves removed |
+//! | `groupMembers` | `groupId` | `{accounts, admins, admin}` or `null` for a conversation that is no group |
 //! | `restoreSealed` | `storageKey`, `sealed` | `null`: this session's engine is now the sealed one (`decrypt` when it does not open) |
 //! | `fileKey` | | a fresh 32-byte file key (base64), for one attachment (ADR 0005) |
 //! | `fileSeal` | `key`, `index`, `last`, `plaintext` (one chunk, at most 8 MiB) | the sealed chunk (base64): `plaintext + 16` bytes |
@@ -467,6 +470,40 @@ impl Session {
                     req.get("commitKey").and_then(Value::as_str),
                 )
             }
+            "prepareGroup" => {
+                let claimed = match req.get("claimed") {
+                    Some(Value::Array(items)) => items.clone(),
+                    None | Some(Value::Null) => vec![],
+                    _ => return Err(bad("`claimed` is a list")),
+                };
+                messaging::prepare_group(
+                    e,
+                    &strings(req, "accounts")?,
+                    &claimed,
+                    req.get("conversationKey").and_then(Value::as_str),
+                    req.get("commitKey").and_then(Value::as_str),
+                )
+            }
+            "groupRoster" => {
+                let claimed = match req.get("claimed") {
+                    Some(Value::Array(items)) => items.clone(),
+                    None | Some(Value::Null) => vec![],
+                    _ => return Err(bad("`claimed` is a list")),
+                };
+                let admins = match req.get("admins") {
+                    None | Some(Value::Null) => None,
+                    Some(_) => Some(strings(req, "admins")?),
+                };
+                messaging::group_roster_commit(
+                    e,
+                    &bytes(req, "groupId")?,
+                    &strings(req, "accounts")?,
+                    admins.as_deref(),
+                    &claimed,
+                    req.get("key").and_then(Value::as_str),
+                )
+            }
+            "groupMembers" => messaging::group_roster(e, &bytes(req, "groupId")?),
             "channelAdmins" => messaging::channel_admins_commit(
                 e,
                 &bytes(req, "groupId")?,
