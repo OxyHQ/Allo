@@ -124,6 +124,8 @@ jobs:
       expect-package: you.allo.app
       version: ${{ needs.plan.outputs.version }}
       release-notes: ${{ needs.plan.outputs.notes }}
+    secrets:
+      OXY_TEST_ACCOUNT_PASSWORD: ${{ secrets.OXY_TEST_ACCOUNT_PASSWORD }}
 
   report:
     name: Report
