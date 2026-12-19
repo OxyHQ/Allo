@@ -60,7 +60,7 @@
     "bun": ">=1.0.0"
   },
   "dependencies": {
-    "@oxy.so/contracts": "7.30.0",
-    "@oxy.so/core": "7.93.0"
+    "@oxy.so/contracts": "7.31.0",
+    "@oxy.so/core": "7.94.0"
   }
 }
