@@ -39,7 +39,7 @@
 # enter the image build; its two declared targets are empty stand-ins here,
 # which `cargo build -p allo-kt` never compiles. `--locked` uses the committed
 # Cargo.lock verbatim. The release profile is the workspace's (LTO, stripped).
-FROM rust:1.100.1-alpine3.23@sha256:b9b9d6f45c5f82e9e4fa064028381e9fda9092f38dd880f90d5471355b4711ee AS kt
+FROM rust:1.100.1-alpine3.23@sha256:226a19bf7e90a828425ed382f5cba449b855835b79499e7417db928b7732ba67 AS kt
 
 WORKDIR /engine
 
