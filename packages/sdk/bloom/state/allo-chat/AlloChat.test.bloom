@@ -1,4 +1,5 @@
 import AlloChat
+import AlloInbox
 import AlloShare
 import MlsEngine
 
@@ -588,8 +589,8 @@ func cursorNumber(_ cursor: String) -> Int {
   Int(cursor.replacingOccurrences(of: "c", with: "")) ?? 0
 }
 
-func chat(_ server: FakeAllo, _ account: String, _ device: String, store: String, assertion: Bool = true, clientId: String = "", platform: String = "android") -> AlloChat {
-  let host = AlloChatHost(
+func chat(_ server: FakeAllo, _ account: String, _ device: String, store: String, assertion: Bool = true, clientId: String = "", platform: String = "android", attachments: AlloAttachmentsHost? = none) -> AlloChat {
+  var host = AlloChatHost(
     accountId: account,
     apiURL: "https://allo.test",
     platform: platform,
@@ -598,6 +599,7 @@ func chat(_ server: FakeAllo, _ account: String, _ device: String, store: String
     appAssertion: { assertion ? "assertion-\(device)" : none },
     clientId: clientId,
   )
+  host.attachments = attachments
   return fixedChat(AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: store), vault: SecretVault(name: "vault." + store)), seed(device))
 }
 
@@ -633,6 +635,75 @@ test("Mention's device registers itself and sends at once; the other person's de
     "mira https://mention.earth/p/1|qué bueno",
     "unsigned 0",
   ])
+}
+
+@MainActor
+func reopeningReader() async -> [String] {
+  let server = FakeAllo()
+  let alice = chat(server, "alice", "a-mention", store: "test.chat.view.alice")
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.view.bob")
+  let _ = await alice.start()
+  let _ = await bob.start()
+  let _ = await alice.send("one", to: "bob")
+  await bob.sync()
+  guard let id = bob.conversation(with: "alice")?.id else { return [] }
+  var result = [String(bob.inbox.first?.unread ?? -1)]
+  // Both sides of a navigation transition can briefly mount a reader.
+  // The first reader persists its read. Mounting it again must not keep
+  // invalidating the inbox or writing more copies of the device state.
+  bob.markRead(id)
+  await bob.sync()
+  result.append(String(bob.inbox.first?.unread ?? -1))
+  let saved = bob.generation
+  bob.markRead(id)
+  bob.markRead("missing")
+  try? await sleep(for: .milliseconds(10))
+  result.append("\(bob.generation == saved)")
+  let _ = await alice.send("two", to: "bob")
+  await bob.sync()
+  result.append(String(bob.inbox.first?.unread ?? -1))
+  bob.markRead(id)
+  result.append("\(bob.conversation(named: "alice")?.id == id) \(bob.thread(id).count) \(bob.inbox.first?.unread ?? -1)")
+  return result
+}
+
+test("a reader publishes one read per incoming batch across repeated mounts") {
+  #expect(await reopeningReader() == ["1", "0", "true", "1", "true 2 0"])
+}
+
+@MainActor
+func firstMessageDraft() async -> [String] {
+  let server = FakeAllo()
+  server.hidden = ["alice"]
+  let bob = chat(server, "bob", "b-allo", store: "test.first.bob")
+  let alice = chat(server, "alice", "a-mention", store: "test.first.alice")
+  let box = AlloMailbox()
+  let editor = box.editor(in: bob, conversation: "alice", peer: "alice", starting: true)
+  editor.start("One")
+  let sent = await editor.send(message: { text in
+    let result = await bob.send(text, to: "alice")
+    editor.text = "Two"
+    return result
+  }, attachment: { _, _ in .unavailable })
+  guard let id = bob.conversation(named: "alice")?.id else { return [] }
+  let selected = box.editor(in: bob, conversation: id, peer: "alice", starting: false)
+  var out = ["\(sent) \(selected.text) \(bob.thread(id).count) \(alloIsPending(id))"]
+  selected.leave()
+  server.hidden = []
+  let _ = await alice.start()
+  await bob.deliverPending()
+  await alice.sync()
+  guard let held = bob.conversation(named: "alice") else { return [] }
+  let reopened = box.editor(in: bob, conversation: held.id, peer: held.peer, starting: false)
+  reopened.start("")
+  out.append("\(reopened.text) \(alice.thread(held.id).last?.text ?? "-") \(alloIsPending(held.id))")
+  out.append(box.editor(in: bob, conversation: "another", peer: "alice", starting: false).text)
+  box.forget()
+  return out
+}
+
+test("typing during the first send stays with the selected conversation only") {
+  #expect(await firstMessageDraft() == ["true Two 1 true", "Two One false", ""])
 }
 
 @MainActor
@@ -1480,6 +1551,8 @@ final class FakeOxyFiles {
   /// The id an upload answers (a broken one, for a test), else `file-<n>`.
   var answer: String = ""
 
+  var afterUpload: (() async -> Void)? = none
+
   func host() -> AlloAttachmentsHost {
     AlloAttachmentsHost(
       picker: { _, _ in EmptyView() },
@@ -1491,6 +1564,7 @@ final class FakeOxyFiles {
         let id = self.answer.isEmpty ? "file-\(self.count)" : self.answer
         self.files[id] = "data:application/octet-stream;base64," + bytes
         progress(1.0)
+        if let completed = self.afterUpload { await completed() }
         return id
       },
       url: { id in self.files[id] },
@@ -1581,6 +1655,46 @@ test("an attachment goes end to end: sealed on the sender, ciphertext in Oxy fil
     "gone",
     "failed unavailable",
   ])
+}
+
+@MainActor
+func attachmentDestination() async -> [String] {
+  let server = FakeAllo()
+  let files = FakeOxyFiles()
+  let alice = chat(server, "alice", "a-mention", store: "test.chat.files.alice", attachments: files.host())
+  let bob = chat(server, "bob", "b-allo", store: "test.chat.files.bob", attachments: files.host())
+  let dana = chat(server, "dana", "d-allo", store: "test.chat.files.dana", attachments: files.host())
+  let _ = await bob.start()
+  let _ = await dana.start()
+  let _ = await alice.start()
+  let _ = await alice.send("hello", to: "bob")
+  let direct = alice.conversations.first?.id ?? ""
+  guard let first = try? await alice.createGroup(["bob", "dana"], name: "First"),
+        let second = try? await alice.createGroup(["bob", "dana"], name: "Second") else { return ["missing groups"] }
+  await bob.sync()
+  await dana.sync()
+  let file = PickedDocument(url: URL.parse("data:text/plain;base64,QUJD")!, name: "abc.txt", size: 3, mimeType: "text/plain")
+  var out: [String] = []
+  if alice.conversation(named: "") != none { return ["empty selection resolved to a group"] }
+  out.append(outcomeName(await alice.sendAttachment(file, in: direct, caption: "for Bob")))
+  out.append(outcomeName(await alice.sendAttachment(file, in: second.id, caption: "for everyone")))
+  await bob.sync()
+  await dana.sync()
+  out.append(bob.thread(direct).last?.text ?? "-")
+  out.append(bob.thread(second.id).last?.text ?? "-")
+  out.append(dana.thread(second.id).last?.text ?? "-")
+  out.append("\(dana.thread(direct).count) \(alice.thread(first.id).count) \(bob.thread(first.id).count) \(dana.thread(first.id).count)")
+  // Leaving during an upload abandons the pending file instead of opening
+  // a new chat or choosing another chat with the same people.
+  files.afterUpload = { let _ = await bob.leaveGroup(second.id) }
+  out.append(outcomeName(await bob.sendAttachment(file, in: second.id)))
+  files.afterUpload = none
+  out.append("\(files.deleted.joined(",")) \(bob.sending.isEmpty) \(bob.conversations.count)")
+  return out
+}
+
+test("attachments use the selected chat and a pending upload cannot revive a chat after leaving") {
+  #expect(await attachmentDestination() == ["sent", "sent", "for Bob", "for everyone", "for everyone", "0 0 0 0", "failed not_found", "file-3 true 2"])
 }
 
 @MainActor

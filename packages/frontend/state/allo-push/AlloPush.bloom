@@ -31,11 +31,31 @@ public func alloPushTarget(_ data: [String: String]) -> AlloPushTarget {
   if !conversation.isEmpty && !event.isEmpty {
     return AlloPushTarget.message(conversationId: conversation, messageId: event)
   }
-  if !conversation.isEmpty {
-    return AlloPushTarget.conversation(id: conversation)
-  }
+  if !conversation.isEmpty { return AlloPushTarget.conversation(id: conversation) }
   return AlloPushTarget.nothing
 }
+
+/// Allo accepts device tokens only. A browser subscription has its own
+/// endpoint and key material and cannot be registered as a native token.
+public func alloDeviceToken(_ address: PushAddress) -> String? {
+  switch address {
+  case let .fcm(token):
+    return token.isEmpty ? none : token
+  case let .apns(token):
+    return token.isEmpty ? none : token
+  case .webPush:
+    return none
+  }
+}
+
+/// A delayed token is valid only for the active account and its own
+/// chat device, after the person allowed system notifications.
+public func alloPushAllowed(
+  _ permission: PermissionStatus,
+  account: String,
+  device: String,
+  active: String,
+) -> Bool { permission == .granted && !account.isEmpty && device == account && active == account }
 
 /// The waits, in seconds, before each try of a token's registration: at once, then twice more, longer each time.
 public let ALLO_PUSH_RETRIES: [Double] = [0, 3, 15]
@@ -45,8 +65,10 @@ public let ALLO_PUSH_RETRIES: [Double] = [0, 3, 15]
 public final class AlloPush {
   public static let shared = AlloPush()
 
-  /// `account|token` Allo holds, as far as this app knows.
+  /// `account|service|token` Allo holds, as far as this app knows.
   private var held: String? = none
+  /// A refreshed token supersedes retries still waiting for the old one.
+  private var latest: String? = none
 
   public init() {}
 
@@ -54,29 +76,45 @@ public final class AlloPush {
   /// first time (the system's own prompt; nothing where it was answered). Returns the call that stops following new tokens.
   public func follow(_ chat: AlloChat, account: String) async -> () -> Void {
     // A new session gives the token again: signing out took it back (`AlloApp.signOut`), even for the same account.
+    guard chat.accountId == account, AccountScope.shared.key == account else { return {} }
     held = none
-    if await Permissions.status(.notifications) == .undetermined {
-      let _ = await Permissions.request(.notifications)
+    latest = none
+    var permission = await Permissions.status(.notifications)
+    if permission == .undetermined { permission = await Permissions.request(.notifications) }
+    guard alloPushAllowed(
+      permission,
+      account: account,
+      device: chat.accountId,
+      active: AccountScope.shared.key,
+    ) else { return {} }
+    let stop = Notifications.onPushTokenChange {
+      next in
+      Task { await self.register(chat, account: account, token: next) }
     }
-    if let now = await Notifications.pushToken() {
+    if let now = await Notifications.pushToken(), latest == none {
       await register(chat, account: account, token: now)
     }
-    return Notifications.onPushTokenChange { next in
-      Task { await AlloPush.shared.register(chat, account: account, token: next) }
-    }
+    return stop
   }
 
   /// Gives `token` to Allo for `account`, unless it already holds it; a refused or failed try is made again (`ALLO_PUSH_RETRIES`).
   public func register(_ chat: AlloChat, account: String, token: PushToken) async {
-    let key = "\(account)|\(token.value)"
+    guard chat.accountId == account, AccountScope.shared.key ==
+      account, let value = alloDeviceToken(token.address) else { return }
+    let key = "\(account)|\(token.service.rawValue)|\(value)"
+    latest = key
+    if held == key { return }
     for wait in ALLO_PUSH_RETRIES {
-      if held == key { return }
-      do {
-        if wait > 0 { try await sleep(for: .seconds(wait)) }
-      } catch {
-        return
-      }
-      if await chat.registerPush(service: token.service.rawValue, token: token.value) {
+      do { if wait > 0 { try await sleep(for: .seconds(wait)) } } catch { return }
+      let permission = await Permissions.status(.notifications)
+      guard latest == key, held != key, alloPushAllowed(
+        permission,
+        account: account,
+        device: chat.accountId,
+        active: AccountScope.shared.key,
+      ) else { return }
+      if await chat.registerPush(service: token.service.rawValue, token: value) {
+        guard latest == key, AccountScope.shared.key == account else { return }
         held = key
         return
       }

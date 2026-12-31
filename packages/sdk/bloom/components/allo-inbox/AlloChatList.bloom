@@ -1,0 +1,327 @@
+import AlloChannels
+import AlloChat
+import AlloShare
+import AppShell
+import Conversation
+import SettingsDialog
+import SwipeActions
+
+private func archiveLabel(_ restore: Bool) -> String {
+  restore ? String(localized: "allo.inbox.unarchive", defaultValue: "Unarchive") : String(
+    localized: "allo.inbox.archive",
+    defaultValue: "Archive",
+  )
+}
+
+struct AlloChatList: View {
+  let chat: AlloChat
+  let people: AlloPeople
+  let channels: AlloChannels?
+  let view: AlloChatsView
+  let mailbox: AlloMailbox
+  let title: String
+  let rows: [AlloInboxRow]
+  let leading: View?
+  let root: Bool
+  let selected: String
+  let onOpen: (String) -> Void
+  let onOpenChannel: (String) -> Void
+  let onRetry: () -> Void
+  let requests: Int
+  let onRequests: () -> Void
+  let invitation: Bool
+  @State private var editingPins = false
+
+  private func back() {
+    let selecting = !mailbox.selection.ids.isEmpty
+    if selecting {
+      mailbox.selection.clear()
+    } else if editingPins {
+      editingPins = false
+    } else if !mailbox.query.isEmpty {
+      mailbox.query = ""
+    } else if mailbox.unreadOnly {
+      mailbox.unreadOnly = false
+    } else if mailbox.inArchive {
+      mailbox.inArchive = false
+    } else if !root {
+      dismiss()
+    }
+  }
+
+  private func toggle(_ id: String) {
+    mailbox.dismissUndo()
+    mailbox.selection.toggle(id)
+  }
+
+  private func open(_ row: AlloInboxRow) {
+    let selecting = !mailbox.selection.ids.isEmpty
+    if selecting {
+      toggle(row.id)
+      return
+    }
+    mailbox.dismissUndo()
+    if row.channel.isEmpty { onOpen(row.id) } else { onOpenChannel(row.channel) }
+  }
+
+  private func item(_ row: AlloInboxRow) -> View {
+    let selecting = !mailbox.selection.ids.isEmpty
+    let pinned = mailbox.isPinned(row.id)
+    let chosen = mailbox.selection.ids.contains(row.id)
+    let unread = row.unread > 0
+    let date = row.lastAt > 0.0 ? Date(millisecondsSince1970: row.lastAt).formatted(
+      .abbreviated,
+    ) : ""
+    let mark = row.channel.isEmpty ? "" : String(
+      localized: "allo.inbox.channel",
+      defaultValue: "Channel",
+    )
+    let action = archiveLabel(mailbox.inArchive)
+    let pin = pinned ? String(localized: "allo.inbox.unpin", defaultValue: "Unpin") : String(
+      localized: "allo.inbox.pin",
+      defaultValue: "Pin",
+    )
+    let select = String(localized: "allo.inbox.select", defaultValue: "Select")
+    let words = [
+      row.name,
+      mark,
+      row.lastLine,
+      date,
+      unread ? String(row.unread) +
+        " " +
+        String(localized: "allo.inbox.unread", defaultValue: "Unread") : "",
+    ]
+    ThreadRow(
+      name: row.name,
+      preview: row.lastLine,
+      subject: mark,
+      timestamp: date,
+      unread: unread,
+      selected: selecting ? chosen : row.id == selected,
+      starred: pinned,
+      count: row.unread,
+      selecting: selecting,
+      expandedPreview: true,
+      accessibleName: words.filter { !$0.isEmpty }.joined(separator: ", "),
+      portrait: {
+        Avatar(row.picture, { name: row.name })
+        .size(THREAD_PORTRAIT_EDGE)
+        .overlay(
+          Group {
+            if selecting {
+              MessageSelectionMark(marked: chosen).background(.background).corner(.full)
+            }
+          },
+          .bottomTrailing,
+        )
+      },
+      actions: {
+        Menu(Button(icon: .more, label: row.name).style(.subtle).shape(.circle)) {
+          Item(pin).icon(.pushpin).onPress { mailbox.pin(row.id) }
+          Item(action)
+          .icon(mailbox.inArchive ? .inbox : .archive)
+          .onPress { mailbox.move([row.id], archive: !mailbox.inArchive) }
+          Item(select).icon(.checkboxCircleFill).onPress { toggle(row.id) }
+        }
+        .menuStyle(.dropdown)
+        .label(row.name)
+      },
+      onOpen: { open(row) },
+      onHold: { toggle(row.id) },
+      muted: row.muted,
+      swipes: RowSwipes(
+        id: row.id,
+        leading: [
+          SwipeAction(
+            id: "archive",
+            label: action,
+            icon: mailbox.inArchive ? .inbox : .archive,
+            tone: .positive,
+            full: true,
+          ),
+        ],
+        trailing: [SwipeAction(id: "pin", label: pin, icon: .pushpin, full: true)],
+        run: { command in
+          if command == "archive" { mailbox.move([row.id], archive: !mailbox.inArchive) }
+          if command == "pin" { mailbox.pin(row.id) }
+        },
+      ),
+    )
+    .selectionItem(row.id)
+    .testID(row.channel.isEmpty ? "allo-chat-\(row.id)" : "allo-channel-row-\(row.channel)")
+  }
+
+  var body: some View {
+    let selecting = !mailbox.selection.ids.isEmpty
+    let filtered = mailbox.unreadOnly || !mailbox.query.trimmed().isEmpty
+    let archived = String(localized: "allo.inbox.archived", defaultValue: "Archived")
+    let unread = String(localized: "allo.inbox.unread", defaultValue: "Unread")
+    let shown = mailbox.sections(rows)
+    let count = mailbox.archivedCount(rows)
+    let editing = editingPins && !selecting && !shown.favorites.isEmpty
+    let reset = selecting || mailbox.inArchive || filtered || editing
+    ThreadList(
+      title: selecting ? "\(mailbox.selection.ids.count)" : mailbox.inArchive ? archived : mailbox.unreadOnly ? unread : title,
+      leading: {
+        if selecting {
+          Button(icon: .close, label: String.common(.cancel))
+          .onPress { back() }
+          .keyboardShortcut("Escape")
+        } else if mailbox.inArchive || (!root && leading == none) {
+          Button(icon: .arrowLeftS, label: String.common(.back)).onPress { back() }
+        } else if let leading {
+          leading
+        } else {
+          EmptyView()
+        }
+      },
+      actions: {
+        Group {
+          if !selecting {
+            if !shown.favorites.isEmpty {
+              Button(
+                icon: editing ? .check : .pencil,
+                label: editing ? String.common(.done) : String.common(.edit),
+              )
+              .iconOnly()
+              .style(.glass)
+              .onPress { editingPins = !editingPins }
+            }
+            if !editing {
+              Button(icon: .filter, label: unread)
+              .pressed(mailbox.unreadOnly)
+              .onPress { mailbox.unreadOnly = !mailbox.unreadOnly }
+            }
+          } else {
+            EmptyView()
+          }
+        }
+      },
+      onBack: reset ? { back() } : none,
+      content: {
+        if !shown.favorites.isEmpty {
+          ConversationFavorites(
+            rooms: shown.favorites,
+            key: { row in row.id },
+            name: { row in row.name },
+            portrait: { row in ConversationFavoritePortrait(picture: row.picture, name: row.name) },
+            unread: { row in row.unread > 0 },
+            label: { row in
+              if editing {
+                return String(localized: "allo.inbox.unpin", defaultValue: "Unpin") + " " + row.name
+              }
+              return row.name
+            },
+            editing: editing,
+            marked: mailbox.selection.ids,
+            choose: {
+              row in
+              if editing {
+                if shown.favorites.count == 1 { editingPins = false }
+                mailbox.pin(row.id)
+              } else {
+                open(row)
+              }
+            },
+          )
+        }
+        if !mailbox.inArchive && !filtered {
+          if requests > 0 && view == AlloChatsView.ready {
+            AlloRequestsEntry(count: requests, onPress: onRequests)
+          }
+          if count > 0 {
+            ListItem(archived)
+            .prefix(Icon(.archive))
+            .trailing(Text(String(count)).foreground(.muted))
+            .onPress {
+              mailbox.selection.clear()
+              mailbox.inArchive = true
+            }
+          }
+        }
+        if view == AlloChatsView.loading && rows.isEmpty {
+          ListSkeleton()
+        } else if view == AlloChatsView.unavailable {
+          AlloChatsUnavailable(onRetry: onRetry)
+        } else if shown.rows.isEmpty && shown.favorites.isEmpty {
+          if filtered || mailbox.inArchive {
+            EmptyState(String(localized: "allo.inbox.noMatches", defaultValue: "No matching chats"))
+            .style(.compact)
+            .action(Button(title).onPress { mailbox.reset() })
+          } else if count == 0 && requests == 0 {
+            EmptyState(String(localized: "allo.inbox.empty", defaultValue: "No messages yet"))
+            .description(
+              String(
+                localized: "allo.inbox.emptyHint",
+                defaultValue: "Messages you send and receive show up here, end-to-end encrypted.",
+              ),
+            )
+            .style(.compact)
+          }
+        }
+        for row in shown.rows { item(row).id(row.id) }
+        if invitation && view != AlloChatsView.loading && !filtered && !mailbox.inArchive {
+          AlloGetInvitation()
+        }
+      },
+    )
+    .onSelectionDrag {
+      key, phase in
+      mailbox.selection.drag(key, phase: phase, items: { shown.all.map { $0.id } })
+    }
+    .task { let _ = await chat.start() }
+    .task(id: chat.conversations.count) {
+      while true {
+        await mailbox.names.load(
+          people,
+          chat.conversations.flatMap { $0.group ? $0.members : [$0.peer] }.filter { !$0.isEmpty },
+        )
+        do { try await sleep(for: .seconds(60.0)) } catch { return }
+      }
+    }
+    .task(id: channels?.host.readerId ?? "") {
+      guard let held = channels else { return }
+      while true {
+        await held.loadFollowed()
+        do { try await sleep(for: .seconds(60.0)) } catch { return }
+      }
+    }
+  }
+}
+
+struct AlloChatListBar: View {
+  let mailbox: AlloMailbox
+  let ready: Bool
+  let compose: () -> Void
+
+  var body: some View {
+    let query = String(localized: "allo.inbox.search", defaultValue: "Search chats")
+    if !mailbox.selection.ids.isEmpty {
+      Button(Icon(mailbox.inArchive ? .inbox : .archive), Text(archiveLabel(mailbox.inArchive)))
+      .style(.glass)
+      .onPress { mailbox.move(mailbox.selection.ids, archive: !mailbox.inArchive) }
+    } else if mailbox.canUndo {
+      IslandRow {
+        Button(Icon(.arrowGoBack), Text(String(localized: "allo.inbox.undo", defaultValue: "Undo")))
+        .style(.glass)
+        .onPress { mailbox.undoMove() }
+        Button(icon: .close, label: String.common(.close))
+        .style(.glass)
+        .onPress { mailbox.dismissUndo() }
+      }
+    } else {
+      SearchIsland(
+        query: Binding(get: mailbox.query, set: { text in mailbox.query = text }),
+        placeholder: String(localized: "allo.send.search", defaultValue: "Search"),
+        label: query,
+      ) {
+        Button(Icon(.edit))
+        .shape(.circle)
+        .label(String(localized: "allo.inbox.new", defaultValue: "New message"))
+        .disabled(!ready)
+        .testID("allo-inbox-new")
+        .onPress { compose() }
+      }
+    }
+  }
+}

@@ -19,7 +19,18 @@
       "emptyHint": "Messages you send and receive show up here, end-to-end encrypted.",
       "title": "Chat",
       "new": "New message",
-      "channel": "Channel"
+      "channel": "Channel",
+      "archive": "Archive",
+      "archived": "Archived",
+      "choose": "Choose a chat to start messaging",
+      "noMatches": "No matching chats",
+      "pin": "Pin",
+      "search": "Search chats",
+      "select": "Select",
+      "unarchive": "Unarchive",
+      "undo": "Undo",
+      "unpin": "Unpin",
+      "unread": "Unread"
     },
     "channels": {
       "search": "Search channels",
@@ -143,7 +154,12 @@
       "waitingHint": "Sends when they open Mention or Allo",
       "today": "Today",
       "yesterday": "Yesterday",
-      "newMessages": "New messages"
+      "newMessages": "New messages",
+      "latest": "Latest message",
+      "next": "Next match",
+      "previous": "Previous match",
+      "reply": "Reply",
+      "search": "Search messages"
     },
     "attachment": {
       "photo": "Photo",
@@ -157,7 +173,13 @@
       "notOpened": "Couldn't open this attachment",
       "add": "Attach a photo, video or file",
       "tooLarge": "That file is over 100 MB.",
-      "notSent": "Couldn't send the attachment. Try again."
+      "notSent": "Couldn't send the attachment. Try again.",
+      "camera": "Camera",
+      "caption": "Add a caption",
+      "files": "Files",
+      "limit": "Attach up to 10 files at once.",
+      "photos": "Photos and videos",
+      "remove": "Remove {name}"
     },
     "requests": {
       "title": "Requests",
@@ -185,6 +207,46 @@
       "nobodyHint": "Nobody can start a new chat with you. Your chats stay.",
       "loadFailed": "Couldn't load your chat settings",
       "saveFailed": "Couldn't change your chat settings. Try again."
+    },
+    "group": {
+      "add": "Add",
+      "addFailed": "Couldn't add them. Try again.",
+      "addMembers": "Add members",
+      "admin": "Admin",
+      "count": "{count} members",
+      "create": "Create group",
+      "createFailed": "Couldn't make the group. Try again.",
+      "failed": "Couldn't do that. Try again.",
+      "info": "Group info",
+      "leave": "Leave group",
+      "leaveMessage": "You stop getting its messages, and it goes from your chats.",
+      "leaveTitle": "Leave this group?",
+      "members": "Members",
+      "name": "Group name",
+      "namePlaceholder": "Name it (optional)",
+      "new": "New group",
+      "nobody": "Search for people to add",
+      "pick": "Pick {name}",
+      "remove": "Remove",
+      "removeMessage": "Their devices leave the group, and nothing sent after reaches them.",
+      "removePicked": "Remove {name}",
+      "removeTitle": "Remove {name}?",
+      "saveName": "Save name",
+      "selected": "{count} selected",
+      "untitled": "Group"
+    },
+    "voice": {
+      "discard": "Discard audio",
+      "error": "Couldn't record. Check microphone access and try again.",
+      "opening": "Opening microphone…",
+      "pause": "Pause audio",
+      "play": "Play audio",
+      "preparing": "Preparing audio…",
+      "preview": "Listen before sending",
+      "record": "Record voice message",
+      "send": "Send voice message",
+      "stop": "Stop recording",
+      "unplayable": "Can't play this audio. Save the file to open it in another app."
     }
   }
 }

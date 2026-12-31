@@ -1,0 +1,64 @@
+import AlloApp
+import AlloChat
+import AlloInbox
+import AppShell
+import PrivacyKit
+import Routes
+
+/// Opening the first chat pushes its address. Picking a different row in
+/// the same wide workspace replaces only the current reader's history entry.
+public struct ChatsInbox: View {
+  public var conversation: String = ""
+  public var draft: String = ""
+  public var focus: String = ""
+
+  private func open(_ route: Route) {
+    if threadSplit() && !conversation.isEmpty {
+      replace(route)
+    } else {
+      push(route)
+    }
+  }
+
+  public var body: some View {
+    if let chat = AlloApp.shared.chat() {
+      let selected = conversation.isEmpty ? "" : (chat.conversation(named: conversation)?.id ?? conversation)
+      let inbox = AlloApp.shared.mailbox(chat)
+      AlloInboxScreen(
+        chat: chat,
+        people: AlloApp.shared.people(),
+        onOpen: { id in if selected != id { open(Route.conversation(id: id, text: none)) } },
+        root: true,
+        leading: alloMenuButton(),
+        channels: AlloApp.shared.channels(),
+        onOpenChannel: { handle in open(Route.channel(handle: handle)) },
+        title: String(localized: "tabs.chats", defaultValue: "Chats"),
+        mailbox: inbox,
+        selection: selected,
+        reader: conversation.isEmpty ? none : {
+          AlloConversationScreen(
+            chat: chat,
+            people: AlloApp.shared.people(),
+            conversationId: conversation,
+            block: { person in await alloBlock(person) },
+            onClosed: { if canDismiss() { dismiss() } else { replace(Route.chats) } },
+            draft: draft,
+            focus: focus,
+          )
+          .id(conversation)
+        },
+        docked: Viewport.shared.fits(768.0),
+      )
+      .id(chat.accountId)
+    }
+  }
+}
+
+/// A request's Block: the person blocked on Allo (Settings → Privacy → Blocked lists them).
+@MainActor
+func alloBlock(_ person: String) async -> Bool {
+  guard let store = AlloApp.shared.privacy() else {
+    return false
+  }
+  return await store.block(person)
+}

@@ -1,0 +1,204 @@
+import AlloChat
+import AlloShare
+import AppShell
+import Conversation
+
+private let noMailbox: AlloMailbox? = none
+let alloReadingList = EnvironmentKey("alloReadingList", default: noMailbox)
+
+/// One model for the timeline, its header and the editor. It belongs to
+/// a single conversation. Opening history never replays a delivery effect.
+@Observable
+@MainActor
+public final class AlloReader {
+  public let selected = ItemSelection()
+  public var menu = ""
+  public let draft: AlloDraft
+  /// Search and selection replace the editor. Its view stays mounted to
+  /// preserve text, but a camera or microphone must not stay active.
+  public var composerHidden: Bool {
+    searching || !selected.ids.isEmpty
+  }
+  public var searching = false
+  public var query = ""
+  public private(set) var reveal: ConversationReveal? = none
+  @ObservationIgnored private var token = 0
+  @ObservationIgnored private var delivered = Set<String>()
+  @ObservationIgnored private var lastCue = ""
+  @ObservationIgnored private let opened: Double
+
+  public init(now: Double = Date.now.millisecondsSince1970, draft: AlloDraft = AlloDraft()) {
+    self.draft = draft
+    opened = now
+  }
+
+  public func arrives(
+    _ message: AlloMessage,
+    mine: Bool = false,
+    now: Double = Date.now.millisecondsSince1970,
+  ) -> Bool {
+    if message.at < opened || now - message.at > 900.0 || delivered.contains(message.id) {
+      return false
+    }
+    // A finished upload replaces its sending bubble with the server ID.
+    // Give the transition to the pending bubble once.
+    if mine && message.attachment != none && !message.id.hasPrefix("sending:") { return false }
+    if delivered.count >= 128 { delivered = [] }
+    delivered.insert(message.id)
+    return true
+  }
+
+  /// Only an incoming message at the live edge can sound. Updating the
+  /// layout, paging through history or replacing an echo stays silent.
+  public func received(
+    _ message: AlloMessage,
+    me: String,
+    now: Double = Date.now.millisecondsSince1970,
+  ) -> Bool {
+    if message.sender == me ||
+      message.id == lastCue ||
+      message.at < opened ||
+      now - message.at > 5000.0 {
+      return false
+    }
+    lastCue = message.id
+    return true
+  }
+
+  public func matching(_ messages: [AlloMessage]) -> [String] {
+    let term = query.trimmed().foldedForSearch()
+    if term.isEmpty { return [] }
+    return messages
+      .filter {
+        message in
+        message.text.foldedForSearch().contains(term) ||
+          (message.attachment?.name.foldedForSearch().contains(term) ?? false)
+      }
+      .map { $0.id }
+  }
+
+  public func find(_ results: [String], step: Int) {
+    guard !results.isEmpty else {
+      reveal = none
+      return
+    }
+    let index = results.firstIndex(of: reveal?.id ?? "") ?? -1
+    let at = index < 0 || step == 0 ? results.count - 1 : (index + step + results.count) %
+      results.count
+    token += 1
+    reveal = ConversationReveal(id: results[at], token: token, held: true)
+  }
+
+  public func dismissTools() {
+    if !selected.ids.isEmpty { selected.clear() } else { closeSearch() }
+  }
+
+  public func closeSearch() {
+    searching = false
+    query = ""
+    reveal = none
+  }
+
+  public func transcript(_ messages: [AlloMessage]) -> String {
+    let chosen = Set(selected.ids)
+    return messages
+      .filter { chosen.contains($0.id) }
+      .map { alloMessageLine($0) }
+      .joined(separator: "\n")
+  }
+}
+
+/// Both direct chats and groups use the same toolbar and scroll owner.
+struct AlloReaderBar: View {
+  let reader: AlloReader
+  let messages: [AlloMessage]
+  let composer: View
+
+  var body: some View {
+    VStack(spacing: .none) {
+      Collapsible(!reader.composerHidden) { composer }
+      controls()
+    }
+    .frame(width: .full)
+  }
+
+  private func controls() -> some View {
+    if !reader.selected.ids.isEmpty {
+      IslandRow {
+        Button(icon: .close, label: String.common(.cancel))
+        .onPress { reader.selected.clear() }
+        .keyboardShortcut("Escape")
+        ToolbarGroup {
+          Text(String(reader.selected.ids.count)).font(.headline)
+          Button(icon: .fileCopy, label: String.common(.copy))
+          .onPress {
+            let text = reader.transcript(messages)
+            reader.selected.clear()
+            if !text.isEmpty { Task { await Pasteboard.general.setString(text) } }
+          }
+        }
+      }
+    } else if reader.searching {
+      let hits = reader.matching(messages)
+      IslandRow {
+        Search(
+          Binding(
+            get: reader.query,
+            set: { term in
+              reader.query = term
+              reader.find(reader.matching(messages), step: 0)
+            },
+          ),
+        )
+        .placeholder(String(localized: "allo.send.search", defaultValue: "Search"))
+        .label(String(localized: "allo.thread.search", defaultValue: "Search messages"))
+        .onSubmit { reader.find(hits, step: -1) }
+        .grow()
+        .basis(.none)
+        .shrink(.normal)
+        ButtonGroup {
+          Button(
+            icon: .arrowUpS,
+            label: String(localized: "allo.thread.previous", defaultValue: "Previous match"),
+          )
+          .disabled(hits.isEmpty)
+          .onPress { reader.find(hits, step: -1) }
+          Button(
+            icon: .arrowDownS,
+            label: String(localized: "allo.thread.next", defaultValue: "Next match"),
+          )
+          .disabled(hits.isEmpty)
+          .onPress { reader.find(hits, step: 1) }
+        }
+        Button(icon: .close, label: String.common(.close))
+        .onPress { reader.closeSearch() }
+        .keyboardShortcut("Escape")
+      }
+      .frame(width: .full)
+    } else {
+      EmptyView()
+    }
+  }
+}
+
+private let CONTACT_PORTRAIT = 88.0
+
+struct AlloContactDetails: View {
+  let contact: AlloRecipient
+  let people: AlloPeople
+
+  var body: some View {
+    VStack(alignment: .center, spacing: .md) {
+      Avatar(people.picture(contact.avatar), { name: contact.name }).size(CONTACT_PORTRAIT)
+      Text(contact.name).font(.title2).weight(.semibold).headingLevel(2)
+      if !contact.handle.isEmpty {
+        Text("@" + contact.handle).font(.body).foreground(.muted)
+        Button(Icon(.fileCopy), Text(String.common(.copy)))
+        .style(.glass)
+        .onPress { Task { await Pasteboard.general.setString("@" + contact.handle) } }
+      }
+    }
+    .padding(.xl)
+    .frame(width: .full)
+  }
+}

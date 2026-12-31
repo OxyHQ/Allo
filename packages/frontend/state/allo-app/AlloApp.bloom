@@ -10,6 +10,7 @@ import AlloChannelFeed
 import AlloChannels
 import AlloChat
 import AlloLinks
+import AlloInbox
 import AlloShare
 import OxyAccountCenter
 import OxyClient
@@ -77,6 +78,20 @@ public final class AlloApp {
   public static let shared = AlloApp()
 
   var chats: [String: AlloChat] = [:]
+  private var mailboxes: [String: AlloMailbox] = [:]
+
+  /// Keep the same list while the stack opens a route or changes width.
+  public func mailbox(_ chat: AlloChat) -> AlloMailbox {
+    if let existing = mailboxes[chat.accountId] { return existing }
+    let inbox = AlloMailbox(
+      account: chat.accountId,
+      onSent: { AlloChatSounds.shared.sent() },
+      onReceived: { AlloChatSounds.shared.received() },
+    )
+    mailboxes[chat.accountId] = inbox
+    return inbox
+  }
+
   /// The account `accountChanged` last saw on this device.
   var signedInAccount: String? = none
   var channelSets: [String: AlloChannels] = [:]
@@ -96,8 +111,8 @@ public final class AlloApp {
       apiURL: alloAPIBase,
       platform: ALLO_DEVICE_PLATFORM,
       deviceName: alloDeviceName(app: "Allo"),
-      authorization: { await session.authorization() },
-      appAssertion: { await session.appAssertion() },
+      authorization: { await session.authorization(for: account) },
+      appAssertion: { await session.appAssertion(for: account) },
       clientId: alloOxyClientId,
     )
     host.attachments = alloAttachmentsHost(session, account: account)
@@ -109,9 +124,10 @@ public final class AlloApp {
   /// The people of the chats and of New message, as Oxy says them, read as the person.
   public func people() -> AlloPeople {
     let session = Session.shared
+    let reader = session.accountId
     return AlloPeople(
-      readerId: session.accountId,
-      fetch: { request in try await session.oxyClient().send(.get, request.path, query: request.query).json() },
+      readerId: reader,
+      fetch: { request in try await session.oxyClient().scoped(to: reader ?? "").send(.get, request.path, query: request.query).json() },
       picture: { avatar in oxyImageURL(avatar, variant: "thumb") ?? "" },
     )
   }
@@ -123,17 +139,18 @@ public final class AlloApp {
       return none
     }
     let session = Session.shared
+    let owner = session.accountId ?? ""
     return AlloTeamSource(
       name: name,
       begin: { ref in
-        let answer = try await session.homiioClient().send(.post, "/api/evictions/\(percentEncoded(ref))/team-chat/operations", json: jsonObject(["action": String.encode("open")])).json()
+        let answer = try await session.homiioClient().scoped(to: owner).send(.post, "/api/evictions/\(percentEncoded(ref))/team-chat/operations", json: jsonObject(["action": String.encode("open")])).json()
         guard let operation = alloTeamOperation(answer) else {
           throw AlloTeamSourceError(code: "invalid_answer")
         }
         return operation
       },
       finalize: { id in
-        let _ = try await session.homiioClient().send(.post, "/api/team-chat/finalize", json: jsonObject(["operationId": String.encode(id)]))
+        let _ = try await session.homiioClient().scoped(to: owner).send(.post, "/api/team-chat/finalize", json: jsonObject(["operationId": String.encode(id)]))
       },
     )
   }
@@ -145,24 +162,27 @@ public final class AlloApp {
     if let held = self.channelSets[key] {
       return held
     }
-    var host = AlloChannelsHost.http(readerId: session.accountId, apiURL: alloAPIBase, authorization: { await session.authorization() })
+    var host = AlloChannelsHost.http(readerId: session.accountId, apiURL: alloAPIBase, authorization: { await session.authorization(for: key) })
     if let reader = session.accountId {
       host.operatedAccounts = {
+        guard await session.accountId == reader else { return [] }
         let me = await session.account.user
         let handle = me?.username ?? ""
         let you = AlloChannelOwner(id: reader, name: (me.flatMap { accountDisplayName($0) }) ?? (handle.isEmpty ? reader : handle), handle: handle)
         do {
-          let payload = try authPayload(await session.account.send(.get, "/accounts"))
-          return [you] + alloOperatedOwners(payload, reader: reader)
+          let payload = try await session.oxyClient().scoped(to: reader).send(.get, "/accounts").json()
+          guard await session.accountId == reader else { return [] }
+          return [you] + alloOperatedOwners(payload?["data"] ?? payload, reader: reader)
         } catch {
+          guard await session.accountId == reader else { return [] }
           alloAppLog.error("the accounts this person operates could not be read; a channel can only be theirs: \(error.localizedDescription)")
           return [you]
         }
       }
       // Who asked to follow a private channel: their Oxy profile, read as the reader (`GET /users/:id`).
       host.person = { id in
-        let body = try? await session.oxyClient().send(.get, "/users/\(percentEncoded(id))").json()
-        guard let found = body.flatMap({ alloRecipient($0["data"] ?? $0) }) else { return none }
+        let body = try? await session.oxyClient().scoped(to: reader).send(.get, "/users/\(percentEncoded(id))").json()
+        guard await session.accountId == reader, let found = body.flatMap({ alloRecipient($0["data"] ?? $0) }) else { return none }
         return AlloChannelOwner(id: found.id, name: found.name, handle: found.handle, avatarUrl: oxyImageURL(found.avatar, variant: "thumb"))
       }
       host.media = AlloChannelMediaPicker(view: { use, done, cancel in
@@ -171,7 +191,13 @@ public final class AlloApp {
           use: .pick,
           options: use == "avatar" ? OXY_AVATAR_PICK : ALLO_CHANNEL_MEDIA_PICK,
           close: { cancel() },
-          picked: { files in done(files.map { alloChannelMedium($0) }) },
+          picked: { files in
+            guard session.accountId == reader else {
+              cancel()
+              return
+            }
+            done(files.map { alloChannelMedium($0) })
+          },
         )
       })
       // A private channel's posts are its conversation on this device (AlloSDK's `alloPrivateChannelFeed`): read, published and
@@ -203,8 +229,8 @@ public final class AlloApp {
     let made = PrivacyStore(host: PrivacyHost(
       onlineStatus: { (await chat.privacySettings())?.showOnlineStatus },
       setOnlineStatus: { on in await chat.setShowOnlineStatus(on) },
-      allo: { method, path, body in try await session.alloClient().send(method, path, json: body).json() },
-      oxy: { path in try await session.oxyClient().send(.get, path).json() },
+      allo: { method, path, body in try await session.alloClient().scoped(to: account).send(method, path, json: body).json() },
+      oxy: { path in try await session.oxyClient().scoped(to: account).send(.get, path).json() },
     ))
     self.privacyStores[account] = made
     return made
@@ -213,11 +239,16 @@ public final class AlloApp {
   /// Signs the person out of this device: first its chats' device takes back its push token (`unregisterPush`, while the
   /// Oxy session still signs the request), so the phone rings for nobody, then the session ends.
   public func signOut() async {
+    let session = Session.shared
+    guard let owner = session.accountId else { return }
     if let chat = self.chat() {
       let _ = await chat.unregisterPush()
     }
-    AlloRecents.shared.forget(Session.shared.accountId)
-    await Session.shared.signOut()
+    // A user switch may have finished while the token was being removed.
+    // The confirmation belonged to the original account only.
+    guard session.accountId == owner else { return }
+    AlloRecents.shared.forget(owner)
+    await session.signOut()
   }
 
   /// The account on this device changed (a sign-in, a switch, a sign-out from any screen, Oxy's own sheet included): the
@@ -226,6 +257,8 @@ public final class AlloApp {
   public func accountChanged(_ account: String?) {
     if let left = self.signedInAccount, left != account {
       AlloRecents.shared.forget(left)
+      mailboxes[left]?.forget()
+      mailboxes.removeValue(forKey: left)
     }
     self.signedInAccount = account
   }

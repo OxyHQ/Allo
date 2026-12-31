@@ -1,0 +1,47 @@
+import OxyHost
+import Session
+
+/// A fresh local profile with no credentials and no registry. Use a valid
+/// closed loopback URL so the Oxy client never falls back to its API.
+@MainActor
+func alloSignedOutBoot() async -> Bool {
+  let local = "http://[::1]:1"
+  guard URL(string: local)?.host == "[::1]" else { return false }
+  let session = Session(
+    account: OxyAccount(clientId: "allo-test-session", apiURL: local, clock: { 1000.0 }),
+  )
+  if !session.resolving || session.signedIn { return false }
+  await session.start()
+  return session.phase == .signedOut &&
+    !session.resolving &&
+    !session.signedIn &&
+    session.accountId == none
+}
+
+test("the offline cold boot shows the invitation without creating a chat identity") {
+  #expect(await alloSignedOutBoot())
+}
+
+@MainActor
+func hostCredentialChanges() async -> [String] {
+  var active = "one"
+  var reads = 0
+  var answers: [String] = []
+  for owner in ["", "other", "one", "one", "one", "two"] {
+    let answer = await alloAccountValue(
+      owner,
+      current: { active },
+      read: {
+        reads += 1
+        if reads == 2 { active = "two" }
+        return active
+      },
+    )
+    answers.append(answer ?? "-")
+  }
+  return answers + [String(reads)]
+}
+
+test("a guest or stale host cannot borrow a credential even when an account changes during refresh") {
+  #expect(await hostCredentialChanges() == ["-", "-", "one", "-", "-", "two", "3"])
+}

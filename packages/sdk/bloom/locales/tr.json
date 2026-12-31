@@ -19,7 +19,18 @@
       "emptyHint": "Gönderdiğin ve aldığın mesajlar uçtan uca şifreli olarak burada görünür.",
       "title": "Sohbet",
       "new": "Yeni mesaj",
-      "channel": "Kanal"
+      "channel": "Kanal",
+      "archive": "Arşivle",
+      "archived": "Arşivlenenler",
+      "choose": "Mesaj yazmak için bir sohbet seç",
+      "noMatches": "Eşleşen sohbet yok",
+      "pin": "Sabitle",
+      "search": "Sohbetlerde ara",
+      "select": "Seç",
+      "unarchive": "Arşivden çıkar",
+      "undo": "Geri al",
+      "unpin": "Sabitlemeyi kaldır",
+      "unread": "Okunmamış"
     },
     "chats": {
       "unavailable": "Sohbetler henüz kullanılamıyor",
@@ -143,7 +154,12 @@
       "waitingHint": "Mention veya Allo'yu açtığında gönderilecek",
       "today": "Bugün",
       "yesterday": "Dün",
-      "newMessages": "Yeni mesajlar"
+      "newMessages": "Yeni mesajlar",
+      "latest": "Son mesaj",
+      "next": "Sonraki eşleşme",
+      "previous": "Önceki eşleşme",
+      "reply": "Yanıtla",
+      "search": "Mesajlarda ara"
     },
     "attachment": {
       "photo": "Fotoğraf",
@@ -157,7 +173,13 @@
       "notOpened": "Bu ek açılamadı",
       "add": "Fotoğraf, video veya dosya ekle",
       "tooLarge": "Bu dosya 100 MB'tan büyük.",
-      "notSent": "Ek gönderilemedi. Tekrar deneyin."
+      "notSent": "Ek gönderilemedi. Tekrar deneyin.",
+      "camera": "Kamera",
+      "caption": "Açıklama ekle",
+      "files": "Dosyalar",
+      "limit": "Tek seferde en fazla 10 dosya ekleyebilirsin.",
+      "photos": "Fotoğraf ve videolar",
+      "remove": "{name} dosyasını kaldır"
     },
     "requests": {
       "title": "İstekler",
@@ -185,6 +207,46 @@
       "nobodyHint": "Kimse seninle yeni bir sohbet başlatamaz. Mevcut sohbetlerin kalır.",
       "loadFailed": "Sohbet ayarların yüklenemedi",
       "saveFailed": "Sohbet ayarların değiştirilemedi. Tekrar dene."
+    },
+    "group": {
+      "add": "Ekle",
+      "addFailed": "Üyeler eklenemedi. Tekrar dene.",
+      "addMembers": "Üye ekle",
+      "admin": "Yönetici",
+      "count": "{count} üye",
+      "create": "Grup oluştur",
+      "createFailed": "Grup oluşturulamadı. Tekrar dene.",
+      "failed": "İşlem başarısız. Tekrar dene.",
+      "info": "Grup bilgileri",
+      "leave": "Gruptan ayrıl",
+      "leaveMessage": "Bu gruptan artık mesaj almayacaksın ve grup sohbetlerinden kaldırılacak.",
+      "leaveTitle": "Bu gruptan ayrılmak istiyor musun?",
+      "members": "Üyeler",
+      "name": "Grup adı",
+      "namePlaceholder": "Grup adı (isteğe bağlı)",
+      "new": "Yeni grup",
+      "nobody": "Eklenecek kişileri ara",
+      "pick": "{name} kişisini seç",
+      "remove": "Çıkar",
+      "removeMessage": "Bu kişinin cihazları gruptan çıkarılacak ve artık yeni mesaj almayacak.",
+      "removePicked": "{name} kişisini çıkar",
+      "removeTitle": "{name} gruptan çıkarılsın mı?",
+      "saveName": "Adı kaydet",
+      "selected": "{count} kişi seçildi",
+      "untitled": "Grup"
+    },
+    "voice": {
+      "discard": "Kaydı sil",
+      "error": "Ses kaydedilemedi. Mikrofon iznini kontrol edip tekrar dene.",
+      "opening": "Mikrofon açılıyor…",
+      "pause": "Duraklat",
+      "play": "Sesi oynat",
+      "preparing": "Ses hazırlanıyor…",
+      "preview": "Göndermeden önce dinle",
+      "record": "Sesli mesaj kaydet",
+      "send": "Sesli mesaj gönder",
+      "stop": "Kaydı durdur",
+      "unplayable": "Ses oynatılamıyor. Başka bir uygulamada açmak için dosyayı kaydet."
     }
   }
 }

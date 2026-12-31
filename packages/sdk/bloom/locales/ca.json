@@ -19,7 +19,18 @@
       "emptyHint": "Els missatges que envies i reps apareixen aquí, xifrats d'extrem a extrem.",
       "title": "Xat",
       "new": "Missatge nou",
-      "channel": "Canal"
+      "channel": "Canal",
+      "archive": "Arxiva",
+      "archived": "Arxivats",
+      "choose": "Tria un xat per començar a escriure",
+      "noMatches": "No s’ha trobat cap xat",
+      "pin": "Fixa",
+      "search": "Cerca xats",
+      "select": "Selecciona",
+      "unarchive": "Desarxiva",
+      "undo": "Desfés",
+      "unpin": "Desfixa",
+      "unread": "Sense llegir"
     },
     "chats": {
       "unavailable": "Els xats encara no estan disponibles",
@@ -143,7 +154,12 @@
       "waitingHint": "S'enviarà quan obri Mention o Allo",
       "today": "Avui",
       "yesterday": "Ahir",
-      "newMessages": "Missatges nous"
+      "newMessages": "Missatges nous",
+      "latest": "Últim missatge",
+      "next": "Coincidència següent",
+      "previous": "Coincidència anterior",
+      "reply": "Respon",
+      "search": "Cerca missatges"
     },
     "attachment": {
       "photo": "Foto",
@@ -157,7 +173,13 @@
       "notOpened": "No s'ha pogut obrir aquest adjunt",
       "add": "Adjunta una foto, un vídeo o un fitxer",
       "tooLarge": "Aquest fitxer passa de 100 MB.",
-      "notSent": "No s'ha pogut enviar l'adjunt. Torna-ho a provar."
+      "notSent": "No s'ha pogut enviar l'adjunt. Torna-ho a provar.",
+      "camera": "Càmera",
+      "caption": "Afegeix un comentari",
+      "files": "Fitxers",
+      "limit": "Pots adjuntar fins a 10 fitxers alhora.",
+      "photos": "Fotos i vídeos",
+      "remove": "Treu {name}"
     },
     "requests": {
       "title": "Sol·licituds",
@@ -185,6 +207,46 @@
       "nobodyHint": "Ningú pot començar un xat nou amb tu. Els teus xats es mantenen.",
       "loadFailed": "No s'han pogut carregar els teus ajustos de xat",
       "saveFailed": "No s'han pogut canviar els teus ajustos de xat. Torna-ho a provar."
+    },
+    "group": {
+      "add": "Afegeix",
+      "addFailed": "No s’han pogut afegir. Torna-ho a provar.",
+      "addMembers": "Afegeix membres",
+      "admin": "Administrador",
+      "count": "{count} membres",
+      "create": "Crea un grup",
+      "createFailed": "No s’ha pogut crear el grup. Torna-ho a provar.",
+      "failed": "No s’ha pogut completar l’acció. Torna-ho a provar.",
+      "info": "Informació del grup",
+      "leave": "Surt del grup",
+      "leaveMessage": "Deixaràs de rebre missatges i el grup desapareixerà dels xats.",
+      "leaveTitle": "Vols sortir del grup?",
+      "members": "Membres",
+      "name": "Nom del grup",
+      "namePlaceholder": "Nom opcional",
+      "new": "Grup nou",
+      "nobody": "Cerca persones per afegir",
+      "pick": "Tria {name}",
+      "remove": "Elimina",
+      "removeMessage": "Els seus dispositius sortiran del grup i deixarà de rebre els missatges nous.",
+      "removePicked": "Treu {name}",
+      "removeTitle": "Vols eliminar {name}?",
+      "saveName": "Desa el nom",
+      "selected": "Selecció: {count}",
+      "untitled": "Grup"
+    },
+    "voice": {
+      "discard": "Descarta l’àudio",
+      "error": "No s’ha pogut gravar. Comprova l’accés al micròfon i torna-ho a provar.",
+      "opening": "S’està obrint el micròfon…",
+      "pause": "Pausa l’àudio",
+      "play": "Reprodueix l’àudio",
+      "preparing": "S’està preparant l’àudio…",
+      "preview": "Escolta abans d’enviar",
+      "record": "Grava un missatge de veu",
+      "send": "Envia el missatge de veu",
+      "stop": "Atura la gravació",
+      "unplayable": "No es pot reproduir l’àudio. Desa el fitxer per obrir-lo en una altra aplicació."
     }
   }
 }

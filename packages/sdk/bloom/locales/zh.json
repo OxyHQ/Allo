@@ -19,7 +19,18 @@
       "emptyHint": "你发送和接收的消息会显示在这里，并经过端到端加密。",
       "title": "聊天",
       "new": "新消息",
-      "channel": "频道"
+      "channel": "频道",
+      "archive": "归档",
+      "archived": "已归档",
+      "choose": "选择聊天以开始发消息",
+      "noMatches": "没有匹配的聊天",
+      "pin": "置顶",
+      "search": "搜索聊天",
+      "select": "选择",
+      "unarchive": "取消归档",
+      "undo": "撤销",
+      "unpin": "取消置顶",
+      "unread": "未读"
     },
     "chats": {
       "unavailable": "聊天暂不可用",
@@ -143,7 +154,12 @@
       "waitingHint": "对方打开 Mention 或 Allo 时发送",
       "today": "今天",
       "yesterday": "昨天",
-      "newMessages": "新消息"
+      "newMessages": "新消息",
+      "latest": "最新消息",
+      "next": "下一个结果",
+      "previous": "上一个结果",
+      "reply": "回复",
+      "search": "搜索消息"
     },
     "attachment": {
       "photo": "照片",
@@ -157,7 +173,13 @@
       "notOpened": "无法打开此附件",
       "add": "附加照片、视频或文件",
       "tooLarge": "该文件超过 100 MB。",
-      "notSent": "无法发送附件，请重试。"
+      "notSent": "无法发送附件，请重试。",
+      "camera": "相机",
+      "caption": "添加说明",
+      "files": "文件",
+      "limit": "一次最多可添加 10 个文件。",
+      "photos": "照片和视频",
+      "remove": "移除{name}"
     },
     "requests": {
       "title": "请求",
@@ -185,6 +207,46 @@
       "nobodyHint": "没有人可以和你开始新的聊天。你现有的聊天会保留。",
       "loadFailed": "无法加载你的聊天设置",
       "saveFailed": "无法更改你的聊天设置。请重试。"
+    },
+    "group": {
+      "add": "添加",
+      "addFailed": "无法添加，请重试。",
+      "addMembers": "添加成员",
+      "admin": "管理员",
+      "count": "{count} 位成员",
+      "create": "创建群聊",
+      "createFailed": "无法创建群聊，请重试。",
+      "failed": "无法完成操作，请重试。",
+      "info": "群聊信息",
+      "leave": "退出群聊",
+      "leaveMessage": "你将不再收到此群的消息，群聊也会从聊天列表中移除。",
+      "leaveTitle": "要退出此群聊吗？",
+      "members": "成员",
+      "name": "群聊名称",
+      "namePlaceholder": "群聊名称（选填）",
+      "new": "新建群聊",
+      "nobody": "搜索要添加的人",
+      "pick": "选择{name}",
+      "remove": "移除",
+      "removeMessage": "此人的设备将退出群聊，无法再收到新消息。",
+      "removePicked": "移除{name}",
+      "removeTitle": "要移除{name}吗？",
+      "saveName": "保存名称",
+      "selected": "已选择 {count} 人",
+      "untitled": "群聊"
+    },
+    "voice": {
+      "discard": "丢弃录音",
+      "error": "无法录音。请检查麦克风权限后重试。",
+      "opening": "正在打开麦克风…",
+      "pause": "暂停音频",
+      "play": "播放音频",
+      "preparing": "正在准备音频…",
+      "preview": "发送前试听",
+      "record": "录制语音消息",
+      "send": "发送语音消息",
+      "stop": "停止录音",
+      "unplayable": "无法播放此音频。请保存文件并在其他应用中打开。"
     }
   }
 }

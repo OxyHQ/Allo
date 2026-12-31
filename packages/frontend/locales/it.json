@@ -50,7 +50,8 @@
     },
     "title": "Impostazioni",
     "chats": {
-      "title": "Chat"
+      "title": "Chat",
+      "sounds": "Suoni delle conversazioni"
     },
     "plus": {
       "description": "Scopri cosa offre Allo Plus e quanto costa."
@@ -71,5 +72,12 @@
   "share": {
     "title": "Invia a",
     "nothing": "Non c'è niente da inviare"
+  },
+  "team": {
+    "failed": "Impossibile configurare la chat del team",
+    "failedHint": "Non hai perso nulla. Riprova.",
+    "title": "Chat del team",
+    "unavailable": "Questa chat del team non è disponibile",
+    "unavailableHint": "La chat potrebbe non esistere o potresti non farne parte."
   }
 }

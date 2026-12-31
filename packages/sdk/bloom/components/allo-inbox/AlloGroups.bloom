@@ -373,12 +373,14 @@ struct AlloGroupConversation: View {
   let people: AlloPeople
   let names: AlloInboxPeople
   let conversationId: String
+  let editor: AlloDraft
   var onClosed: (() -> Void)? = none
   var draft: String = ""
   var focus: String = ""
 
-  @Environment(\.scrollTo) private var scrollTo
-  @State private var reached: String = ""
+  @State private var reader = AlloReader(draft: editor)
+  @State private var contact: AlloRecipient? = none
+  @Environment(\.alloReadingList) private var mailbox: AlloMailbox?
   @State private var showingInfo: Bool = false
 
   var body: some View {
@@ -388,14 +390,31 @@ struct AlloGroupConversation: View {
     let title = group.map { alloGroupTitle($0, names: names, me: me) } ?? ""
     let messages = chat.thread(conversationId)
     AlloConversationFrame(
-      toolbar: alloConversationTitle(title, subtitle: String(localized: "allo.group.count", args: ["count": "\(members.count)"], defaultValue: "{count} members"), picture: none, pictured: true, opens: true, onTitle: { showingInfo = true }),
-      bar: AlloMessageBar(chat: chat, conversationId: conversationId, initialDraft: draft),
-      thread: {
-        AlloThread(
-          lines: alloThreadLines(messages, me: me, today: String(localized: "allo.thread.today", defaultValue: "Today"), yesterday: String(localized: "allo.thread.yesterday", defaultValue: "Yesterday")),
-          row: { line in AlloThreadRow(chat: chat, line: line, messages: messages, me: me, focus: focus, authors: names) },
+      room: conversationId,
+      toolbar: alloConversationTitle(title, subtitle: String(localized: "allo.group.count", args: ["count": "\(members.count)"], defaultValue: "{count} members"), picture: none, pictured: true, opens: true, onTitle: { showingInfo = true }, mailbox: mailbox, reader: reader),
+      bar: AlloMessageBar(chat: chat, conversationId: conversationId, editor: reader.draft, initialDraft: draft, hidden: reader.composerHidden),
+      lines: alloThreadLines(messages, me: me, today: String(localized: "allo.thread.today", defaultValue: "Today"), yesterday: String(localized: "allo.thread.yesterday", defaultValue: "Yesterday")),
+      row: { line in
+        AlloThreadRow(
+          chat: chat, line: line, messages: messages, me: me, reader: reader,
+          authors: names, people: people, onContact: { person in contact = person },
         )
       },
+      reader: reader,
+      messages: messages,
+      me: me,
+      focus: focus,
+      onRead: { chat.markRead(conversationId) },
+    )
+    .sheet(
+      contact != none,
+      {
+        BottomSheet {
+          if let contact { AlloContactDetails(contact: contact, people: people) }
+        }
+        .label(contact?.name ?? "")
+      },
+      { onDismiss: { contact = none } },
     )
     .sheet(
       showingInfo,
@@ -418,13 +437,12 @@ struct AlloGroupConversation: View {
       { onDismiss: { showingInfo = false } },
     )
     .task {
-      defer { chat.releaseAttachments() }
+      defer {
+        reader.draft.leave()
+        chat.releaseAttachments()
+      }
       let _ = await chat.start()
       await Task.cancellation
-    }
-    .task(id: "\(conversationId)|\(messages.count)") { chat.markRead(conversationId) }
-    .task(id: "\(focus)|\(messages.count)") {
-      if alloScrollsTo(focus, reached: reached) && scrollTo(focus) { reached = focus }
     }
     .task(id: members.count) { await names.load(people, members) }
   }

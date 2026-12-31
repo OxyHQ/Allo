@@ -1,0 +1,132 @@
+import AlloChat
+import AlloLinks
+import AlloShare
+
+/// The editor owns every local file from selection to removal or a confirmed
+/// handoff. Picking, taking a photo and following a link never send on their
+/// own. A partial upload keeps only the unsent documents for an explicit retry.
+@Observable
+@MainActor
+public final class AlloDraft {
+  public var text = ""
+  public var quote = ""
+  public var notice: String? = none
+  public private(set) var documents: [PickedDocument] = []
+  public private(set) var sending = false
+  @ObservationIgnored private var left = false
+  @ObservationIgnored private var discarded = false
+  @ObservationIgnored private var seeded = false
+  @ObservationIgnored private let release: (PickedDocument) -> Void
+
+  public init(release: (PickedDocument) -> Void = { document in document.release() }) {
+    self.release = release
+  }
+
+  public var remaining: Int {
+    10 - documents.count
+  }
+
+  public func start(_ initial: String) {
+    if discarded { return }
+    left = false
+    if seeded { return }
+    seeded = true
+    if text.isEmpty { text = alloLinkDraft(initial) }
+  }
+
+  public func add(_ files: [PickedDocument]) {
+    var seen = Set(documents.map { $0.url.absoluteString })
+    for file in files {
+      if seen.contains(file.url.absoluteString) { continue }
+      seen.insert(file.url.absoluteString)
+      if left || sending {
+        release(file)
+      } else if remaining == 0 {
+        release(file)
+        notice = String(
+          localized: "allo.attachment.limit",
+          defaultValue: "Attach up to 10 files at once.",
+        )
+      } else {
+        documents.append(file)
+      }
+    }
+  }
+
+  public func remove(_ file: PickedDocument) {
+    guard !sending, documents.contains(where: { $0.url == file.url }) else { return }
+    documents = documents.filter { $0.url != file.url }
+    release(file)
+    notice = none
+  }
+
+  /// An account switch invalidates callbacks still held by a picker or a send.
+  public func forget() {
+    discarded = true
+    text = ""
+    quote = ""
+    notice = none
+    leave()
+  }
+
+  /// Keep inputs alive until the SDK has finished reading them.
+  public func leave() {
+    left = true
+    if sending { return }
+    if text.isEmpty && quote.isEmpty { seeded = false }
+    if documents.isEmpty { return }
+    for file in documents { release(file) }
+    documents = []
+  }
+
+  /// Quoting uses the text format all clients already display. The first
+  /// attachment takes the caption. Other attachments do not repeat it.
+  public func send(
+    message: (String) async -> AlloSendOutcome,
+    attachment: (PickedDocument, String) async -> AlloSendOutcome,
+  ) async -> Bool {
+    let original = text
+    let originalQuote = quote
+    let words = original.trimmed()
+    if left || sending || (words.isEmpty && documents.isEmpty) { return false }
+    sending = true
+    notice = none
+    defer {
+      sending = false
+      if left { leave() }
+    }
+    var caption = originalQuote.isEmpty ? words : ("> " + originalQuote + "\n\n" + words).trimmed()
+    if documents.isEmpty {
+      let outcome = await message(caption)
+      if discarded { return false }
+      notice = alloSendFailure(outcome)
+      if notice != none { return false }
+      clearIfUnchanged(original, originalQuote)
+      return true
+    }
+    while let file = documents.first {
+      let outcome = await attachment(file, caption)
+      if discarded { return false }
+      if outcome != AlloSendOutcome.sent {
+        notice = outcome == AlloSendOutcome.failed("too_large") ? String(
+          localized: "allo.attachment.tooLarge",
+          defaultValue: "That file is over 100 MB.",
+        ) : String(
+          localized: "allo.attachment.notSent",
+          defaultValue: "Couldn't send the attachment. Try again.",
+        )
+        return false
+      }
+      documents = Array(documents.dropFirst())
+      release(file)
+      if !caption.isEmpty { clearIfUnchanged(original, originalQuote) }
+      caption = ""
+    }
+    return true
+  }
+
+  private func clearIfUnchanged(_ original: String, _ originalQuote: String) {
+    if text == original { text = "" }
+    if quote == originalQuote { quote = "" }
+  }
+}

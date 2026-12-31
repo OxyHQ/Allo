@@ -1,6 +1,5 @@
 import AlloApp
 import AlloChat
-import AlloInbox
 import Conversation
 import Session
 import Shell
@@ -70,9 +69,7 @@ private struct TeamConversation: View {
   var body: some View {
     switch phase {
     case .open(let id):
-      if let chat = AlloApp.shared.chat() {
-        AlloConversationScreen(chat: chat, people: AlloApp.shared.people(), conversationId: id, onClosed: { dismiss() })
-      }
+      ChatsInbox(conversation: id)
     case .working:
       ScrollView { ConversationSkeleton() }
       .frame(width: .full)
