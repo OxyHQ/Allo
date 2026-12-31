@@ -7,3 +7,21 @@ test("a tapped channel post opens its page, a new message its conversation at th
   #expect(alloPushTarget(["kind": "channel_post", "handle": "news"]) == AlloPushTarget.nothing)
   #expect(alloPushTarget([:]) == AlloPushTarget.nothing)
 }
+
+test("device registration accepts native tokens and skips empty or browser subscriptions") {
+  #expect(alloDeviceToken(.fcm(token: "android")) == "android")
+  #expect(alloDeviceToken(.apns(token: "apple")) == "apple")
+  #expect(alloDeviceToken(.fcm(token: "")) == none)
+  let browser = WebPushSubscription(endpoint: "https://example.com/send", p256dh: "key", auth: "auth")
+  #expect(alloDeviceToken(.webPush(browser)) == none)
+}
+
+test("a token is registered only with permission on the active account's own device") {
+  #expect(alloPushAllowed(.granted, account: "a", device: "a", active: "a"))
+  #expect(!alloPushAllowed(.granted, account: "a", device: "a", active: "b"))
+  #expect(!alloPushAllowed(.granted, account: "a", device: "b", active: "a"))
+  #expect(!alloPushAllowed(.granted, account: "", device: "", active: ""))
+  #expect(!alloPushAllowed(.denied, account: "a", device: "a", active: "a"))
+  #expect(!alloPushAllowed(.blocked, account: "a", device: "a", active: "a"))
+  #expect(!alloPushAllowed(.undetermined, account: "a", device: "a", active: "a"))
+}

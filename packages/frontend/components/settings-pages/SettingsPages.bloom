@@ -88,6 +88,7 @@ struct GeneralPage: View {
 
   /// Asks, then closes the settings and signs this device out (its chats stay on the person's other devices).
   func logOut() {
+    guard let owner = session.accountId else { return }
     Task {
       let sure = await confirm(
         title: String(localized: "settings.general.logout", defaultValue: "Log out"),
@@ -96,7 +97,7 @@ struct GeneralPage: View {
         cancelLabel: String.common(.cancel),
         destructive: true,
       )
-      if sure {
+      if sure && session.accountId == owner {
         alloSettings.close()
         await AlloApp.shared.signOut()
       }
@@ -160,21 +161,32 @@ struct DevicesPage: View {
   }
 }
 
-/// Privacy: the online-status switch and the way to the blocked people.
-/// Chats: the quality a chat's photos and videos are sent at (OxyServices' `UploadQualitySection`). Original carries the Plus badge
-/// and stays locked: Allo has no Plus to offer yet (`alloPlusEntitled`).
-/// Chats: the upload quality of a chat's photos and videos. Original is Allo Plus's: without it, a press opens Allo Plus (`/plus`).
+/// Chat preferences follow the device's media capabilities and the account's upload policy.
 struct ChatsPage: View {
   private let session = Session.shared
+  private let sounds = AlloChatSounds.shared
 
   var body: some View {
-    UploadQualitySection(
-      setting: alloUploadQuality,
-      account: session.account,
-      subject: .chats,
-      plus: alloPlusEntitled(),
-      onUpsell: { alloSettings.leave(Route.alloPlus) },
-    )
+    let label = String(localized: "settings.chats.sounds", defaultValue: "Conversation sounds")
+    VStack(alignment: .leading, spacing: "2xl") {
+      GroupedSection {
+        GroupedSectionItem(label)
+        .wrapControl()
+        .trailing(
+          Toggle(Binding(get: sounds.enabled, set: { enabled in sounds.setEnabled(enabled) }))
+          .label(label)
+          .testID("allo-chat-sounds"),
+        )
+      }
+      UploadQualitySection(
+        setting: alloUploadQuality,
+        account: session.account,
+        subject: .chats,
+        plus: alloPlusEntitled(),
+        onUpsell: { alloSettings.leave(Route.alloPlus) },
+      )
+    }
+    .frame(width: .full)
     .task(id: session.accountId ?? "") { await AlloPlus.shared.load(refresh: true) }
   }
 }

@@ -1,7 +1,4 @@
-import AlloApp
-import AlloInbox
 import AlloLinks
-import PrivacyKit
 import Shell
 
 /// One conversation (`/c/<id>`): AlloSDK's messages and messaging bar over this installation's device, pushed over the chats (the
@@ -17,37 +14,7 @@ struct ConversationScreen: View {
     SessionGate(
       title: String(localized: "tabs.chats", defaultValue: "Chats"),
       description: String(localized: "auth.description", defaultValue: "Sign in with your Oxy account. Your chats are end-to-end encrypted on every device you use."),
-      content: ConversationThread(id: id, draft: alloLinkDraft(text), focus: focus),
+      content: ChatsInbox(conversation: id, draft: alloLinkDraft(text), focus: focus),
     )
-  }
-}
-
-/// A request's Block: the person blocked on Allo (Settings → Privacy → Blocked lists them).
-@MainActor
-func alloBlock(_ person: String) async -> Bool {
-  guard let store = AlloApp.shared.privacy() else {
-    return false
-  }
-  return await store.block(person)
-}
-
-private struct ConversationThread: View {
-  let id: String
-  let draft: String
-  /// The message a link or a notification opened it at (its event id), none for the conversation's end.
-  var focus: String = ""
-
-  var body: some View {
-    if let chat = AlloApp.shared.chat() {
-      AlloConversationScreen(
-        chat: chat,
-        people: AlloApp.shared.people(),
-        conversationId: id,
-        block: { person in await alloBlock(person) },
-        onClosed: { dismiss() },
-        draft: draft,
-        focus: focus,
-      )
-    }
   }
 }

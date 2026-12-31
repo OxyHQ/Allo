@@ -274,7 +274,7 @@ extension AlloChat {
       return AlloSendOutcome.failed("not_found")
     }
     // A private channel's conversation takes no attachment from the chats' bar: its admins publish, its followers react.
-    if !held.channelId.isEmpty {
+    if !held.channelId.isEmpty || held.request {
       return AlloSendOutcome.failed("forbidden")
     }
     if !(await self.start()) {
@@ -304,7 +304,7 @@ extension AlloChat {
       encoded = document
       let named = AlloAttachment(id: uploaded, key: attachment.key, chunk: attachment.chunk, size: attachment.size, plain: plain, kind: attachment.kind, mime: attachment.mime, name: attachment.name, width: attachment.width, height: attachment.height, duration: attachment.duration, thumb: attachment.thumb, blurhash: attachment.blurhash)
       // The message itself, with the device held alone (`exclusive`): the upload above ran without it.
-      try await self.exclusive { try await self.postAttachment(named, caption: caption, echo: echo, to: held.peer) }
+      try await self.exclusive { try await self.postAttachment(named, caption: caption, echo: echo, in: held) }
       // Sent: the file is the message's now, whatever happens after.
       uploaded = ""
       return AlloSendOutcome.sent
@@ -320,12 +320,22 @@ extension AlloChat {
     }
   }
 
-  /// Names an uploaded attachment in its message, in the chat with `peer`, and puts its sent bubble in place of the pending one.
-  func postAttachment(_ named: AlloAttachment, caption: String, echo: String, to peer: String) async throws {
+  /// An upload runs outside the device queue. Resolve the selected conversation
+  /// again after it finishes. A peer alone does not identify a chat (groups
+  /// have no peer), and sending a file must never create another conversation.
+  func postAttachment(_ named: AlloAttachment, caption: String, echo: String, in held: AlloConversation) async throws {
+    guard let conversation = self.record.conversations.first(where: { $0.id == held.id && $0.groupId == held.groupId }) else {
+      throw AlloStepError(code: "not_found")
+    }
+    if !conversation.channelId.isEmpty || conversation.request {
+      throw AlloStepError(code: "forbidden")
+    }
     try await self.trustEpoch()
-    let _ = try await self.lookUp(peer)
+    if !conversation.group {
+      let _ = try await self.lookUp(conversation.peer)
+    }
     let _ = try await self.lookUp(self.host.accountId)
-    let conversation = try await self.conversationReady(with: peer)
+    try await self.bringBack(conversation)
     let id = try await self.postSealed(alloAttachmentBody(named, caption: caption), in: conversation)
     self.forget(echo)
     self.remember(AlloMessage(id: id, conversationId: conversation.id, sender: self.host.accountId, text: caption, at: Date.now.millisecondsSince1970, attachment: named), unread: false)

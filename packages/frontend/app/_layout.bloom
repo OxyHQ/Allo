@@ -1,14 +1,13 @@
-// The app's root view (a top `_layout` without `content`, as Expo's root layout), Gemies' shell: the sidebar (docked from 768, the
-// reveal drawer below it) around the stack of app/'s screens, and the settings dialog; and what the whole app does once (the Oxy
-// session, the theme). The two tabs are Chats (conversations and channels in one list) and Discover (channels to find and make);
-// every other screen is a file of app/. Calls come with Allo's engine
-// (docs/allo-bloom-app.md), so there is no tab for them yet.
+// One sidebar wraps the routed workspace. On compact screens it becomes
+// a drawer, leaving the chat list and message editor their own bottom bar.
+// Session, notification handling and theme live above every route.
 
 import AlloApp
 import AlloChat
 import AlloInbox
 import AlloLinks
 import AlloPush
+import AppShell
 import Navigation
 import OxyAccountSheet
 import Routes
@@ -24,20 +23,32 @@ struct RootLayout: View {
   private let sidebarState = alloSidebarState
 
   var body: some View {
+    let rail = !Viewport.shared.fits(panelExpansionWidth())
     // Oxy's sign-in dialog, once for the whole app: every "Sign in" opens it (`Session.signIn()`).
     OxyAccountSheet(account: session.account) {
       ZStack {
         AiChatShell(
           AppStack(),
           {
-            sidebar: AlloSidebar(form: .docked),
+            sidebar: AlloSidebar(form: rail ? .rail : .docked),
             mobileSidebar: AlloSidebar(form: .drawer),
-            sidebarCollapsed: sidebarState.collapsed,
+            sidebarCollapsed: rail || sidebarState.collapsed,
             collapsedSidebarWidth: alloSidebarWidth(true),
-            labels: { closeNavigation: String(localized: "navigation.close", defaultValue: "Close menu") },
+            // The workspace already insets its panels beside the sidebar.
+            paneGap: 0.0,
+            labels: {
+              closeNavigation: String(localized: "navigation.close", defaultValue: "Close menu"),
+            },
           },
         )
-        .navOpen(Binding(get: sidebarState.open, set: { on in if on { sidebarState.show() } else { sidebarState.hide() } }))
+        .frame(maxHeight: .full)
+        .id("app-shell-bounded")
+        .navOpen(
+          Binding(
+            get: sidebarState.open,
+            set: { on in if on { sidebarState.show() } else { sidebarState.hide() } },
+          ),
+        )
         // The settings: a dialog over the page on the web, opened by `alloSettings`; nothing on Android, where they are the stack's screens.
         SettingsDialog(
           state: alloSettings,
@@ -57,7 +68,8 @@ struct RootLayout: View {
     // messages and channel posts reach it. The web has no push yet.
     .task(id: session.accountId ?? "") {
       // `registerPush` starts the device first (the chats' own start, once), so the token goes only from a device that can chat.
-      guard let account = session.accountId, ALLO_DEVICE_PLATFORM != "web", let chat = AlloApp.shared.chat() else { return }
+      guard let account = session.accountId, ALLO_DEVICE_PLATFORM !=
+        "web", let chat = AlloApp.shared.chat() else { return }
       let stop = await AlloPush.shared.follow(chat, account: account)
       defer { stop() }
       await Task.cancellation
@@ -71,37 +83,33 @@ struct RootLayout: View {
       await Task.cancellation
     }
     // The folded sidebar is kept between launches.
-    .onChange(of: sidebarState.collapsed) {
-      _, folded in
-      alloKeepSidebarFold(folded)
-    }
+    .onChange(of: sidebarState.collapsed) { _, folded in alloKeepSidebarFold(folded) }
     // The account's own colour is the one every Oxy app wears; the theme is set here once and every screen inherits it.
+    .environment(adaptiveControls, true)
+    .environment(adaptiveGalleries, true)
     .colorPreset(session.colorPreset)
   }
 }
 
-/// The tabs and the screens pushed over them.
+/// Reuse Discover when the sidebar reopens it from a channel. Chats, the
+/// stack's root, already keeps its place under a conversation.
 private struct AppStack: View {
   var body: some View {
-    NavigationStack(
-      root: Route.chats,
-      tabs: [
-        Tab(route: Route.chats, title: String(localized: "tabs.chats", defaultValue: "Chats"), icon: "chat3"),
-        Tab(route: Route.channels, title: String(localized: "tabs.channels", defaultValue: "Discover"), icon: "broadcast"),
-      ],
-    ) { route in RouteScreen(route: route) }
-    .tabBarStyle(.bare)
+    NavigationStack(root: Route.chats, destinations: [Route.channels]) {
+      route in
+      RouteScreen(route: route)
+    }
   }
 }
 
 /// Opens what a tapped notification is about.
 private func openPush(_ target: AlloPushTarget) {
   switch target {
-  case .channelPost(let handle, let postId):
+  case let .channelPost(handle, postId):
     push(Route.channelPost(handle: handle, postId: postId))
-  case .conversation(let id):
+  case let .conversation(id):
     push(Route.conversation(id: id, text: none))
-  case .message(let conversationId, let messageId):
+  case let .message(conversationId, messageId):
     push(Route.conversationMessage(id: conversationId, messageId: messageId))
   case .nothing:
     break

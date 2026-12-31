@@ -19,7 +19,7 @@ test("an id that could leave its segment yields no link") {
 
 test("a channel: its handle's path, lowercased; a handle that could leave its segment opens the inbox") {
   #expect(alloChannelLinks("notasdenate") == AlloLinks(app: "allo://ch/notasdenate", web: "https://allo.you/ch/notasdenate"))
-  #expect(alloChannelLinks(" NotasDeNate ")?.web == "https://allo.you/ch/notasdenate")
+  #expect(alloChannelLinks(" NotasDeNate ").web == "https://allo.you/ch/notasdenate")
   #expect(alloChannelLinks(none) == alloInboxLinks())
   #expect(alloChannelLinks("a/b") == alloInboxLinks())
   #expect(alloChannelLinks("a?b") == alloInboxLinks())

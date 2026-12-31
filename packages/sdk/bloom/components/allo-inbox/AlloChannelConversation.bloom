@@ -1,5 +1,5 @@
 // The conversation's channel mode (ADR 0004 §6): a channel is the same screen as a chat, as WhatsApp's channels are. Its posts are
-// the thread's messages, drawn by the chats' own pieces (`AlloThread`'s lines and day labels, BloomUI's `ThreadBubble` with its
+// the thread's messages, drawn by the chats' own pieces (`ConversationScreen`'s lines and day labels, BloomUI's `ThreadBubble` with its
 // reactions, the long press's menu, `ImageMessage` and the media viewer); its toolbar is the chat's, the channel's picture over its
 // name and its followers, and a press on it opens the channel's info (what it is about, Share, its notifications, Follow, and for its
 // admins its settings and a private channel's follow requests, the sheets of `AlloChannelScreens`).
@@ -50,11 +50,6 @@ public func alloChannelComposes(_ channel: AlloChannel, administers: Bool = true
   administers && channel.viewer.admin && channel.state == "live"
 }
 
-/// Whether a conversation still has to take its thread to `focus` (a link's message or post): there is one, and it was not reached.
-public func alloScrollsTo(_ focus: String, reached: String) -> Bool {
-  !focus.isEmpty && focus != reached
-}
-
 /// A channel's address on the web (its page at allo.you), and a post's.
 public func alloChannelAddress(_ channel: AlloChannel, postId: String = "") -> String {
   let base = channel.url ?? "\(ALLO_CHANNELS_WEB_URL)/\(percentEncoded(channel.handle))"
@@ -84,10 +79,6 @@ struct AlloChannelConversation: View {
   @State private var sheet: String = ""
   /// The post an admin is rewriting in the composer.
   @State private var editing: AlloChannelPost? = none
-  /// Takes the screen's list to a row (Bloom's `\.scrollTo`): the post a link or a notification opened the channel at.
-  @Environment(\.scrollTo) private var scrollTo
-  /// The post the list was taken to; once there, rows arriving later do not pull the reader back.
-  @State private var reached: String = ""
 
   func toolbar(_ found: AlloChannel?) -> View {
     guard let channel = found else {
@@ -150,6 +141,7 @@ struct AlloChannelConversation: View {
     let shown = posts(channel)
     let lines = alloThreadLinesOf(alloChannelStamps(shown, channelId: channel.id), me: channel.viewer.admin ? channel.id : "")
     return AlloConversationFrame(
+      room: channel.id,
       toolbar: toolbar(channel),
       bar: AlloChannelBar(
         channels: channels,
@@ -159,24 +151,23 @@ struct AlloChannelConversation: View {
         onSignIn: onSignIn,
         onInfo: { sheet = "info" },
       ),
-      thread: {
-        AlloThread(
-          lines: lines,
-          row: { line in
-            AlloChannelThreadRow(
-              channels: channels,
-              channel: channel,
-              line: line,
-              posts: shown,
-              focus: focus,
-              onSignIn: onSignIn,
-              onEdit: { post in editing = post },
-            )
-          },
-          header: { notice(channel) },
-          history: history(channel),
+      lines: lines,
+      row: { line in
+        AlloChannelThreadRow(
+          channels: channels,
+          channel: channel,
+          line: line,
+          posts: shown,
+          onSignIn: onSignIn,
+          onEdit: { post in editing = post },
         )
       },
+      header: { notice(channel) },
+      history: history(channel),
+      focus: focus,
+      onRead: channel.viewer.following || (channel.isPrivate && channel.viewer.admin) ? {
+        Task { await channels.markRead(channel) }
+      } : none,
     )
   }
 
@@ -234,20 +225,12 @@ struct AlloChannelConversation: View {
     .task(id: "\(found?.id ?? "")|\(found?.viewer.following ?? false)") {
       if let channel = channels.channel(handle) { await channels.loadFeed(channel) }
     }
-    // The channel open in front: its posts are read in the reader's chats, again as new ones arrive.
-    .task(id: "\(found?.id ?? "")|\(found?.viewer.following ?? false)|\(found.map { channels.posts($0).count } ?? 0)") {
-      if let channel = channels.channel(handle) { await channels.markRead(channel) }
-    }
     // A link or a notification opened the channel at one post: it is read on its own when the feed's first page does not hold it.
     .task(id: "\(found?.id ?? "")|\(focus)") {
       if focus.isEmpty { return }
       if let channel = channels.channel(handle), channels.post(channel, focus) == none {
         let _ = await channels.openPost(channel, focus)
       }
-    }
-    // …and the thread is taken to it once its row is there (asked again as the rows arrive; once reached, never again).
-    .task(id: "\(focus)|\(found.map { posts($0).count } ?? 0)") {
-      if alloScrollsTo(focus, reached: reached) && scrollTo(focus) { reached = focus }
     }
   }
 }
@@ -258,7 +241,6 @@ struct AlloChannelThreadRow: View {
   let channel: AlloChannel
   let line: AlloThreadLine
   let posts: [AlloChannelPost]
-  let focus: String
   let onSignIn: () -> Void
   let onEdit: (AlloChannelPost) -> Void
 
@@ -266,7 +248,7 @@ struct AlloChannelThreadRow: View {
     if line.index < 0 {
       ChatTranscript(label: line.day)
     } else if let post = posts.first(where: { $0.id == line.id }) {
-      AlloChannelPostRow(channels: channels, channel: channel, post: post, line: line, highlighted: post.id == focus, onSignIn: onSignIn, onEdit: onEdit)
+      AlloChannelPostRow(channels: channels, channel: channel, post: post, line: line, onSignIn: onSignIn, onEdit: onEdit)
     }
   }
 }
@@ -279,7 +261,6 @@ struct AlloChannelPostRow: View {
   let channel: AlloChannel
   let post: AlloChannelPost
   let line: AlloThreadLine
-  let highlighted: Bool
   let onSignIn: () -> Void
   let onEdit: (AlloChannelPost) -> Void
 
@@ -317,7 +298,6 @@ struct AlloChannelPostRow: View {
           ThreadBubble(
             mine: mine,
             continues: line.continues,
-            highlighted: highlighted,
             reactions: alloChannelReactionPills(post),
             content: { AlloChannelPostWords(post: post) },
             onPressBubble: { if !photos().isEmpty { viewing = true } },

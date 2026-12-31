@@ -51,6 +51,20 @@ func languageClient(_ base: String, _ language: String) -> HTTPClient {
   return language.isEmpty ? client : client.adding(header: "Accept-Language", value: language)
 }
 
+/// Session lookups can suspend while Oxy refreshes a credential. Never
+/// hand a late result to a host created for a different account. Public
+/// channels use an empty owner and must remain public after a sign-in.
+@MainActor
+public func alloAccountValue(
+  _ owner: String,
+  current: () -> String?,
+  read: () async -> String?,
+) async -> String? {
+  guard !owner.isEmpty, current() == owner else { return none }
+  let value = await read()
+  return current() == owner ? value : none
+}
+
 @Observable
 @MainActor
 public final class Session {
@@ -115,14 +129,13 @@ public final class Session {
   /// Signs the account out of this device. The screen changes once it has ended.
   public func signOut() async { await account.signOut() }
 
-  /// The `Authorization` value a request carries now, none signed out.
-  public func authorization() async -> String? {
-    await account.authorization()
+  /// A credential only while this host's owner remains in front.
+  public func authorization(for owner: String) async -> String? {
+    await alloAccountValue(owner, current: { accountId }, read: { await account.authorization() })
   }
 
-  /// This app's Oxy app assertion (`X-Oxy-App-Assertion`), none when it cannot prove itself.
-  public func appAssertion() async -> String? {
-    await account.appAssertion()?.assertion
+  public func appAssertion(for owner: String) async -> String? {
+    await alloAccountValue(owner, current: { accountId }, read: { await account.appAssertion()?.assertion })
   }
 
   /// Allo's API as the person: the session's bearer on every request, one refresh after a 401.

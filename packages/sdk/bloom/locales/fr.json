@@ -19,7 +19,18 @@
       "emptyHint": "Les messages que vous envoyez et recevez s'affichent ici, chiffrés de bout en bout.",
       "title": "Chat",
       "new": "Nouveau message",
-      "channel": "Chaîne"
+      "channel": "Chaîne",
+      "archive": "Archiver",
+      "archived": "Archivées",
+      "choose": "Choisissez une discussion pour commencer",
+      "noMatches": "Aucune discussion correspondante",
+      "pin": "Épingler",
+      "search": "Rechercher une discussion",
+      "select": "Sélectionner",
+      "unarchive": "Désarchiver",
+      "undo": "Annuler",
+      "unpin": "Désépingler",
+      "unread": "Non lues"
     },
     "chats": {
       "unavailable": "Les discussions ne sont pas encore disponibles",
@@ -143,7 +154,12 @@
       "waitingHint": "Sera envoyé à l'ouverture de Mention ou d'Allo",
       "today": "Aujourd'hui",
       "yesterday": "Hier",
-      "newMessages": "Nouveaux messages"
+      "newMessages": "Nouveaux messages",
+      "latest": "Dernier message",
+      "next": "Résultat suivant",
+      "previous": "Résultat précédent",
+      "reply": "Répondre",
+      "search": "Rechercher des messages"
     },
     "attachment": {
       "photo": "Photo",
@@ -157,7 +173,13 @@
       "notOpened": "Impossible d'ouvrir cette pièce jointe",
       "add": "Joindre une photo, une vidéo ou un fichier",
       "tooLarge": "Ce fichier dépasse 100 Mo.",
-      "notSent": "Impossible d'envoyer la pièce jointe. Réessayez."
+      "notSent": "Impossible d'envoyer la pièce jointe. Réessayez.",
+      "camera": "Appareil photo",
+      "caption": "Ajouter une légende",
+      "files": "Fichiers",
+      "limit": "Vous pouvez joindre jusqu’à 10 fichiers à la fois.",
+      "photos": "Photos et vidéos",
+      "remove": "Retirer {name}"
     },
     "requests": {
       "title": "Demandes",
@@ -185,6 +207,46 @@
       "nobodyHint": "Personne ne peut commencer un nouveau chat avec vous. Vos chats restent.",
       "loadFailed": "Impossible de charger vos réglages de chat",
       "saveFailed": "Impossible de modifier vos réglages de chat. Réessayez."
+    },
+    "group": {
+      "add": "Ajouter",
+      "addFailed": "Impossible de les ajouter. Réessayez.",
+      "addMembers": "Ajouter des membres",
+      "admin": "Admin",
+      "count": "{count} membres",
+      "create": "Créer un groupe",
+      "createFailed": "Impossible de créer le groupe. Réessayez.",
+      "failed": "Impossible de terminer l’action. Réessayez.",
+      "info": "Infos du groupe",
+      "leave": "Quitter le groupe",
+      "leaveMessage": "Vous ne recevrez plus ses messages et le groupe disparaîtra de vos discussions.",
+      "leaveTitle": "Quitter le groupe ?",
+      "members": "Membres",
+      "name": "Nom du groupe",
+      "namePlaceholder": "Nom facultatif",
+      "new": "Nouveau groupe",
+      "nobody": "Rechercher des personnes à ajouter",
+      "pick": "Choisir {name}",
+      "remove": "Retirer",
+      "removeMessage": "Ses appareils quitteront le groupe et ne recevront plus les nouveaux messages.",
+      "removePicked": "Retirer {name}",
+      "removeTitle": "Retirer {name} ?",
+      "saveName": "Enregistrer le nom",
+      "selected": "Sélection : {count}",
+      "untitled": "Groupe"
+    },
+    "voice": {
+      "discard": "Supprimer l’audio",
+      "error": "Échec de l’enregistrement. Vérifiez l’accès au micro et réessayez.",
+      "opening": "Ouverture du micro…",
+      "pause": "Mettre en pause",
+      "play": "Lire l’audio",
+      "preparing": "Préparation de l’audio…",
+      "preview": "Écouter avant l’envoi",
+      "record": "Enregistrer un message vocal",
+      "send": "Envoyer le message vocal",
+      "stop": "Arrêter l’enregistrement",
+      "unplayable": "Lecture impossible. Enregistrez le fichier pour l’ouvrir dans une autre application."
     }
   }
 }

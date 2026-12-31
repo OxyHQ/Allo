@@ -1,36 +1,25 @@
-// Allo's chats as complete screens, the same in every app that shows them (Mention now, Allo's own Bloom app later; ADR 0003,
-// 5.1): the recent chats (`AlloInboxScreen`) and one conversation (`AlloConversationView`: a chat, or in its channel mode a channel,
-// whose posts are its messages, ADR 0004 §6; `AlloConversationScreen` is its chat mode), each with its Bloom TopToolbar,
-// its states (the skeleton while the device starts, the empty chats, "not available yet" with Try again). Nothing about devices is
-// said here: signing in just works, and the person's devices are a list in the host's settings (`AlloDevicesList`). They sit over the host's `AlloChat` (the device; every key stays in
-// Allo's engine) and know no route: the host hands in its navigation as callbacks (open a conversation, a person) and its
-// session as `AlloPeople`, and its theme reaches them as it reaches any view. Bloom's pieces only: `ListItem` rows with an
-// `Avatar` and a `Badge`; the conversation is BloomUI's (`Conversation`, the one Gemies' chats draw: its list, bubbles, day labels,
-// long-press menu, messaging bar and toolbar), fed Allo's messages; `EmptyState`, the skeleton, `Button`, `Search`, `BottomSheet`.
-// Nothing paints a background of its own.
-//
-// Three layers, each usable alone: the engine (`AlloEngine`, no UI) under `AlloChat` (the device's logic, `state/allo-chat`)
-// under these screens. The views that draw are fed plain values (`AlloInboxRow`, the messages), so a screen is its state's
-// picture and its tests read the state.
+// Allo and Mention share these screens. The host supplies navigation, its
+// signed-in AlloChat device, people, and optional channels. AlloInboxScreen
+// can pair the list with a routed reader on wide screens. AlloConversationView
+// also works as a standalone chat or channel (ADRs 0003 and 0004).
+// Bloom owns the toolbar, panel placement, bubbles, swipe actions and theme.
 
-import AlloChannels
 import AlloChannelScreens
+import AlloChannels
 import AlloChat
 import AlloLinks
 import AlloShare
+import AppShell
 import Conversation
 import FileUpload
 import SettingsDialog
-
-/// The width a photo is fitted into in a bubble (Bloom's `ImageMessage`): a video's player and a photo's placeholder take it too.
-let ALLO_MEDIA_WIDTH: Double = 260.0
 
 /// The people of the chats (their names and pictures), read from Oxy once each (`GET /users/:id`) and kept.
 @Observable
 @MainActor
 public final class AlloInboxPeople {
   public private(set) var known: [String: AlloRecipient] = [:]
-  @ObservationIgnored var asked: [String] = []
+  @ObservationIgnored private var asked = Set<String>()
 
   public init() {}
 
@@ -38,32 +27,31 @@ public final class AlloInboxPeople {
   /// saying the id until then; one Oxy answers with nobody is not asked again.
   public func load(_ host: AlloPeople, _ ids: [String]) async {
     for id in ids {
-      if self.asked.contains(id) {
-        continue
-      }
-      self.asked.append(id)
+      if self.asked.contains(id) { continue }
+      self.asked.insert(id)
       do {
-        let body = try await host.fetch(AlloPeopleRequest(path: "/users/\(percentEncoded(id))", query: [:]))
-        if let found = body.flatMap({ alloRecipient($0["data"] ?? $0) }) {
-          self.known[id] = found
-        }
-      } catch {
-        self.asked = self.asked.filter { $0 != id }
-      }
+        let body = try await host.fetch(
+          AlloPeopleRequest(path: "/users/\(percentEncoded(id))", query: [:]),
+        )
+        if let found = body.flatMap({ alloRecipient($0["data"] ?? $0) }) { self.known[id] = found }
+      } catch { self.asked.remove(id) }
     }
   }
 
-  /// What a row calls the person: their name, else their id.
-  public func name(_ id: String) -> String {
-    self.known[id]?.name ?? id
+  /// The person was already returned by the authenticated directory.
+  /// Reuse that result when opening their first chat from the picker.
+  func remember(_ person: AlloRecipient) {
+    asked.insert(person.id)
+    known[person.id] = person
   }
+
+  /// What a row calls the person: their name, else their id.
+  public func name(_ id: String) -> String { self.known[id]?.name ?? id }
 }
 
 /// The last line of a conversation as its row shows it ("You: …" for the reader's own).
 public func alloLastLine(_ messages: [AlloMessage], me: String) -> String {
-  guard let last = messages.last else {
-    return ""
-  }
+  guard let last = messages.last else { return "" }
   let line = alloMessageLine(last)
   if last.sender == me {
     return String(localized: "allo.inbox.you", defaultValue: "You") + ": " + line
@@ -73,9 +61,7 @@ public func alloLastLine(_ messages: [AlloMessage], me: String) -> String {
 
 /// A message as one line: its text, or what its attachment is (and its caption).
 public func alloMessageLine(_ message: AlloMessage) -> String {
-  guard let attachment = message.attachment else {
-    return message.text
-  }
+  guard let attachment = message.attachment else { return message.text }
   let what = alloAttachmentWord(attachment.kind)
   return message.text.isEmpty ? what : what + " · " + message.text
 }
@@ -96,9 +82,7 @@ public func alloDuration(_ seconds: Double) -> String {
 
 /// An attachment's width over height, 1 when unknown.
 func alloAttachmentRatio(_ attachment: AlloAttachment) -> Double {
-  if attachment.width <= 0 || attachment.height <= 0 {
-    return 1.0
-  }
+  if attachment.width <= 0 || attachment.height <= 0 { return 1.0 }
   return Double(attachment.width) / Double(attachment.height)
 }
 
@@ -131,24 +115,58 @@ public struct AlloThreadStamp: Equatable {
 }
 
 /// A chat's thread lines (`alloThreadStamps`).
-public func alloThreadLines(_ messages: [AlloMessage], me: String, today: String, yesterday: String, now: Date = Date.now) -> [AlloThreadLine] {
-  alloThreadStamps(messages.map { AlloThreadStamp(id: $0.id, sender: $0.sender, at: $0.at) }, me: me, today: today, yesterday: yesterday, now: now)
+public func alloThreadLines(
+  _ messages: [AlloMessage],
+  me: String,
+  today: String,
+  yesterday: String,
+  now: Date = Date.now,
+) -> [AlloThreadLine] {
+  alloThreadStamps(
+    messages.map { AlloThreadStamp(id: $0.id, sender: $0.sender, at: $0.at) },
+    me: me,
+    today: today,
+    yesterday: yesterday,
+    now: now,
+  )
 }
 
 /// The thread's lines: a label where a day starts or an hour of silence passed (the day and the time, as Gemies' bubble threads date
 /// theirs), then each message, one bubble each, continuing its sender's run (theirs, a few minutes apart at most) unless a label stands
 /// between them. A chat's messages and a channel's posts are drawn by the same lines.
-public func alloThreadStamps(_ messages: [AlloThreadStamp], me: String, today: String, yesterday: String, now: Date = Date.now) -> [AlloThreadLine] {
+public func alloThreadStamps(
+  _ messages: [AlloThreadStamp],
+  me: String,
+  today: String,
+  yesterday: String,
+  now: Date = Date.now,
+) -> [AlloThreadLine] {
   var dated: [DatedThreadMessage] = []
   for message in messages {
-    dated.append(DatedThreadMessage(id: message.id, createdAt: Date(millisecondsSince1970: message.at).iso8601))
+    dated
+    .append(
+      DatedThreadMessage(
+        id: message.id,
+        createdAt: Date(millisecondsSince1970: message.at).iso8601,
+      ),
+    )
   }
   var days: [String: String] = [:]
   let _ = visitDateBreaks(
     dated,
     true,
     after: none,
-    { id, date in days[id] = threadDayLabel(date, now: now, locale: "", today: today, yesterday: yesterday, showTime: true) },
+    {
+      id, date in
+      days[id] = threadDayLabel(
+        date,
+        now: now,
+        locale: "",
+        today: today,
+        yesterday: yesterday,
+        showTime: true,
+      )
+    },
   )
   var lines: [AlloThreadLine] = []
   var previous: ThreadSpeaker? = none
@@ -158,13 +176,36 @@ public func alloThreadStamps(_ messages: [AlloThreadStamp], me: String, today: S
     if let label = day {
       lines.append(AlloThreadLine(id: "day-\(message.id)", day: label, index: -1, continues: false))
     }
-    let speaker = ThreadSpeaker(role: message.sender == me ? "user" : "assistant", authorId: message.sender, hasWork: false, hasText: true, at: message.at / 1000.0)
+    let speaker = ThreadSpeaker(
+      role: message.sender == me ? "user" : "assistant",
+      authorId: message.sender,
+      hasWork: false,
+      hasText: true,
+      at: message.at / 1000.0,
+    )
     let continues = day == none && continuesAuthor(previous, speaker)
     // The line above ends its run unless this one continues it.
     if continues, let last = lines.last {
-      lines[lines.count - 1] = AlloThreadLine(id: last.id, day: last.day, index: last.index, continues: last.continues, endsRun: false, afterSeparator: last.afterSeparator)
+      lines[lines.count - 1] = AlloThreadLine(
+        id: last.id,
+        day: last.day,
+        index: last.index,
+        continues: last.continues,
+        endsRun: false,
+        afterSeparator: last.afterSeparator,
+      )
     }
-    lines.append(AlloThreadLine(id: message.id, day: "", index: index, continues: continues, endsRun: true, afterSeparator: day != none))
+    lines
+    .append(
+      AlloThreadLine(
+        id: message.id,
+        day: "",
+        index: index,
+        continues: continues,
+        endsRun: true,
+        afterSeparator: day != none,
+      ),
+    )
     previous = speaker
     index += 1
   }
@@ -211,8 +252,12 @@ public func alloChannelLastLine(_ channel: AlloChannel) -> String {
   guard let post = channel.lastPost else { return "" }
   let words = post.text.trimmed()
   if !words.isEmpty { return words.components(separatedBy: "\n").first ?? words }
-  if post.media == "image" { return String(localized: "allo.channels.photo", defaultValue: "Photo") }
-  if post.media == "video" { return String(localized: "allo.channels.video", defaultValue: "Video") }
+  if post.media == "image" {
+    return String(localized: "allo.channels.photo", defaultValue: "Photo")
+  }
+  if post.media == "video" {
+    return String(localized: "allo.channels.video", defaultValue: "Video")
+  }
   if post.media == "file" { return String(localized: "allo.channels.file", defaultValue: "File") }
   return ""
 }
@@ -220,7 +265,9 @@ public func alloChannelLastLine(_ channel: AlloChannel) -> String {
 /// The channels as rows of the chats: each by its name and picture, its newest post, when, how many posts are unread and whether
 /// it is muted.
 public func alloChannelInboxRows(_ list: [AlloChannel]) -> [AlloInboxRow] {
-  list.map { channel in
+  list
+  .map {
+    channel in
     AlloInboxRow(
       id: "channel-\(channel.id)",
       name: channel.title,
@@ -242,13 +289,31 @@ public func alloInboxMerged(_ chats: [AlloInboxRow], _ channels: [AlloInboxRow])
 /// The rows of `chat`'s chats (its message requests: `requests`), the latest first, named from `names` and pictured by the
 /// host.
 @MainActor
-func alloInboxRows(_ chat: AlloChat, _ names: AlloInboxPeople, _ people: AlloPeople, requests: Bool = false) -> [AlloInboxRow] {
-  (requests ? chat.requests : chat.inbox).map { conversation in
-    AlloInboxRow(
+func alloInboxRows(
+  _ chat: AlloChat,
+  _ names: AlloInboxPeople,
+  _ people: AlloPeople,
+  requests: Bool = false,
+) -> [AlloInboxRow] {
+  // A preview reads just the last item. Index once instead of filtering
+  // the entire history again for every conversation in the list.
+  var latest: [String: AlloMessage] = [:]
+  for message in chat.messages { latest[message.conversationId] = message }
+  return (requests ? chat.requests : chat.inbox).map { conversation in
+    let preview = latest[conversation.id].map { [$0] } ?? []
+    return AlloInboxRow(
       id: conversation.id,
-      name: conversation.group ? alloGroupTitle(conversation, names: names, me: chat.accountId) : names.name(conversation.peer),
+      name: conversation.group ? alloGroupTitle(
+        conversation,
+        names: names,
+        me: chat.accountId,
+      ) : names.name(conversation.peer),
       picture: conversation.group ? "" : people.picture(names.known[conversation.peer]?.avatar),
-      lastLine: conversation.group ? alloGroupLastLine(chat.thread(conversation.id), me: chat.accountId, names: names) : alloLastLine(chat.thread(conversation.id), me: chat.accountId),
+      lastLine: conversation.group ? alloGroupLastLine(
+        preview,
+        me: chat.accountId,
+        names: names,
+      ) : alloLastLine(preview, me: chat.accountId),
       lastAt: conversation.lastAt,
       unread: conversation.unread,
     )
@@ -259,8 +324,12 @@ func alloInboxRows(_ chat: AlloChat, _ names: AlloInboxPeople, _ people: AlloPeo
 /// not go. None for a send that went or waits.
 public func alloSendFailure(_ outcome: AlloSendOutcome) -> String? {
   if outcome == AlloSendOutcome.sent || outcome == AlloSendOutcome.queued { return none }
-  if outcome == AlloSendOutcome.failed("not_accepted") || outcome == AlloSendOutcome.failed("forbidden") {
-    return String(localized: "allo.send.notAccepted", defaultValue: "They don't take chats from you.")
+  if outcome == AlloSendOutcome.failed("not_accepted") ||
+    outcome == AlloSendOutcome.failed("forbidden") {
+    return String(
+      localized: "allo.send.notAccepted",
+      defaultValue: "They don't take chats from you.",
+    )
   }
   return String(localized: "allo.send.notSent", defaultValue: "Couldn't send. Try again.")
 }
@@ -284,7 +353,8 @@ public struct AlloChatListener: View {
 
   public var body: some View {
     let listens = chat.map { alloChatListens($0.phase) } ?? false
-    EmptyView().task(id: "\(chat?.accountId ?? "")|\(listens)") {
+    EmptyView()
+    .task(id: "\(chat?.accountId ?? "")|\(listens)") {
       guard let device = chat, listens else { return }
       let stop = device.listen()
       defer { stop() }
@@ -298,8 +368,15 @@ struct AlloChatsUnavailable: View {
   let onRetry: () -> Void
 
   var body: some View {
-    EmptyState(String(localized: "allo.chats.unavailable", defaultValue: "Chats aren't available yet"))
-    .description(String(localized: "allo.chats.unavailableHint", defaultValue: "Allo couldn't start your chats here. Try again in a moment."))
+    EmptyState(
+      String(localized: "allo.chats.unavailable", defaultValue: "Chats aren't available yet"),
+    )
+    .description(
+      String(
+        localized: "allo.chats.unavailableHint",
+        defaultValue: "Allo couldn't start your chats here. Try again in a moment.",
+      ),
+    )
     .action(Button(String.common(.retry)).testID("allo-chats-retry").onPress { onRetry() })
   }
 }
@@ -311,7 +388,12 @@ struct AlloGetInvitation: View {
 
   var body: some View {
     ListItem(String(localized: "allo.get.title", defaultValue: "Get Allo"))
-    .supporting(String(localized: "allo.get.hint", defaultValue: "Your chats, calls and more, in Allo's own app."))
+    .supporting(
+      String(
+        localized: "allo.get.hint",
+        defaultValue: "Your chats, calls and more, in Allo's own app.",
+      ),
+    )
     .supportingLines(2)
     .trailing(Icon(.arrowRightUp).foreground(.muted))
     .testID("allo-get")
@@ -319,74 +401,9 @@ struct AlloGetInvitation: View {
   }
 }
 
-/// The recent chats as rows (the picture, the name, the last line, when, what is unread), the empty state with none.
-struct AlloInboxList: View {
-  let view: AlloChatsView
-  let rows: [AlloInboxRow]
-  let onOpen: (String) -> Void
-  let onRetry: () -> Void
-  /// A channel's row was chosen (its handle).
-  var onOpenChannel: (String) -> Void = { _ in }
-
-  /// The rows, chats and channels alike; a channel's carries the channel mark, and the muted mark when its notifications are off.
-  func list() -> View {
-    VStack(alignment: .leading, spacing: .none) {
-      for row in rows {
-        ListItem(row.name)
-        .supporting(row.lastLine)
-        .supportingLines(1)
-        .prefix(Avatar(row.picture, { name: row.name }))
-        .trailing(
-          VStack(alignment: .trailing, spacing: .xs) {
-            HStack(alignment: .center, spacing: .xxs) {
-              if !row.channel.isEmpty {
-                Icon(.megaphone).size(.xs).foreground(.muted).label(String(localized: "allo.inbox.channel", defaultValue: "Channel"))
-              }
-              if row.lastAt > 0.0 {
-                Text(Date(millisecondsSince1970: row.lastAt).formatted(.abbreviated)).font(.caption1).foreground(.muted)
-              }
-            }
-            HStack(alignment: .center, spacing: .xxs) {
-              if row.muted {
-                Icon(.notificationOff).size(.xs).foreground(.muted).label(String(localized: "allo.channels.muted", defaultValue: "Notifications off"))
-              }
-              if row.unread > 0 {
-                Badge(row.unread).max(99).tint(row.muted ? .neutral : .accent)
-              }
-            }
-          },
-        )
-        .label(row.name)
-        .testID(row.channel.isEmpty ? "allo-chat-\(row.id)" : "allo-channel-row-\(row.channel)")
-        .onPress { if row.channel.isEmpty { onOpen(row.id) } else { onOpenChannel(row.channel) } }
-        .id(row.id)
-      }
-    }
-    .frame(width: .full)
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: .sm) {
-      if view == AlloChatsView.loading && rows.isEmpty {
-        ListSkeleton()
-      } else if view == AlloChatsView.unavailable {
-        // The chats cannot be read on this device now; the channels still are.
-        AlloChatsUnavailable(onRetry: onRetry)
-        if !rows.isEmpty { list() }
-      } else if rows.isEmpty {
-        EmptyState(String(localized: "allo.inbox.empty", defaultValue: "No messages yet"))
-        .description(String(localized: "allo.inbox.emptyHint", defaultValue: "Messages you send and receive show up here, end-to-end encrypted."))
-        .style(.compact)
-      } else {
-        list()
-      }
-    }
-    .frame(width: .full)
-  }
-}
-
-/// The recent chats, a screen: the toolbar's title and its New message, the device notices, the chats, and (in an app that is
-/// not Allo, with Allo not installed) the invitation to get Allo.
+/// An app can supply its account's mailbox and a routed conversation. A
+/// compact window shows the active page only. The wider layout keeps search,
+/// selection and the conversation separately scrollable.
 public struct AlloInboxScreen: View {
   let chat: AlloChat
   /// The host's session: the people's names and pictures, and who New message can reach.
@@ -406,63 +423,75 @@ public struct AlloInboxScreen: View {
   /// The toolbar's title: what the host's own navigation calls its chats ("Chats" in Allo); "Chat" when it gives none.
   var title: String? = none
 
-  @State private var names = AlloInboxPeople()
-  @State private var composing: Bool = false
-  @State private var showingRequests: Bool = false
-
-  /// New message, at the toolbar's end.
-  func newButton(_ view: AlloChatsView) -> View {
-    Button(Icon(.chatNewLine))
-    .style(.plain)
-    .label(String(localized: "allo.inbox.new", defaultValue: "New message"))
-    .disabled(view != AlloChatsView.ready)
-    .testID("allo-inbox-new")
-    .onPress { composing = true }
-  }
-
-  /// The toolbar: Chat, the host's leading items when it gives them, and New message.
-  func toolbar(_ view: AlloChatsView) -> View {
-    let named = title ?? String(localized: "allo.inbox.title", defaultValue: "Chat")
-    if let lead = leading {
-      return TopToolbar(named)
-        .presentation(.floating)
-        .backLabel(String.common(.back))
-        .navigationBarBackButtonHidden(root)
-        .toolbarLeading(lead)
-        .toolbar(newButton(view))
-        .inPage()
-    }
-    return TopToolbar(named)
-      .presentation(.floating)
-      .backLabel(String.common(.back))
-      .navigationBarBackButtonHidden(root)
-      .toolbar(newButton(view))
-      .inPage()
-  }
+  public var mailbox: AlloMailbox? = none
+  public var selection: String = ""
+  public var reader: (() -> View)? = none
+  public var docked: Bool = false
+  @State private var local = AlloMailbox()
+  @State private var composing = false
+  @State private var showingRequests = false
 
   public var body: some View {
+    let state = mailbox ?? local
     let view = alloChatsView(chat.phase, holding: !chat.conversations.isEmpty)
-    let channelRows = channels.map { alloChannelInboxRows($0.inChats) } ?? []
-    ScrollView {
-      VStack(alignment: .leading, spacing: .sm) {
-        if view == AlloChatsView.ready && !chat.requests.isEmpty {
-          AlloRequestsEntry(count: chat.requests.count, onPress: { showingRequests = true })
-        }
-        AlloInboxList(
+    let split = mailbox != none && threadSplit()
+    let channelsHere = channels.map { alloChannelInboxRows($0.inChats) } ?? []
+    let chatsHere = view == AlloChatsView.ready ? alloInboxRows(chat, state.names, people) : []
+    ThreadPanels(
+      split: split,
+      reading: reader != none,
+      docked: docked,
+      hideList: reader != none && state.hideList,
+      list: {
+        AlloChatList(
+          chat: chat,
+          people: people,
+          channels: channels,
           view: view,
-          rows: alloInboxMerged(view == AlloChatsView.ready ? alloInboxRows(chat, names, people) : [], channelRows),
+          mailbox: state,
+          title: title ?? String(localized: "allo.inbox.title", defaultValue: "Chat"),
+          rows: alloInboxMerged(chatsHere, channelsHere),
+          leading: leading,
+          root: root,
+          selected: selection,
           onOpen: onOpen,
-          onRetry: { Task { let _ = await chat.start() } },
           onOpenChannel: onOpenChannel,
+          onRetry: { Task { let _ = await chat.start() } },
+          requests: chat.requests.count,
+          onRequests: { showingRequests = true },
+          invitation: invitation,
         )
-        if invitation && view != AlloChatsView.loading {
-          AlloGetInvitation()
+      },
+      detail: {
+        if let reader {
+          reader().environment(alloReadingList, mailbox)
+        } else {
+          VStack(alignment: .center, spacing: .sm) {
+            EmptyState(
+              String(
+                localized: "allo.inbox.choose",
+                defaultValue: "Choose a chat to start messaging",
+              ),
+            )
+            .icon(.chat3)
+            .action(
+              Button(String(localized: "allo.inbox.new", defaultValue: "New message"))
+                .disabled(view != AlloChatsView.ready)
+                .onPress { composing = true },
+            )
+          }
+          .justify(.center)
+          .frame(width: .full, height: .full)
         }
-      }
-      .frame(width: .full)
-    }
-    .frame(width: .full)
-    .topToolbar(toolbar(view))
+      },
+      listBottomToolbar: {
+        AlloChatListBar(
+          mailbox: state,
+          ready: view == AlloChatsView.ready,
+          compose: { composing = true },
+        )
+      },
+    )
     .sheet(
       composing,
       {
@@ -470,6 +499,7 @@ public struct AlloInboxScreen: View {
           AlloNewChat(
             chat: chat,
             people: people,
+            names: state.names,
             onOpen: { id in
               composing = false
               onOpen(id)
@@ -488,7 +518,7 @@ public struct AlloInboxScreen: View {
           AlloRequestsScreen(
             chat: chat,
             people: people,
-            names: names,
+            names: state.names,
             onOpen: { id in
               showingRequests = false
               onOpen(id)
@@ -500,25 +530,6 @@ public struct AlloInboxScreen: View {
       },
       { onDismiss: { showingRequests = false } },
     )
-    // The device: made (registered the first time, silently). Its socket is the host's, once for the session
-    // (`AlloChatListener`), not this screen's.
-    .task { let _ = await chat.start() }
-    // The people's names: read when the chats change, and each minute those Oxy could not answer are asked again.
-    .task(id: chat.conversations.count) {
-      while true {
-        await names.load(people, chat.conversations.flatMap { $0.group ? $0.members : [$0.peer] }.filter { !$0.isEmpty })
-        do { try await sleep(for: .seconds(60.0)) } catch { return }
-      }
-    }
-    // The channels' rows: read when the chats open, then again each minute while they are in front (a channel's posts reach the
-    // chats by this read, not by the device's socket).
-    .task(id: channels?.host.readerId ?? "") {
-      guard let held = channels else { return }
-      while true {
-        await held.loadFollowed()
-        do { try await sleep(for: .seconds(60.0)) } catch { return }
-      }
-    }
   }
 }
 
@@ -532,89 +543,191 @@ public func alloThreadLinesOf(_ stamps: [AlloThreadStamp], me: String) -> [AlloT
   )
 }
 
-/// A conversation's thread on BloomUI's conversation (`ConversationLines`, `ThreadBubble`): the reader's at the end, the others' at
-/// the start, a label where a day starts, the newest in view. The lines are a chat's messages or a channel's posts; `row` draws one.
-struct AlloThread: View {
-  let lines: [AlloThreadLine]
-  let row: (AlloThreadLine) -> View
-  /// Over the first line, in the list (the device notices): the list stays the screen's root and its scroll, which starts at the end.
-  var header: (() -> View)? = none
-  /// The earlier pages (a channel's older posts).
-  var history: ConversationHistory = ConversationHistory()
-
-  var body: some View {
-    ConversationLines(
-      ids: lines.map { $0.id },
-      line: { at in row(lines[at]) },
-      history: history,
-      newMessagesLabel: String(localized: "allo.thread.newMessages", defaultValue: "New messages"),
-      header: header,
-    )
-  }
+/// A chat, group or channel can stay at the same size while its newest
+/// message changes. A request becoming readable also starts a fresh read.
+public func alloReadCursor(room: String, latest: String, enabled: Bool) -> String {
+  enabled ? room + "|" + latest : ""
 }
 
-/// The one conversation screen's frame, a chat's and a channel's: the thread as the screen's root and its scroll, the toolbar over it
-/// and the bar under it (the messaging bar; a channel's composer for its admins, or its Follow and notifications for the others).
+/// Whether a conversation still has to take its thread to `focus` (a link's message or post): there is one, and it was not reached.
+public func alloScrollsTo(_ focus: String, reached: String) -> Bool {
+  !focus.isEmpty && focus != reached
+}
+
+/// The virtual list can reveal a message by id before it has mounted
+/// that row. Wait for the data, not a view, and never target a day label.
+public func alloLinkedMessage(
+  _ focus: String,
+  reached: String,
+  lines: [AlloThreadLine],
+) -> ConversationReveal? {
+  guard alloScrollsTo(focus, reached: reached), lines.contains(
+    where: { $0.index >= 0 && $0.id == focus },
+  ) else { return none }
+  return ConversationReveal(id: focus)
+}
+
+/// Allo owns message delivery and what the reader is allowed to send.
+/// Bloom owns the page, including the header, selection and virtual list.
 struct AlloConversationFrame: View {
+  let room: String
   let toolbar: View
   let bar: View
-  let thread: () -> View
+  let lines: [AlloThreadLine]
+  let row: (AlloThreadLine) -> View
+  var header: (() -> View)? = none
+  var history: ConversationHistory = ConversationHistory()
+  var reader: AlloReader? = none
+  var messages: [AlloMessage] = []
+  var me: String = ""
+  var focus: String = ""
+  var onRead: (() -> Void)? = none
+  @State private var link: ConversationReveal? = none
+  @State private var reached = ""
+  @Environment(\.alloReadingList) private var mailbox: AlloMailbox?
+
+  private func tools() -> View {
+    if let reader { return AlloReaderBar(reader: reader, messages: messages, composer: bar) }
+    return bar
+  }
 
   var body: some View {
-    thread()
-    .frame(width: .full)
-    .grow()
-    .topToolbar(toolbar)
-    .bottomToolbar(bar, { placement: "overlay", scrollEdge: "none", keyboard: "follow" })
+    let latest = lines.last?.id ?? ""
+    let pending = alloLinkedMessage(focus, reached: reached, lines: lines)
+    PanelTabs(
+      content: ConversationScreen(
+        room: room,
+        toolbar: toolbar,
+        ids: lines.map { $0.id },
+        line: { index in row(lines[index]) },
+        newMessagesLabel: String(
+          localized: "allo.thread.newMessages",
+          defaultValue: "New messages",
+        ),
+        latestLabel: String(localized: "allo.thread.latest", defaultValue: "Latest message"),
+        header: header,
+        history: history,
+        reveal: reader?.reveal ?? link,
+        selection: reader?.selected,
+        selectable: { messages.map { $0.id } },
+        cancel: reader?.searching == true || reader?.selected.ids.isEmpty == false ? {
+          reader?.dismissTools()
+        } : none,
+      ),
+      actions: { tools() },
+    )
+    .task(id: alloReadCursor(room: room, latest: latest, enabled: onRead != none)) { onRead?.() }
+    .task(id: pending?.id ?? "") {
+      if let pending {
+        link = pending
+        reached = pending.id
+      }
+    }
+    // A search result takes over. Closing search must not jump back to
+    // the notification or displace someone who has scrolled since.
+    .onChange(of: reader?.reveal) { _, result in if result != none { link = none } }
+    .onChange(of: messages.last?.id ?? "") {
+      _, _ in
+      if let reader, let message = messages.last, reader.received(message, me: me) {
+        mailbox?.onReceived()
+      }
+    }
   }
 }
 
-/// One line of the thread: a day's label, or a message.
+/// The SDK maps dates and sender runs to Bloom's conversation. A group keeps
+/// room for portraits while names and avatar URLs arrive from the directory.
 struct AlloThreadRow: View {
   let chat: AlloChat
   let line: AlloThreadLine
   let messages: [AlloMessage]
   let me: String
-  /// The message a link or a notification opened the conversation at: highlighted.
-  var focus: String = ""
-  /// A group's people: each member's name over the first message of their run (none: a 1:1 chat, no names).
+  let reader: AlloReader
   var authors: AlloInboxPeople? = none
+  var people: AlloPeople? = none
+  var onContact: ((AlloRecipient) -> Void)? = none
+  var replies: Bool = true
 
   var body: some View {
     if line.index < 0 {
-      ChatTranscript(label: line.day)
+      ChatTranscript(label: line.day, style: .plain).padding(.vertical, .sm)
     } else {
       let message = messages[line.index]
       let mine = message.sender == me
-      let author = !mine && !line.continues ? (authors?.name(message.sender) ?? "") : ""
-      AlloMessageRow(chat: chat, message: message, mine: mine, continues: line.continues, endsRun: line.endsRun, afterSeparator: line.afterSeparator, highlighted: !focus.isEmpty && message.id == focus, author: author)
+      let name = mine ? "" : (authors?.name(message.sender) ?? "")
+      let contact = authors?.known[message.sender]
+      AlloMessageRow(
+        chat: chat,
+        message: message,
+        reader: reader,
+        mine: mine,
+        replies: replies,
+        continues: line.continues,
+        endsRun: line.endsRun,
+        author: name,
+        picture: people?.picture(contact?.avatar) ?? "",
+        showContact: contact != none && onContact != none ? { onContact(contact) } : none,
+      )
     }
   }
 }
 
-/// A message: its bubble (the words, or the attachment with its caption) with the long press's menu (Copy), and under it where it
-/// is on its way: waiting for the person's first device, an attachment going out or coming in, one that could not be opened or is gone.
-/// An attachment (ADR 0005) is drawn in its bubble: a photo (the thumbnail, else the BlurHash, until it is opened on its own; pressed, the
-/// viewer), a video's still with Play (pressed, it is opened and plays in place), a file as its name and size (pressed, it is opened and
-/// saved). One whose Oxy file is gone (its sender deleted it, or freed their storage) is no longer available: said plainly, not as an
-/// error, and nothing in it opens any more.
+/// Outgoing placeholders have no service file yet. An incoming photo may
+/// already be opening in the background when the reader taps it.
+public enum AlloAttachmentAction: Equatable {
+  case unavailable
+  case wait
+  case open
+  case ready
+}
+
+public func alloAttachmentAction(_ fileId: String, phase: String?) -> AlloAttachmentAction {
+  if fileId.isEmpty || phase == "gone" { return .unavailable }
+  if phase == "opening" { return .wait }
+  return phase == "opened" ? .ready : .open
+}
+
+/// Allo supplies the content and permissions, handles the attachment
+/// lifecycle and keeps all network operations outside the view in BloomUI.
 struct AlloMessageRow: View {
   let chat: AlloChat
   let message: AlloMessage
+  let reader: AlloReader
   let mine: Bool
+  let replies: Bool
   let continues: Bool
   let endsRun: Bool
-  let afterSeparator: Bool
-  /// The message a link opened the conversation at.
-  var highlighted: Bool = false
-  /// In a group, the sender's name over the first message of their run (empty: none).
-  var author: String = ""
+  let author: String
+  let picture: String
+  let showContact: (() -> Void)?
+  @State private var entering = reader.arrives(message, mine: mine)
+  @State private var viewing = false
+  @State private var waitingForPhoto = false
+  @State private var playing = false
 
-  @State private var viewing: Bool = false
-  @State private var playing: Bool = false
+  private func menuActions() -> [MessageMenuAction] {
+    conversationMessageActions(
+      ConversationMenuWords(
+        quick: "",
+        reply: String(localized: "allo.thread.reply", defaultValue: "Reply"),
+        copy: String.common(.copy),
+        select: String(localized: "allo.inbox.select", defaultValue: "Select"),
+      ),
+      reply: replies ? {
+        reader.closeSearch()
+        reader.selected.clear()
+        reader.draft.quote = quoteExcerpt(alloMessageLine(message))
+      } : none,
+      copy: { Task { await Pasteboard.general.setString(alloMessageLine(message)) } },
+      select: {
+        reader.closeSearch()
+        reader.selected.toggle(message.id)
+      },
+    )
+  }
 
   func open() {
-    guard let attachment = message.attachment else { return }
+    guard let attachment = message.attachment, !attachment.id.isEmpty else { return }
     Task {
       if attachment.kind == "file" {
         let _ = await chat.saveAttachment(message)
@@ -625,58 +738,97 @@ struct AlloMessageRow: View {
     }
   }
 
-  /// A press on the bubble: a photo opens in the viewer (opened first when it is not yet), anything else does nothing.
-  func press() {
-    guard let attachment = message.attachment, attachment.kind == "image" else { return }
-    let state = chat.attachmentState(message.id)
-    if state?.phase == "opened" { viewing = true } else if state?.phase != "gone" { open() }
+  /// Join the automatic photo download instead of launching a second
+  /// request. A tap during loading opens the viewer as soon as it finishes.
+  private func press(_ action: AlloAttachmentAction) {
+    switch action {
+    case .ready:
+      viewing = true
+    case .wait:
+      waitingForPhoto = true
+    case .open:
+      open()
+    case .unavailable:
+      break
+    }
+  }
+
+  private func attachment() -> some View {
+    Group {
+      if let file = message.attachment {
+        AlloAttachmentContent(
+          chat: chat,
+          message: message,
+          attachment: file,
+          playing: playing,
+          onOpen: { open() },
+        )
+      }
+    }
   }
 
   var body: some View {
     let state = chat.attachmentState(message.id)
     let preview = message.attachment.flatMap { alloAttachmentPreview($0) }
     let shown = (state?.phase == "opened" ? state?.url : none) ?? preview ?? ""
-    VStack(alignment: mine ? .trailing : .leading, spacing: .xxs) {
-      if !author.isEmpty {
-        // The name's line carries the run's top space (`conversationGap`); the bubble under it takes none.
-        Text(author)
-        .font(.caption1)
-        .foreground(.muted)
-        .padding(.horizontal, .lg)
-        .padding(.top, conversationGap(continues: false, afterSeparator: afterSeparator))
-      }
-      ConversationTurnMenu(
-        words: ConversationMenuWords(quick: "", reply: "", copy: String.common(.copy), select: ""),
-        content: {
-          ThreadBubble(
-            mine: mine,
-            continues: continues,
-            followsAuthor: !author.isEmpty,
-            highlighted: highlighted,
-            content: { AlloMessageWords(chat: chat, message: message, playing: playing, onOpen: { open() }) },
-            onPressBubble: { press() },
-            // Words alone (no attachment): one to three emoji are drawn large with no bubble (BloomUI's `JumboEmoji`).
-            words: message.attachment == none ? message.text : "",
-            endsRun: endsRun,
-            afterSeparator: afterSeparator,
-          )
-        },
-        onCopy: { Task { await Pasteboard.general.setString(alloMessageLine(message)) } },
-      )
-      if alloShowsStatus(chat, message) {
-        AlloMessageStatus(chat: chat, message: message, mine: mine, onRetry: { open() })
-        .padding(.horizontal, .lg)
-      }
-    }
-    .frame(width: .full)
+    let action = alloAttachmentAction(message.attachment?.id ?? "", phase: state?.phase)
+    let photo = message.attachment?.kind == "image"
+    let media = photo || message.attachment?.kind == "video"
+    let summary = alloMessageLine(message)
+    ConversationMessage(
+      key: message.id,
+      mine: mine,
+      continues: continues,
+      endsRun: endsRun,
+      entering: entering,
+      author: continues ? "" : author,
+      portrait: author.isEmpty ? none : {
+        Avatar(picture, { name: author }).size(CONVERSATION_AUTHOR_SIZE)
+      },
+      portraitLabel: author,
+      onPortrait: showContact,
+      text: message.text,
+      inlineContent: !media && message.attachment != none ? { attachment() } : none,
+      media: media ? { attachment() } : none,
+      footer: alloShowsStatus(chat, message) ? {
+        VStack(alignment: mine ? .trailing : .leading, spacing: .none) {
+          AlloMessageStatus(chat: chat, message: message, mine: mine, onRetry: { open() })
+        }
+        .frame(width: .full)
+      } : none,
+      allowJumbo: true,
+      label: summary,
+      menuLabel: author.isEmpty ? summary : author + " · " + summary,
+      actions: menuActions(),
+      selection: reader.selected,
+      menu: Binding(get: reader.menu, set: { key in reader.menu = key }),
+      onOpen: photo && action != .unavailable ? { press(action) } : none,
+    )
     .fullScreenCover(
       $viewing,
-      Gallery([GalleryMedia(uri: shown, previewUri: preview, alt: message.text.isEmpty ? none : message.text, aspectRatio: message.attachment.map { alloAttachmentRatio($0) } ?? 1.0)]),
+      Gallery(
+        [
+          GalleryMedia(
+            uri: shown,
+            previewUri: preview,
+            alt: message.text.isEmpty ? none : message.text,
+            aspectRatio: message.attachment.map { alloAttachmentRatio($0) } ?? 1.0,
+          ),
+        ],
+      ).mediaCorner(.xl),
     )
-    // A photo opens by itself once its bubble is on screen (its own, sent from here, is already opened when it was sent).
+    .onChange(of: action) {
+      _, next in
+      if waitingForPhoto && next != .wait {
+        waitingForPhoto = false
+        if next == .ready { viewing = true }
+      }
+    }
+    // Prefetch only published photos. The preview of a local upload does
+    // not yet correspond to an addressable file.
     .task(id: message.id) {
       if let attachment = message.attachment {
-        if attachment.kind == "image" && chat.sendingProgress(message.id) == none && state == none && !message.id.hasPrefix("sending:") {
+        if attachment.kind == "image" && !attachment.id.isEmpty && state == none {
           let _ = await chat.openAttachment(message)
         }
       }
@@ -684,26 +836,7 @@ struct AlloMessageRow: View {
   }
 }
 
-/// What a message's bubble holds: its words, or its attachment and the caption under it.
-struct AlloMessageWords: View {
-  let chat: AlloChat
-  let message: AlloMessage
-  let playing: Bool
-  let onOpen: () -> Void
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: .xs) {
-      if let attachment = message.attachment {
-        AlloAttachmentContent(chat: chat, message: message, attachment: attachment, playing: playing, onOpen: onOpen)
-      }
-      if !message.text.isEmpty {
-        Text(message.text).font(.body)
-      }
-    }
-  }
-}
-
-/// An attachment inside its bubble.
+/// Files live in the balloon. Photos and videos use the width and corner of the shared preview.
 struct AlloAttachmentContent: View {
   let chat: AlloChat
   let message: AlloMessage
@@ -714,36 +847,54 @@ struct AlloAttachmentContent: View {
   var body: some View {
     let state = chat.attachmentState(message.id)
     let local = state?.phase == "opened" ? state?.url : none
-    let gone = state?.phase == "gone"
+    let action = alloAttachmentAction(attachment.id, phase: state?.phase)
     let preview = alloAttachmentPreview(attachment)
     let ratio = alloAttachmentRatio(attachment)
     if attachment.kind == "image" {
       if let shown = local ?? preview {
-        ImageMessage(shown, ratio).label(alloAttachmentWord(attachment.kind))
+        ConversationPhoto(source: shown, ratio: ratio).label(alloAttachmentWord(attachment.kind))
       } else {
-        Skeleton("box").aspectRatio(ratio).frame(width: ALLO_MEDIA_WIDTH)
+        Skeleton("box").aspectRatio(ratio).frame(width: conversationPhotoWidth())
       }
     } else if attachment.kind == "video" {
       if playing, let address = local, let url = URL.parse(address) {
-        Video(url: url).aspectRatio(ratio).frame(width: ALLO_MEDIA_WIDTH)
+        Video(url: url).aspectRatio(ratio).frame(width: conversationPhotoWidth())
       } else {
         if let still = preview {
-          ImageMessage(still, ratio).label(alloAttachmentWord(attachment.kind))
+          ConversationPhoto(source: still, ratio: ratio).label(alloAttachmentWord(attachment.kind))
         }
-        Button(Icon(.play), Text(attachment.duration > 0.0 ? String(localized: "allo.attachment.playFor", args: ["duration": alloDuration(attachment.duration)], defaultValue: "Play video · {duration}") : String(localized: "allo.attachment.play", defaultValue: "Play video")))
+        Button(
+          Icon(.play),
+          Text(
+            attachment.duration > 0.0 ? String(
+              localized: "allo.attachment.playFor",
+              args: ["duration": alloDuration(attachment.duration)],
+              defaultValue: "Play video · {duration}",
+            ) : String(localized: "allo.attachment.play", defaultValue: "Play video"),
+          ),
+        )
         .style(.subtle)
         .size(.sm)
         .loading(state?.phase == "opening")
-        .disabled(gone)
+        .disabled(action == .unavailable || action == .wait)
         .onPress { onOpen() }
       }
     } else {
+      if attachment.mime.hasPrefix("audio/") {
+        AlloVoicePlayer(chat: chat, message: message, attachment: attachment)
+      }
       Button(Icon(.attachment), Text(attachment.name + " · " + formatFileSize(attachment.plain)))
       .style(.subtle)
       .size(.sm)
       .loading(state?.phase == "opening")
-      .label(String(localized: "allo.attachment.saveFile", args: ["name": attachment.name], defaultValue: "Save {name}"))
-      .disabled(gone)
+      .label(
+        String(
+          localized: "allo.attachment.saveFile",
+          args: ["name": attachment.name],
+          defaultValue: "Save {name}",
+        ),
+      )
+      .disabled(action == .unavailable || action == .wait)
       .onPress { onOpen() }
     }
   }
@@ -755,7 +906,10 @@ func alloShowsStatus(_ chat: AlloChat, _ message: AlloMessage) -> Bool {
   if message.pending { return true }
   guard let attachment = message.attachment else { return false }
   let phase = chat.attachmentState(message.id)?.phase ?? ""
-  return chat.sendingProgress(message.id) != none || (phase == "opening" && attachment.kind != "file") || phase == "gone" || phase == "failed"
+  return chat.sendingProgress(message.id) != none ||
+    (phase == "opening" && attachment.kind != "file") ||
+    phase == "gone" ||
+    phase == "failed"
 }
 
 /// Under a message: where it is on its way.
@@ -773,26 +927,47 @@ struct AlloMessageStatus: View {
         // Waiting for the person's first device (deferred delivery): it goes on its own once they join.
         HStack(spacing: .xxs) {
           Icon(.timeLine).size(.xs).foreground(.muted)
-          Text(String(localized: "allo.thread.waiting", defaultValue: "Waiting for them to join")).font(.caption2).foreground(.muted)
+          Text(String(localized: "allo.thread.waiting", defaultValue: "Waiting for them to join"))
+          .font(.caption2)
+          .foreground(.muted)
         }
-        .label(String(localized: "allo.thread.waitingHint", defaultValue: "Sends when they open Mention or Allo"))
+        .label(
+          String(
+            localized: "allo.thread.waitingHint",
+            defaultValue: "Sends when they open Mention or Allo",
+          ),
+        )
       }
       if let attachment = message.attachment {
         if let progress = outgoing {
           HStack(alignment: .center, spacing: .xs) {
-            Text(String(localized: "allo.attachment.sending", defaultValue: "Sending…")).font(.caption2).foreground(.muted)
-            ProgressBar(progress, 1.0).frame(width: ALLO_MEDIA_WIDTH)
+            Text(String(localized: "allo.attachment.sending", defaultValue: "Sending…"))
+            .font(.caption2)
+            .foreground(.muted)
+            ProgressBar(progress, 1.0).frame(width: conversationPhotoWidth())
           }
         } else if state?.phase == "opening" && attachment.kind != "file" {
-          ProgressBar(state?.progress ?? 0.0, 1.0).frame(width: ALLO_MEDIA_WIDTH)
+          ProgressBar(state?.progress ?? 0.0, 1.0).frame(width: conversationPhotoWidth())
         } else if state?.phase == "gone" {
           HStack(alignment: .center, spacing: .xxs) {
             Icon(.forbidLine).size(.xs).foreground(.muted).accessibilityHidden(true)
-            Text(String(localized: "allo.attachment.gone", defaultValue: "This attachment is no longer available")).font(.caption2).foreground(.muted)
+            Text(
+              String(
+                localized: "allo.attachment.gone",
+                defaultValue: "This attachment is no longer available",
+              ),
+            )
+            .font(.caption2)
+            .foreground(.muted)
           }
         } else if state?.phase == "failed" {
           HStack(alignment: .center, spacing: .xs) {
-            Text(String(localized: "allo.attachment.notOpened", defaultValue: "Couldn't open this attachment"))
+            Text(
+              String(
+                localized: "allo.attachment.notOpened",
+                defaultValue: "Couldn't open this attachment",
+              ),
+            )
             .font(.caption2)
             .foreground(.destructive)
             Button(String.common(.retry)).style(.plain).size(.sm).onPress { onRetry() }
@@ -800,125 +975,6 @@ struct AlloMessageStatus: View {
         }
       }
     }
-  }
-}
-
-/// The messaging bar: BloomUI's (`ConversationBar`, the one Gemies' chats draw) over Bloom's Composer, the "+" that attaches a photo,
-/// a video or a file where the device can, and a line saying so when a send failed.
-struct AlloMessageBar: View {
-  let chat: AlloChat
-  let conversationId: String
-  /// The other person: a conversation not made yet (a new one with them) starts with the first message.
-  var person: String = ""
-  /// Words a link brought (`/c/<id>?text=`): they wait in the field as a draft, once; nothing is sent until the reader sends it.
-  var initialDraft: String = ""
-
-  @State private var draft: String = ""
-  @State private var drafted: Bool = false
-  @State private var sending: Bool = false
-  /// Why the last message did not go (`alloSendFailure`), none when it went.
-  @State private var sendFailed: String? = none
-  @State private var picking: Bool = false
-  /// Why the last attachment did not go, empty when it went.
-  @State private var attachFailed: String = ""
-
-  /// The documents the host's picker handed over, sent one by one, each in its own message; the picker's copies released after.
-  func attach(_ documents: [PickedDocument]) {
-    picking = false
-    attachFailed = ""
-    Task {
-      for document in documents {
-        let outcome = await chat.sendAttachment(document, in: conversationId)
-        document.release()
-        if outcome == AlloSendOutcome.failed("too_large") {
-          attachFailed = String(localized: "allo.attachment.tooLarge", defaultValue: "That file is over 100 MB.")
-        } else if outcome != AlloSendOutcome.sent {
-          attachFailed = String(localized: "allo.attachment.notSent", defaultValue: "Couldn't send the attachment. Try again.")
-        }
-      }
-    }
-  }
-
-  func send() {
-    let text = draft.trimmed()
-    if text.isEmpty || sending { return }
-    sending = true
-    sendFailed = none
-    Task {
-      let held = chat.conversations.contains { $0.id == conversationId }
-      let outcome = held || person.isEmpty ? await chat.reply(text, in: conversationId) : await chat.send(text, to: person)
-      sending = false
-      let said = alloSendFailure(outcome)
-      sendFailed = said
-      if said == none { draft = "" }
-    }
-  }
-
-  /// Why the last send did not go: the person does not take chats from the reader, the message did not go, the attachment did not.
-  func notice() -> String? {
-    if let said = sendFailed { return said }
-    if !attachFailed.isEmpty { return attachFailed }
-    return none
-  }
-
-  /// The "+" before the field: the same round button as Gemies' (Bloom's Button, subtle and neutral); it opens the host's picker.
-  func addButton() -> some View {
-    Button(Icon(.add))
-    .shape(.circle)
-    .style(.subtle)
-    .tint(.neutral)
-    .label(String(localized: "allo.attachment.add", defaultValue: "Attach a photo, video or file"))
-    .onPress { picking = true }
-  }
-
-  /// The composer in its `chat` layout (the field's capsule, send in a circle of its own), with the "+" where attaching can be done.
-  func field() -> some View {
-    if chat.canAttach && !alloIsPending(conversationId) && chat.conversations.contains(where: { $0.id == conversationId }) {
-      Composer(
-        $draft,
-        {
-          layout: "chat",
-          placeholder: String(localized: "allo.send.message", defaultValue: "Write a message…"),
-          maxLines: 4,
-          busy: sending,
-          leading: addButton(),
-          onSubmit: { _ in send() },
-        },
-      )
-    } else {
-      Composer(
-        $draft,
-        {
-          layout: "chat",
-          placeholder: String(localized: "allo.send.message", defaultValue: "Write a message…"),
-          maxLines: 4,
-          busy: sending,
-          onSubmit: { _ in send() },
-        },
-      )
-    }
-  }
-
-  var body: some View {
-    ConversationBar(notice: notice(), noticeFails: true, composer: { field() })
-    .task(id: initialDraft) {
-      if !drafted {
-        drafted = true
-        if draft.isEmpty { draft = alloLinkDraft(initialDraft) }
-      }
-    }
-    .sheet(
-      picking && chat.canAttach,
-      {
-        BottomSheet {
-          if let picker = chat.attachmentPicker {
-            picker({ documents in attach(documents) }, { picking = false })
-          }
-        }
-        .label(String(localized: "allo.attachment.add", defaultValue: "Attach a photo, video or file"))
-      },
-      { onDismiss: { picking = false } },
-    )
   }
 }
 
@@ -948,15 +1004,26 @@ public struct AlloConversationView: View {
   var draft: String = ""
 
   public var body: some View {
-    content()
-  }
-
-  func content() -> View {
     switch mode {
-    case .chat(let chat, let people, let conversationId):
-      return AlloChatConversation(chat: chat, people: people, conversationId: conversationId, onProfile: onProfile, block: block, onClosed: onClosed, draft: draft, focus: focus)
-    case .channel(let channels, let handle):
-      return AlloChannelConversation(channels: channels, handle: handle, focus: focus, onSignIn: onSignIn, onDeleted: onDeleted)
+    case let .chat(chat, people, conversationId):
+      AlloChatConversation(
+        chat: chat,
+        people: people,
+        conversationId: conversationId,
+        onProfile: onProfile,
+        block: block,
+        onClosed: onClosed,
+        draft: draft,
+        focus: focus,
+      )
+    case let .channel(channels, handle):
+      AlloChannelConversation(
+        channels: channels,
+        handle: handle,
+        focus: focus,
+        onSignIn: onSignIn,
+        onDeleted: onDeleted,
+      )
     }
   }
 }
@@ -975,7 +1042,14 @@ public struct AlloConversationScreen: View {
   var focus: String = ""
 
   public var body: some View {
-    AlloConversationView(mode: AlloConversationMode.chat(chat, people, conversationId), onProfile: onProfile, block: block, onClosed: onClosed, draft: draft, focus: focus)
+    AlloConversationView(
+      mode: AlloConversationMode.chat(chat, people, conversationId),
+      onProfile: onProfile,
+      block: block,
+      onClosed: onClosed,
+      draft: draft,
+      focus: focus,
+    )
   }
 }
 
@@ -998,7 +1072,10 @@ struct AlloChatConversation: View {
   /// The message a link or a notification opened it at (its event id), none for the conversation's end.
   var focus: String = ""
 
-  @State private var names = AlloInboxPeople()
+  @State private var localNames = AlloInboxPeople()
+  @State private var contact: AlloRecipient? = none
+  @State private var localDraft = AlloDraft()
+  @Environment(\.alloReadingList) private var mailbox: AlloMailbox?
   /// The id read as a person (`names.load`), once the read answered.
   @State private var lookedUp: String = ""
 
@@ -1006,19 +1083,45 @@ struct AlloChatConversation: View {
     // A waiting conversation whose messages were delivered meanwhile is the person's conversation now.
     let held = chat.conversation(named: conversationId)
     let shown = held?.id ?? conversationId
+    let names = mailbox?.names ?? localNames
     // No conversation by that id: a person's account id starts one with them (`names` knows them once read).
-    let starting = held == none && names.known[conversationId] != none && conversationId != chat.accountId
+    let starting = held == none &&
+      names.known[conversationId] != none &&
+      conversationId != chat.accountId
     let person = held?.peer ?? (starting ? conversationId : none)
+    let editor = held == none && !starting ? localDraft : (mailbox?.editor(
+      in: chat,
+      conversation: shown,
+      peer: person,
+      starting: starting,
+    ) ??
+      localDraft)
     let view = alloChatsView(chat.phase, holding: person != none || held?.group == true)
-    let chrome = AlloConversationChrome(people: people, names: names, person: person, onProfile: onProfile)
+    let chrome = AlloConversationChrome(
+      people: people,
+      names: names,
+      person: person,
+      onProfile: onProfile ?? { person in contact = person },
+      mailbox: mailbox,
+    )
     if view == AlloChatsView.ready && held?.group == true {
-      AlloGroupConversation(chat: chat, people: people, names: names, conversationId: shown, onClosed: onClosed, draft: draft, focus: focus)
+      AlloGroupConversation(
+        chat: chat,
+        people: people,
+        names: names,
+        conversationId: shown,
+        editor: editor,
+        onClosed: onClosed,
+        draft: draft,
+        focus: focus,
+      )
     } else if view == AlloChatsView.ready && person != none {
       AlloConversationLive(
         chat: chat,
         people: people,
         names: names,
         conversationId: shown,
+        editor: editor,
         person: person,
         chrome: chrome,
         request: held?.request ?? false,
@@ -1027,10 +1130,20 @@ struct AlloChatConversation: View {
         draft: draft,
         focus: focus,
       )
+      .sheet(
+        contact != none,
+        {
+          BottomSheet { if let contact { AlloContactDetails(contact: contact, people: people) } }
+          .label(contact?.name ?? "")
+        },
+        { onDismiss: { contact = none } },
+      )
     } else {
       AlloConversationWaiting(
         chat: chat,
-        view: view == AlloChatsView.ready && held == none && lookedUp != conversationId ? AlloChatsView.loading : view,
+        view: view == AlloChatsView.ready &&
+          held == none &&
+          lookedUp != conversationId ? AlloChatsView.loading : view,
         chrome: chrome,
         lookUp: held == none ? conversationId : "",
         onLookedUp: { id in lookedUp = id },
@@ -1047,30 +1160,78 @@ struct AlloConversationChrome {
   let names: AlloInboxPeople
   let person: String?
   let onProfile: ((AlloRecipient) -> Void)?
+  let mailbox: AlloMailbox?
 }
 
-/// The toolbar: BloomUI's conversation toolbar (`conversationToolbar`, the one Gemies' chats draw), the other person's picture over
-/// their name in a capsule (a press opens them, when the host can), and the host's stack's Back.
+/// The shared profile action uses the host's profile page when provided.
 @MainActor
-func alloConversationToolbar(_ chrome: AlloConversationChrome) -> View {
+func alloConversationToolbar(_ chrome: AlloConversationChrome, reader: AlloReader? = none) -> View {
   let person = chrome.person
   let name = person.map { chrome.names.name($0) } ?? ""
   let picture = chrome.people.picture(person.flatMap { chrome.names.known[$0]?.avatar })
   let who = person.flatMap { chrome.names.known[$0] }
   let opens = chrome.onProfile != none && who != none
-  return alloConversationTitle(name, picture: person != none ? picture : none, pictured: person != none, opens: opens, onTitle: { if let found = who { chrome.onProfile?(found) } })
+  return alloConversationTitle(
+    name,
+    picture: person != none ? picture : none,
+    pictured: person != none,
+    opens: opens,
+    onTitle: { if let found = who { chrome.onProfile?.(found) } },
+    mailbox: chrome.mailbox,
+    reader: reader,
+  )
 }
 
-/// A conversation's toolbar, a chat's or a channel's: the picture over the name (and a channel's follower count under it), in the
-/// capsule that opens who or what it is when `opens`.
+/// A stacked portrait and name for a chat, with an optional subtitle for a channel.
 @MainActor
-func alloConversationTitle(_ name: String, subtitle: String? = none, picture: String?, pictured: Bool, opens: Bool, onTitle: () -> Void) -> View {
-  conversationToolbar(
+func alloConversationTitle(
+  _ name: String,
+  subtitle: String? = none,
+  picture: String?,
+  pictured: Bool,
+  opens: Bool,
+  onTitle: () -> Void,
+  mailbox: AlloMailbox? = none,
+  reader: AlloReader? = none,
+) -> View {
+  let chats = String(localized: "allo.inbox.title", defaultValue: "Chat")
+  let split = mailbox != none && threadSplit()
+  return conversationPageToolbar(
     name,
-    subtitle: subtitle,
-    visual: { Group { if pictured { Avatar(picture, { name: name }).frame(width: CONVERSATION_PORTRAIT, height: CONVERSATION_PORTRAIT) } } },
-    titleLabel: opens ? name : none,
+    portrait: {
+      size in
+      if pictured {
+        Avatar(picture, { name: name }).size(size).accessibilityHidden(true)
+      } else {
+        EmptyView()
+      }
+    },
+    titleLabel: name,
     onTitle: onTitle,
+    listLabel: chats,
+    opens: opens,
+    subtitle: subtitle,
+    onBack: reader?.searching == true || reader?.selected.ids.isEmpty == false ? {
+      reader?.dismissTools()
+    } : none,
+    toggleList: split ? { if let mailbox { mailbox.hideList = !mailbox.hideList } } : none,
+    actions: {
+      if let reader {
+        Button(
+          icon: .search,
+          label: String(localized: "allo.thread.search", defaultValue: "Search messages"),
+        )
+        .style(.glass)
+        .iconOnly()
+        .pressed(reader.searching)
+        .onPress {
+          reader.selected.clear()
+          if reader.searching { reader.closeSearch() } else { reader.searching = true }
+        }
+      } else {
+        EmptyView()
+      }
+    },
   )
 }
 
@@ -1092,8 +1253,15 @@ struct AlloConversationWaiting: View {
       } else if view == AlloChatsView.unavailable {
         AlloChatsUnavailable(onRetry: { Task { let _ = await chat.start() } })
       } else {
-        EmptyState(String(localized: "allo.conversation.missing", defaultValue: "This chat isn't here"))
-        .description(String(localized: "allo.conversation.missingHint", defaultValue: "It may have been removed, or it belongs to another account."))
+        EmptyState(
+          String(localized: "allo.conversation.missing", defaultValue: "This chat isn't here"),
+        )
+        .description(
+          String(
+            localized: "allo.conversation.missingHint",
+            defaultValue: "It may have been removed, or it belongs to another account.",
+          ),
+        )
       }
     }
     .frame(width: .full)
@@ -1101,9 +1269,7 @@ struct AlloConversationWaiting: View {
     .task { let _ = await chat.start() }
     .task(id: lookUp) {
       if lookUp.isEmpty { return }
-      if let host = people, let known = names {
-        await known.load(host, [lookUp])
-      }
+      if let host = people, let known = names { await known.load(host, [lookUp]) }
       onLookedUp(lookUp)
     }
   }
@@ -1115,6 +1281,7 @@ struct AlloConversationLive: View {
   let people: AlloPeople
   let names: AlloInboxPeople
   let conversationId: String
+  let editor: AlloDraft
   let person: String
   let chrome: AlloConversationChrome
   /// A message request to the reader: Accept, Delete and Block in place of the messaging bar.
@@ -1126,152 +1293,89 @@ struct AlloConversationLive: View {
   /// The message a link or a notification opened the conversation at (its event id): highlighted, and the thread taken to it.
   var focus: String = ""
 
-  /// Takes the screen's list to a row (Bloom's `\.scrollTo`).
-  @Environment(\.scrollTo) private var scrollTo
-  /// The message the list was taken to; once there, messages arriving later do not pull the reader back.
-  @State private var reached: String = ""
-
-  func bar() -> View {
-    if request {
-      return AlloRequestBar(chat: chat, conversationId: conversationId, person: person, name: names.name(person), block: block, onClosed: onClosed)
-    }
-    return AlloMessageBar(chat: chat, conversationId: conversationId, person: person, initialDraft: draft)
-  }
+  @State private var reader = AlloReader(draft: editor)
 
   var body: some View {
     // The thread is the screen's root and its scroll (it starts at the end, as a conversation does); the device notices stand over its first line.
     let messages = chat.thread(conversationId)
     let me = chat.accountId
     AlloConversationFrame(
-      toolbar: alloConversationToolbar(chrome),
-      bar: bar(),
-      thread: {
-        AlloThread(
-          lines: alloThreadLines(messages, me: me, today: String(localized: "allo.thread.today", defaultValue: "Today"), yesterday: String(localized: "allo.thread.yesterday", defaultValue: "Yesterday")),
-          row: { line in AlloThreadRow(chat: chat, line: line, messages: messages, me: me, focus: focus) },
+      room: person,
+      toolbar: alloConversationToolbar(chrome, reader: reader),
+      bar: Group {
+        if request {
+          AlloRequestBar(
+            chat: chat,
+            conversationId: conversationId,
+            person: person,
+            name: names.name(person),
+            block: block,
+            onClosed: onClosed,
+          )
+        } else {
+          AlloMessageBar(
+            chat: chat,
+            conversationId: conversationId,
+            editor: reader.draft,
+            person: person,
+            initialDraft: draft,
+            hidden: reader.composerHidden,
+          )
+        }
+      },
+      lines: alloThreadLines(
+        messages,
+        me: me,
+        today: String(localized: "allo.thread.today", defaultValue: "Today"),
+        yesterday: String(localized: "allo.thread.yesterday", defaultValue: "Yesterday"),
+      ),
+      row: {
+        line in
+        AlloThreadRow(
+          chat: chat,
+          line: line,
+          messages: messages,
+          me: me,
+          reader: reader,
+          replies: !request,
         )
       },
+      reader: reader,
+      messages: messages,
+      me: me,
+      focus: focus,
+      onRead: request ? none : { chat.markRead(conversationId) },
     )
     .task {
       // The opened attachments live while the conversation is in front, and go with it.
-      defer { chat.releaseAttachments() }
+      defer {
+        reader.draft.leave()
+        chat.releaseAttachments()
+      }
       let _ = await chat.start()
       await Task.cancellation
-    }
-    .task(id: "\(conversationId)|\(chat.thread(conversationId).count)") { if !request { chat.markRead(conversationId) } }
-    // A link or a notification opened it at one message: the thread is taken to it once its row is there (asked again as the
-    // messages arrive; once reached, never again).
-    .task(id: "\(focus)|\(chat.thread(conversationId).count)") {
-      if alloScrollsTo(focus, reached: reached) && scrollTo(focus) { reached = focus }
     }
     .task(id: person) { await names.load(people, [person]) }
   }
 }
 
-/// New message: the people the reader can write to (the ones written to lately, then the ones followed; Oxy's directory while
-/// searching). A person already in a conversation opens it; anyone else gets a first message here, and once it is sent their
-/// conversation opens.
+/// Picking someone opens the regular reader, including for a first message.
+/// A conversation starts on Send. Only its destination is chosen here.
 struct AlloNewChat: View {
   let chat: AlloChat
   let people: AlloPeople
+  let names: AlloInboxPeople
   let onOpen: (String) -> Void
 
   @State private var model = AlloSendModel(recents: AlloRecents.shared)
-  @State private var query: String = ""
-  @State private var person: AlloRecipient? = none
-  @State private var draft: String = ""
-  @State private var sending: Bool = false
-  @State private var outcome: AlloSendOutcome? = none
-  /// New group: the picker of several people (`AlloGroupPicker`) in place of the one person's.
-  @State private var grouping: Bool = false
-
-  func choose(_ chosen: AlloRecipient) {
-    if let held = chat.conversation(with: chosen.id) {
-      onOpen(held.id)
-      return
-    }
-    person = chosen
-    outcome = none
-  }
-
-  func send() {
-    guard let to = person else { return }
-    let text = draft.trimmed()
-    if text.isEmpty || sending { return }
-    sending = true
-    outcome = none
-    Task {
-      let answer = await chat.send(text, to: to.id)
-      sending = false
-      if answer == AlloSendOutcome.sent || answer == AlloSendOutcome.queued, let made = chat.conversation(with: to.id) {
-        draft = ""
-        onOpen(made.id)
-        return
-      }
-      outcome = answer
-    }
-  }
-
-  func notice() -> String? {
-    guard let said = outcome else { return none }
-    return alloSendFailure(said)
-  }
+  @State private var query = ""
+  @State private var grouping = false
 
   var body: some View {
-    // The one person's form, or New group's picker (its own search and toolbar).
     if grouping {
       AlloGroupPicker(chat: chat, people: people, onDone: { id in onOpen(id) })
     } else {
-      AlloNewChatForm(chat: chat, people: people, model: model, query: $query, person: person, draft: $draft, sending: sending, notice: notice(), onChoose: { row in choose(row) }, onCancel: { person = none }, onSend: { send() }, onGroup: { grouping = true })
-    }
-  }
-}
-
-/// New message's form for one person: whom (Search over the people, and New group), then the first message to them.
-struct AlloNewChatForm: View {
-  let chat: AlloChat
-  let people: AlloPeople
-  let model: AlloSendModel
-  @Binding var query: String
-  let person: AlloRecipient?
-  @Binding var draft: String
-  let sending: Bool
-  let notice: String?
-  let onChoose: (AlloRecipient) -> Void
-  let onCancel: () -> Void
-  let onSend: () -> Void
-  let onGroup: () -> Void
-
-  var body: some View {
-    single()
-    .task(id: people.readerId ?? "") { await model.load(people) }
-    .task(id: query) {
-      do { try await sleep(for: .milliseconds(300.0)) } catch { return }
-      await model.search(people, query)
-    }
-  }
-
-  func single() -> View {
-    VStack(alignment: .leading, spacing: .md) {
-      if let to = person {
-        ListItem(to.name)
-        .supporting(to.handle.isEmpty ? "" : "@\(to.handle)")
-        .prefix(Avatar(people.picture(to.avatar), { name: to.name }))
-        .trailing(Button(String.common(.cancel)).style(.plain).size(.compact).onPress { onCancel() })
-        if let said = notice {
-          Text(said).font(.caption1).foreground(.destructive)
-        }
-        Composer(
-          $draft,
-          {
-            layout: "chat",
-            placeholder: String(localized: "allo.send.message", defaultValue: "Write a message…"),
-            maxLines: 4,
-            busy: sending,
-            onSubmit: { _ in onSend() },
-          },
-        )
-      } else {
+      VStack(alignment: .leading, spacing: .md) {
         Search($query)
         .placeholder(String.common(.search))
         .label(String.common(.search))
@@ -1282,12 +1386,25 @@ struct AlloNewChatForm: View {
         ListItem(String(localized: "allo.group.new", defaultValue: "New group"))
         .prefix(Icon(.groupLine).foreground(.muted))
         .testID("allo-new-group")
-        .onPress { onGroup() }
-        AlloPeopleList(model: model, people: people, query: query, onChoose: { row in onChoose(row) })
+        .onPress { grouping = true }
+        AlloPeopleList(
+          model: model,
+          people: people,
+          query: query,
+          onChoose: { person in
+            names.remember(person)
+            onOpen(chat.conversation(with: person.id)?.id ?? person.id)
+          },
+        )
+      }
+      .frame(width: .full)
+      .topToolbar(TopToolbar(String(localized: "allo.inbox.new", defaultValue: "New message")))
+      .task(id: people.readerId ?? "") { await model.load(people) }
+      .task(id: query) {
+        do { try await sleep(for: .milliseconds(300.0)) } catch { return }
+        await model.search(people, query)
       }
     }
-    .frame(width: .full)
-    .topToolbar(TopToolbar(String(localized: "allo.inbox.new", defaultValue: "New message")))
   }
 }
 
@@ -1307,7 +1424,12 @@ struct AlloPeopleList: View {
       .style(.compact)
       .action(Button(String.common(.retry)).onPress { Task { await model.search(people, query) } })
     } else if shown.isEmpty {
-      EmptyState(model.searched.isEmpty ? String(localized: "allo.new.nobody", defaultValue: "Search for someone to write to") : String.common(.noResults))
+      EmptyState(
+        model.searched.isEmpty ? String(
+          localized: "allo.new.nobody",
+          defaultValue: "Search for someone to write to",
+        ) : String.common(.noResults),
+      )
       .style(.compact)
     } else {
       VStack(alignment: .leading, spacing: .none) {
@@ -1326,7 +1448,6 @@ struct AlloPeopleList: View {
   }
 }
 
-
 // MARK: Message requests
 
 /// The row at the top of the chats that opens the Requests: how many wait. Someone the reader does not follow lands there, with
@@ -1337,10 +1458,21 @@ struct AlloRequestsEntry: View {
 
   var body: some View {
     ListItem(String(localized: "allo.requests.title", defaultValue: "Requests"))
-    .supporting(String(localized: "allo.requests.entryHint", defaultValue: "Chats from people you don't follow"))
+    .supporting(
+      String(
+        localized: "allo.requests.entryHint",
+        defaultValue: "Chats from people you don't follow",
+      ),
+    )
     .prefix(Icon(.chatNewLine).foreground(.muted))
     .trailing(Badge("\(count)"))
-    .label(String(localized: "allo.requests.entryLabel", args: ["count": "\(count)"], defaultValue: "Requests, {count} waiting"))
+    .label(
+      String(
+        localized: "allo.requests.entryLabel",
+        args: ["count": "\(count)"],
+        defaultValue: "Requests, {count} waiting",
+      ),
+    )
     .testID("allo-requests")
     .onPress { onPress() }
   }
@@ -1414,9 +1546,7 @@ struct AlloRequestBar: View {
       let done = await action()
       busy = false
       failed = !done
-      if done && closes {
-        onClosed?()
-      }
+      if done && closes { onClosed?.() }
     }
   }
 
@@ -1424,22 +1554,30 @@ struct AlloRequestBar: View {
     Task {
       let sure = await confirm(
         title: String(localized: "allo.requests.deleteTitle", defaultValue: "Delete this request?"),
-        message: String(localized: "allo.requests.deleteMessage", defaultValue: "The chat goes, and nothing more from it reaches you."),
+        message: String(
+          localized: "allo.requests.deleteMessage",
+          defaultValue: "The chat goes, and nothing more from it reaches you.",
+        ),
         confirmLabel: String.common(.delete),
         cancelLabel: String.common(.cancel),
         destructive: true,
       )
-      if sure {
-        run({ await chat.deleteRequest(conversationId) }, closes: true)
-      }
+      if sure { run({ await chat.deleteRequest(conversationId) }, closes: true) }
     }
   }
 
   func blockPerson(_ host: (String) async -> Bool) {
     Task {
       let sure = await confirm(
-        title: String(localized: "allo.requests.blockTitle", args: ["name": name], defaultValue: "Block {name}?"),
-        message: String(localized: "allo.requests.blockMessage", defaultValue: "They can't chat with you, and this request goes."),
+        title: String(
+          localized: "allo.requests.blockTitle",
+          args: ["name": name],
+          defaultValue: "Block {name}?",
+        ),
+        message: String(
+          localized: "allo.requests.blockMessage",
+          defaultValue: "They can't chat with you, and this request goes.",
+        ),
         confirmLabel: String(localized: "allo.requests.block", defaultValue: "Block"),
         cancelLabel: String.common(.cancel),
         destructive: true,
@@ -1452,14 +1590,29 @@ struct AlloRequestBar: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: .sm) {
-      Text(String(localized: "allo.requests.wants", args: ["name": name], defaultValue: "{name} wants to chat with you"))
+      Text(
+        String(
+          localized: "allo.requests.wants",
+          args: ["name": name],
+          defaultValue: "{name} wants to chat with you",
+        ),
+      )
       .font(.body)
       .weight(.semibold)
-      Text(String(localized: "allo.requests.barHint", defaultValue: "They won't know you've seen this until you accept."))
+      Text(
+        String(
+          localized: "allo.requests.barHint",
+          defaultValue: "They won't know you've seen this until you accept.",
+        ),
+      )
       .font(.caption1)
       .foreground(.muted)
       if failed {
-        Text(String(localized: "allo.requests.failed", defaultValue: "Couldn't do that. Try again.")).font(.caption1).foreground(.destructive)
+        Text(
+          String(localized: "allo.requests.failed", defaultValue: "Couldn't do that. Try again."),
+        )
+        .font(.caption1)
+        .foreground(.destructive)
       }
       HStack(alignment: .center, spacing: .sm) {
         Button(String(localized: "allo.requests.accept", defaultValue: "Accept"))

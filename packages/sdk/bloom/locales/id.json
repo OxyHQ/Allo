@@ -19,7 +19,18 @@
       "emptyHint": "Pesan yang Anda kirim dan terima muncul di sini, terenkripsi end-to-end.",
       "title": "Chat",
       "new": "Pesan baru",
-      "channel": "Saluran"
+      "channel": "Saluran",
+      "archive": "Arsipkan",
+      "archived": "Diarsipkan",
+      "choose": "Pilih chat untuk mulai berkirim pesan",
+      "noMatches": "Tidak ada chat yang cocok",
+      "pin": "Sematkan",
+      "search": "Cari chat",
+      "select": "Pilih",
+      "unarchive": "Keluarkan dari arsip",
+      "undo": "Urungkan",
+      "unpin": "Lepas sematan",
+      "unread": "Belum dibaca"
     },
     "chats": {
       "unavailable": "Chat belum tersedia",
@@ -143,7 +154,12 @@
       "waitingHint": "Terkirim saat dia membuka Mention atau Allo",
       "today": "Hari ini",
       "yesterday": "Kemarin",
-      "newMessages": "Pesan baru"
+      "newMessages": "Pesan baru",
+      "latest": "Pesan terakhir",
+      "next": "Hasil berikutnya",
+      "previous": "Hasil sebelumnya",
+      "reply": "Balas",
+      "search": "Cari pesan"
     },
     "attachment": {
       "photo": "Foto",
@@ -157,7 +173,13 @@
       "notOpened": "Tidak dapat membuka lampiran ini",
       "add": "Lampirkan foto, video, atau file",
       "tooLarge": "File itu lebih dari 100 MB.",
-      "notSent": "Tidak dapat mengirim lampiran. Coba lagi."
+      "notSent": "Tidak dapat mengirim lampiran. Coba lagi.",
+      "camera": "Kamera",
+      "caption": "Tambahkan keterangan",
+      "files": "File",
+      "limit": "Lampirkan hingga 10 file sekaligus.",
+      "photos": "Foto dan video",
+      "remove": "Hapus {name}"
     },
     "requests": {
       "title": "Permintaan",
@@ -185,6 +207,46 @@
       "nobodyHint": "Tidak ada yang bisa memulai obrolan baru denganmu. Obrolanmu tetap ada.",
       "loadFailed": "Pengaturan obrolanmu tidak bisa dimuat",
       "saveFailed": "Pengaturan obrolanmu tidak bisa diubah. Coba lagi."
+    },
+    "group": {
+      "add": "Tambah",
+      "addFailed": "Tidak dapat menambahkan anggota. Coba lagi.",
+      "addMembers": "Tambah anggota",
+      "admin": "Admin",
+      "count": "{count} anggota",
+      "create": "Buat grup",
+      "createFailed": "Tidak dapat membuat grup. Coba lagi.",
+      "failed": "Tidak dapat menyelesaikan tindakan. Coba lagi.",
+      "info": "Info grup",
+      "leave": "Keluar dari grup",
+      "leaveMessage": "Kamu tidak akan menerima pesan lagi dan grup akan hilang dari daftar chat.",
+      "leaveTitle": "Keluar dari grup ini?",
+      "members": "Anggota",
+      "name": "Nama grup",
+      "namePlaceholder": "Nama (opsional)",
+      "new": "Grup baru",
+      "nobody": "Cari orang untuk ditambahkan",
+      "pick": "Pilih {name}",
+      "remove": "Keluarkan",
+      "removeMessage": "Perangkatnya akan keluar dari grup dan tidak akan menerima pesan baru.",
+      "removePicked": "Keluarkan {name}",
+      "removeTitle": "Keluarkan {name}?",
+      "saveName": "Simpan nama",
+      "selected": "{count} dipilih",
+      "untitled": "Grup"
+    },
+    "voice": {
+      "discard": "Buang audio",
+      "error": "Tidak dapat merekam. Periksa akses mikrofon dan coba lagi.",
+      "opening": "Membuka mikrofon…",
+      "pause": "Jeda audio",
+      "play": "Putar audio",
+      "preparing": "Menyiapkan audio…",
+      "preview": "Dengarkan sebelum mengirim",
+      "record": "Rekam pesan suara",
+      "send": "Kirim pesan suara",
+      "stop": "Hentikan rekaman",
+      "unplayable": "Audio tidak dapat diputar. Simpan file untuk membukanya di aplikasi lain."
     }
   }
 }

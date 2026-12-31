@@ -19,7 +19,18 @@
       "emptyHint": "Los mensajes que envías y recibes aparecen aquí, cifrados de extremo a extremo.",
       "title": "Chat",
       "new": "Mensaje nuevo",
-      "channel": "Canal"
+      "channel": "Canal",
+      "archive": "Archivar",
+      "archived": "Archivados",
+      "choose": "Elige un chat para empezar a escribir",
+      "noMatches": "No hay chats que coincidan",
+      "pin": "Fijar",
+      "search": "Buscar chats",
+      "select": "Seleccionar",
+      "unarchive": "Desarchivar",
+      "undo": "Deshacer",
+      "unpin": "Desfijar",
+      "unread": "Sin leer"
     },
     "channels": {
       "search": "Buscar canales",
@@ -143,7 +154,12 @@
       "waitingHint": "Se enviará cuando abra Mention o Allo",
       "today": "Hoy",
       "yesterday": "Ayer",
-      "newMessages": "Mensajes nuevos"
+      "newMessages": "Mensajes nuevos",
+      "latest": "Último mensaje",
+      "next": "Siguiente coincidencia",
+      "previous": "Coincidencia anterior",
+      "reply": "Responder",
+      "search": "Buscar mensajes"
     },
     "attachment": {
       "photo": "Foto",
@@ -157,7 +173,13 @@
       "notOpened": "No se pudo abrir este adjunto",
       "add": "Adjuntar una foto, un vídeo o un archivo",
       "tooLarge": "Ese archivo pasa de 100 MB.",
-      "notSent": "No se pudo enviar el adjunto. Inténtalo de nuevo."
+      "notSent": "No se pudo enviar el adjunto. Inténtalo de nuevo.",
+      "camera": "Cámara",
+      "caption": "Añade un comentario",
+      "files": "Archivos",
+      "limit": "Puedes adjuntar hasta 10 archivos a la vez.",
+      "photos": "Fotos y vídeos",
+      "remove": "Quitar {name}"
     },
     "requests": {
       "title": "Solicitudes",
@@ -185,6 +207,46 @@
       "nobodyHint": "Nadie puede empezar un chat nuevo contigo. Tus chats se mantienen.",
       "loadFailed": "No se pudieron cargar tus ajustes de chat",
       "saveFailed": "No se pudieron cambiar tus ajustes de chat. Inténtalo de nuevo."
+    },
+    "group": {
+      "add": "Añadir",
+      "addFailed": "No se ha podido añadir a estas personas. Inténtalo de nuevo.",
+      "addMembers": "Añadir miembros",
+      "admin": "Administrador",
+      "count": "{count} miembros",
+      "create": "Crear grupo",
+      "createFailed": "No se ha podido crear el grupo. Inténtalo de nuevo.",
+      "failed": "No se ha podido completar la acción. Inténtalo de nuevo.",
+      "info": "Información del grupo",
+      "leave": "Salir del grupo",
+      "leaveMessage": "Dejarás de recibir mensajes y el grupo desaparecerá de tus chats.",
+      "leaveTitle": "¿Salir del grupo?",
+      "members": "Miembros",
+      "name": "Nombre del grupo",
+      "namePlaceholder": "Nombre opcional",
+      "new": "Nuevo grupo",
+      "nobody": "Busca personas para añadir",
+      "pick": "Elegir a {name}",
+      "remove": "Eliminar",
+      "removeMessage": "Sus dispositivos saldrán del grupo y dejará de recibir los mensajes nuevos.",
+      "removePicked": "Quitar a {name}",
+      "removeTitle": "¿Eliminar a {name}?",
+      "saveName": "Guardar nombre",
+      "selected": "Selección de {count}",
+      "untitled": "Grupo"
+    },
+    "voice": {
+      "discard": "Descartar audio",
+      "error": "No se ha podido grabar. Comprueba el acceso al micrófono e inténtalo de nuevo.",
+      "opening": "Abriendo el micrófono…",
+      "pause": "Pausar audio",
+      "play": "Reproducir audio",
+      "preparing": "Preparando el audio…",
+      "preview": "Escuchar antes de enviar",
+      "record": "Grabar mensaje de voz",
+      "send": "Enviar mensaje de voz",
+      "stop": "Detener grabación",
+      "unplayable": "No se puede reproducir este audio. Guarda el archivo para abrirlo en otra aplicación."
     }
   }
 }

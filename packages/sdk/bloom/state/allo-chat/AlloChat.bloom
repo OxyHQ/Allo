@@ -625,7 +625,8 @@ public final class AlloChat {
 
   /// The conversation with `person`, when this device is in one.
   public func conversation(with person: String) -> AlloConversation? {
-    self.conversations.first { $0.peer == person }
+    if person.isEmpty { return none }
+    return self.conversations.first { !$0.group && $0.peer == person }
   }
 
   /// The conversation `id` names on this device: its own (a waiting one delivered meanwhile is the person's conversation
@@ -1805,18 +1806,21 @@ public final class AlloChat {
 
   /// The person opened the conversation: nothing unread in it.
   public func markRead(_ conversationId: String) {
-    self.clearUnread(conversationId)
+    // Mounts and layout changes can ask more than once. Do not publish a
+    // fresh inbox or save the device again if the reader already caught up.
+    if !self.clearUnread(conversationId) { return }
     Task.run { _ in
       let _ = try? await self.exclusive { try await self.markReadNow(conversationId) }
     }
   }
 
   func markReadNow(_ conversationId: String) async throws {
-    self.clearUnread(conversationId)
+    let _ = self.clearUnread(conversationId)
     try await self.save()
   }
 
-  func clearUnread(_ conversationId: String) {
+  func clearUnread(_ conversationId: String) -> Bool {
+    guard self.record.conversations.contains(where: { $0.id == conversationId && $0.unread > 0 }) else { return false }
     self.record.conversations = self.record.conversations.map { c in
       if c.id != conversationId {
         return c
@@ -1826,6 +1830,7 @@ public final class AlloChat {
       return next
     }
     self.publish()
+    return true
   }
 
   /// Sends `text` in a conversation this device is in (the inbox's composer).

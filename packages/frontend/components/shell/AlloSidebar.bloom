@@ -28,12 +28,15 @@ public func alloKeepSidebarFold(_ folded: Bool) {
 /// The round button that leads a root screen's top toolbar and opens the menu's drawer: BloomUI's `SidebarMenuButton`, not drawn where
 /// the sidebar is docked beside the page.
 public func alloMenuButton() -> View {
-  SidebarMenuButton(state: alloSidebarState, label: String(localized: "navigation.menu", defaultValue: "Navigation menu"))
+  SidebarMenuButton(
+    state: alloSidebarState,
+    label: String(localized: "navigation.menu", defaultValue: "Navigation menu"),
+  )
 }
 
 /// The column the shell gives the docked sidebar: 260 open, what its rail needs folded.
 public func alloSidebarWidth(_ collapsed: Bool) -> Double {
-  sidebarWidth(.md, collapsed: collapsed, hasAction: false)
+  sidebarWidth(.md, collapsed: collapsed, hasAction: false, railLabels: .visible)
 }
 
 /// Which destination an address is: the chats (and a conversation), the channels (and a channel), or none.
@@ -41,34 +44,6 @@ public func alloDestination(_ pathname: String) -> String? {
   if pathname == "/" || pathname.hasPrefix("/c/") { return "chats" }
   if pathname == "/channels" || pathname.hasPrefix("/ch/") { return "channels" }
   return none
-}
-
-/// A row of the menu: a destination, or a secondary row of its foot.
-func sidebarItem(_ id: String, _ label: String, _ icon: String, _ href: String?, _ action: () -> Void, secondary: Bool = false) -> SidebarNavItem {
-  SidebarNavItem(
-    id: id,
-    label: label,
-    icon: { _, size in SidebarGlyph(kind: icon, size: size) },
-    onPress: action,
-    href: href,
-    secondary: secondary,
-  )
-}
-
-/// The glyph of a menu row, at the size the row draws it.
-struct SidebarGlyph: View {
-  let kind: String
-  var size: IconSize = "22"
-
-  var body: some View {
-    if kind == "chats" {
-      Icon(.chat3).size(size)
-    } else if kind == "channels" {
-      Icon(.broadcast).size(size)
-    } else {
-      Icon(.settings4).size(size)
-    }
-  }
 }
 
 /// The menu, in the form the shell asks for: docked (beside the page from 768, folding to its rail) or the reveal drawer's.
@@ -89,9 +64,27 @@ public struct AlloSidebar: View {
 
   func items() -> [SidebarNavItem] {
     [
-      sidebarItem("chats", String(localized: "tabs.chats", defaultValue: "Chats"), "chats", "/", { go(Route.chats) }),
-      sidebarItem("channels", String(localized: "tabs.channels", defaultValue: "Discover"), "channels", "/channels", { go(Route.channels) }),
-      sidebarItem("settings", String(localized: "settings.title", defaultValue: "Settings"), "settings", none, { settings() }, secondary: true),
+      SidebarNavItem(
+        id: "chats",
+        label: String(localized: "tabs.chats", defaultValue: "Chats"),
+        icon: { selected, size in Icon(selected ? .chat3Fill : .chat3).size(size) },
+        onPress: { go(Route.chats) },
+        href: "/",
+      ),
+      SidebarNavItem(
+        id: "channels",
+        label: String(localized: "tabs.channels", defaultValue: "Discover"),
+        icon: { selected, size in Icon(selected ? .broadcastFill : .broadcast).size(size) },
+        onPress: { go(Route.channels) },
+        href: "/channels",
+      ),
+      SidebarNavItem(
+        id: "settings",
+        label: String(localized: "settings.title", defaultValue: "Settings"),
+        icon: { _, size in Icon(.settings4).size(size) },
+        onPress: { settings() },
+        secondary: true,
+      ),
     ]
   }
 
@@ -102,14 +95,21 @@ public struct AlloSidebar: View {
       selected: alloDestination(pathname),
       size: .md,
       logo: SidebarLogo(
-        icon: { Image("allo-mark", "").frame(width: SIDEBAR_MARK, height: SIDEBAR_MARK).corner(.md) },
+        icon: {
+          Image("allo-mark", "").frame(width: SIDEBAR_MARK, height: SIDEBAR_MARK).corner(.md)
+        },
         label: String(localized: "navigation.home", defaultValue: "Allo home"),
         onPress: { go(Route.chats) },
         href: "/",
         wordmark: "Allo",
       ),
-      footer: { collapsed in
-        ProfileButton(account: session.account, expanded: !collapsed, onBeforeAddAccount: { alloSidebarState.hide() })
+      footer: {
+        collapsed in
+        ProfileButton(
+          account: session.account,
+          expanded: !collapsed,
+          onBeforeAddAccount: { alloSidebarState.hide() },
+        )
       },
       onClose: { alloSidebarState.hide() },
       messages: SidebarMessages(
@@ -119,6 +119,7 @@ public struct AlloSidebar: View {
         close: String(localized: "navigation.close", defaultValue: "Close menu"),
       ),
       form: form,
+      railLabels: .visible,
     )
   }
 }

@@ -1,0 +1,23 @@
+/// Allo cues are effects, separate from the microphone and voice playback.
+@Observable
+public final class AlloChatSounds {
+  public static let shared = AlloChatSounds()
+  private let store = KeyValueStore(name: "allo.media")
+  @ObservationIgnored private let outgoing = SoundPlayer(sendCue, use: .effect)
+  @ObservationIgnored private let incoming = SoundPlayer(receiveCue, use: .effect)
+  public var enabled = true
+
+  public init() { enabled = store.string("sounds") != "off" }
+
+  public func setEnabled(_ value: Bool) {
+    enabled = value
+    store.set(value ? "on" : "off", for: "sounds")
+    if !value {
+      outgoing.stop()
+      incoming.stop()
+    }
+  }
+
+  public func sent() { if enabled && AppLifecycle.isForeground { outgoing.play() } }
+  public func received() { if enabled && AppLifecycle.isForeground { incoming.play() } }
+}

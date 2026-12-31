@@ -50,7 +50,8 @@
     },
     "title": "Settings",
     "chats": {
-      "title": "Chats"
+      "title": "Chats",
+      "sounds": "Conversation sounds"
     },
     "plus": {
       "description": "See what Allo Plus gives and what it costs."
@@ -71,5 +72,12 @@
   "share": {
     "title": "Send to",
     "nothing": "There's nothing to send"
+  },
+  "team": {
+    "failed": "The team chat couldn't be set up yet",
+    "failedHint": "Nothing was lost. Try again.",
+    "title": "Team chat",
+    "unavailable": "This team chat isn't available",
+    "unavailableHint": "It may not exist, or you're not in it."
   }
 }

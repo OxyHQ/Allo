@@ -1,0 +1,188 @@
+import AlloChat
+import AlloShare
+import AppShell
+import Conversation
+import MediaParts
+
+/// One message bar for direct and group chats. The host supplies its Oxy
+/// picker and upload policy. Camera, photo and voice picks use that same
+/// pipeline and remain local until the reader explicitly presses Send.
+struct AlloMessageBar: View {
+  let chat: AlloChat
+  let conversationId: String
+  let editor: AlloDraft
+  var person: String = ""
+  var initialDraft: String = ""
+  var hidden: Bool = false
+  @Environment(\.alloReadingList) private var mailbox: AlloMailbox?
+  @State private var picking = false
+
+  private func labels() -> ConversationInputLabels {
+    return ConversationInputLabels(
+      dismissNotice: String.common(.close),
+      cancelReply: String.common(.cancel),
+      attach: String(
+        localized: "allo.attachment.add",
+        defaultValue: "Attach a photo, video or file",
+      ),
+      camera: String(localized: "allo.attachment.camera", defaultValue: "Camera"),
+      photos: String(localized: "allo.attachment.photos", defaultValue: "Photos and videos"),
+      files: String(localized: "allo.attachment.files", defaultValue: "Files"),
+      record: String(localized: "allo.voice.record", defaultValue: "Record voice message"),
+      discard: String(localized: "allo.voice.discard", defaultValue: "Discard audio"),
+      pause: String(localized: "allo.voice.pause", defaultValue: "Pause audio"),
+      preview: String(localized: "allo.voice.preview", defaultValue: "Listen before sending"),
+      opening: String(localized: "allo.voice.opening", defaultValue: "Opening microphone…"),
+      preparing: String(localized: "allo.voice.preparing", defaultValue: "Preparing audio…"),
+      sendVoice: String(localized: "allo.voice.send", defaultValue: "Send voice message"),
+      stopRecording: String(localized: "allo.voice.stop", defaultValue: "Stop recording"),
+      recordingError: String(
+        localized: "allo.voice.error",
+        defaultValue: "Couldn't record. Check microphone access and try again.",
+      ),
+    )
+  }
+
+  private func submit() {
+    if editor.sending { return }
+    // Capture the destination before a navigation changes the reader.
+    let device = chat
+    let target = conversationId
+    let recipient = person
+    let outgoing = editor
+    let notices = mailbox
+    let starting = target == recipient &&
+      !recipient.isEmpty &&
+      !device.conversations.contains { $0.id == target }
+    Task {
+      let sent = await outgoing.send(
+        message: { text in
+          if starting { return await device.send(text, to: recipient) }
+          return await device.reply(text, in: target)
+        },
+        attachment: {
+          file, caption in
+          await device.sendAttachment(file, in: target, caption: caption)
+        },
+      )
+      if sent { notices?.onSent() }
+    }
+  }
+
+  private func capture(_ shot: CapturedPhoto) {
+    if let small = shot.thumbnail, small != shot.url {
+      PickedDocument(url: small, name: shot.name, size: none, mimeType: shot.mimeType).release()
+    }
+    let file = PickedDocument(
+      url: shot.url,
+      name: shot.name,
+      size: shot.size,
+      mimeType: shot.mimeType,
+    )
+    editor.add([file])
+  }
+
+  private func photos() {
+    let target = editor
+    Task {
+      let picked = await PhotoPicker.pick(
+        limit: target.remaining,
+        source: .library,
+        filter: .imagesAndVideos,
+      )
+      target.add(picked)
+    }
+  }
+
+  private func files() -> some View {
+    if let picker = chat.attachmentPicker {
+      let target = editor
+      picker(
+        { documents in
+          picking = false
+          target.add(documents)
+        },
+        { picking = false },
+      )
+    } else {
+      EmptyView()
+    }
+  }
+
+  private func sendVoice(_ clip: VoiceClip) {
+    let audio = clip.audio
+    let file = PickedDocument(
+      url: audio.url,
+      name: audio.name,
+      size: audio.size,
+      mimeType: audio.mimeType,
+    )
+    editor.add([file])
+    submit()
+  }
+
+  /// The service accepts attachments only in an established, writable chat.
+  private func media() -> ConversationInputMedia? {
+    guard chat.canAttach, !alloIsPending(conversationId), chat.conversations.contains(
+      where: { item in item.id == conversationId && !item.request && item.channelId.isEmpty },
+    ) else { return none }
+    return ConversationInputMedia(
+      capture: { shot in capture(shot) },
+      photos: { photos() },
+      files: { picking = true },
+      sendVoice: { clip in sendVoice(clip) },
+      atLimit: editor.remaining == 0,
+    )
+  }
+
+  var body: some View {
+    let dialog = panelAccessoryPlacement() == .dialog
+    let words = labels()
+    VStack(spacing: .none) {
+      ConversationInput(
+        conversationId: conversationId,
+        draft: Binding(get: editor.text, set: { text in editor.text = text }),
+        placeholder: editor.documents.isEmpty ? String(
+          localized: "allo.send.message",
+          defaultValue: "Write a message…",
+        ) : String(localized: "allo.attachment.caption", defaultValue: "Add a caption"),
+        sendLabel: String(localized: "allo.send.send", defaultValue: "Send"),
+        labels: words,
+        onSend: { text in
+          editor.text = text
+          submit()
+        },
+        busy: editor.sending,
+        media: media(),
+        hasAttachments: !editor.documents.isEmpty,
+        previews: AlloAttachmentPreviews(editor: editor),
+        reply: editor.quote.isEmpty ? none : ConversationReply(
+          title: String(localized: "allo.thread.reply", defaultValue: "Reply"),
+          text: editor.quote,
+        ),
+        onCancelReply: { editor.quote = "" },
+        notice: editor.notice,
+        onDismissNotice: { editor.notice = none },
+        toolPresented: hidden || picking,
+      )
+      .sheet(
+        picking && !dialog,
+        {
+          BottomSheet { files() }
+          .presentationDetents([.large])
+          .scrollable(false)
+          .label(words.attach)
+        },
+        { onDismiss: { if !dialog { picking = false } } },
+      )
+      PanelAccessoryDialog(
+        presented: picking && dialog,
+        label: words.attach,
+        maxWidth: 560.0,
+        onDismiss: { if dialog { picking = false } },
+        scrollable: false,
+      ) { files().frame(width: .full, height: .window(0.76)) }
+    }
+    .task(id: initialDraft) { editor.start(initialDraft) }
+  }
+}
