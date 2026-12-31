@@ -62,7 +62,7 @@ docs='(\.md$|^docs/)'
 # restated, so these cases test the paths production is scoped by.
 backend="$(sed -n -E "s/^[[:space:]]*BACKEND_PATHS: '(.*)'[[:space:]]*$/\1/p" \
   "$repository_root/.github/workflows/deploy-aws.yml")"
-if [[ -z "$backend" || "$(wc -l <<<"$backend")" != 1 ]]; then
+if [[ -z "$backend" || "$(wc -l <<<"$backend")" -ne 1 ]]; then
   echo "FAIL: deploy-aws.yml must declare BACKEND_PATHS exactly once"
   exit 1
 fi
@@ -72,7 +72,8 @@ failures=0
 run() {
   local want_rc="$1" want_line="$2"
   shift 2
-  local -a env=()
+  # Bash 3.2 treats an empty array as unset with nounset. Keep the default before test overrides.
+  local -a env=(GITHUB_EVENT_NAME=workflow_run)
   while [[ "$1" != -- ]]; do
     env+=("$1")
     shift
@@ -81,7 +82,7 @@ run() {
   local output="$work/output" rc=0
   : >"$output"
   env PATH="$work/bin:$PATH" RELEASE_SHA="$sha" GITHUB_REPOSITORY=OxyHQ/Allo \
-    GITHUB_OUTPUT="$output" GH_TOKEN=x GITHUB_EVENT_NAME=workflow_run "${env[@]}" \
+    GITHUB_OUTPUT="$output" GH_TOKEN=x "${env[@]}" \
     bash "$script" "$@" >"$work/log" 2>&1 || rc=$?
   if [[ "$rc" != "$want_rc" ]] || { [[ -n "$want_line" ]] && ! grep -qxF "$want_line" "$output"; }; then
     echo "FAIL: $* (${env[*]}): exit $rc, output: $(tr '\n' ' ' <"$output")"

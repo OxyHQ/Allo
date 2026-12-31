@@ -11,6 +11,8 @@ import { registerFixtureActor } from './oxySafetyFixture';
  */
 
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer, type Server } from 'node:http';
 import express, { type RequestHandler } from 'express';
 import request, { type Test } from 'supertest';
 import type { ZodType } from 'zod';
@@ -160,7 +162,7 @@ export function recordedRealtime(): RecordedRealtime {
 }
 
 export interface PlatformHarness {
-  app: express.Express;
+  app: Server;
   db: AlloDatabase;
   realtime: RecordedRealtime;
   handle: TestDatabaseHandle;
@@ -216,12 +218,20 @@ export async function createPlatformHarness(
     ...overrides,
     devices: harnessDevices(overrides.devices),
   });
+  // Give every request in this suite the same loopback listener. Passing Express to
+  // supertest opens and closes a port per request, racing pooled HTTP connections.
+  const server = createServer(app);
+  const listening = once(server, 'listening');
+  server.listen(0, '127.0.0.1');
+  await listening;
   return {
-    app,
+    app: server,
     db,
     realtime,
     handle,
     async drop() {
+      // The Socket.IO suite may have already closed the shared HTTP server.
+      if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
       clearRealtime(realtime);
       await closePostgres();
       await handle.drop();
@@ -265,7 +275,7 @@ type Method = 'get' | 'post' | 'put' | 'delete';
 /** A device with real keys. `R` is what registering it answered (`POST /v1/devices` unless a suite registers otherwise). */
 export class TestInstance<R = RegisterDeviceResponse> {
   constructor(
-    readonly app: express.Express,
+    readonly app: Server,
     readonly accountId: string,
     readonly key: Ed25519Key,
     readonly transferKey: X25519Key,
@@ -278,7 +288,7 @@ export class TestInstance<R = RegisterDeviceResponse> {
    * assertion; the response is parsed with the contract schema.
    */
   static async register(
-    app: express.Express,
+    app: Server,
     accountId: string,
     options: {
       platform?: Platform;
@@ -355,7 +365,7 @@ export class TestInstance<R = RegisterDeviceResponse> {
    * is refused or ignored. `status` `pending` is that flow's device awaiting approval.
    */
   static async retired(
-    app: express.Express,
+    app: Server,
     db: AlloDatabase,
     accountId: string,
     status: 'active' | 'pending' = 'active',
@@ -427,7 +437,7 @@ export function expectParses<S extends ZodType>(schema: S, body: unknown): Retur
 }
 
 /** Three accounts, one active instance each, and a group created by `a` adding `b` and `c`. */
-export async function groupOfThree(app: express.Express) {
+export async function groupOfThree(app: Server) {
   const a = await TestInstance.register(app, accountId('ga'));
   const b = await TestInstance.register(app, accountId('gb'));
   const c = await TestInstance.register(app, accountId('gc'));
@@ -461,7 +471,7 @@ export async function groupOfThree(app: express.Express) {
 }
 
 /** Two accounts, one active instance each with key packages, and a DM created by `a` adding `b`. */
-export async function dmBetween(app: express.Express, options: { stock?: number } = {}) {
+export async function dmBetween(app: Server, options: { stock?: number } = {}) {
   const a = await TestInstance.register(app, accountId('a'));
   const b = await TestInstance.register(app, accountId('b'));
   await b.stockKeyPackages(options.stock ?? 3);

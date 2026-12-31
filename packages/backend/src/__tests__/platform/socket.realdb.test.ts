@@ -5,7 +5,6 @@ import { registerFixtureActor } from './oxySafetyFixture';
  * active leaves and stored nowhere, and a revoked instance is cut off.
  */
 
-import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { io as connect, type Socket } from 'socket.io-client';
@@ -34,7 +33,6 @@ import {
 } from './harness';
 
 let h: PlatformHarness;
-let server: http.Server;
 let sockets: SocketRuntime;
 let url: string;
 
@@ -57,15 +55,12 @@ const fakeOxy = {
 
 beforeAll(async () => {
   h = await createPlatformHarness();
-  server = http.createServer(h.app);
-  sockets = createSocketServer(server, { oxy: fakeOxy, instanceAuth: { getDb } });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}${SOCKET_NAMESPACE}`;
+  sockets = createSocketServer(h.app, { oxy: fakeOxy, instanceAuth: { getDb } });
+  url = `http://127.0.0.1:${(h.app.address() as AddressInfo).port}${SOCKET_NAMESPACE}`;
 }, 180_000);
 
 afterAll(async () => {
   await new Promise<void>((resolve) => sockets.io.close(() => resolve()));
-  await new Promise<void>((resolve) => server.close(() => resolve()));
   await h?.drop();
 });
 
