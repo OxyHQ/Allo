@@ -10,8 +10,7 @@
 # no matrix. The point is that the guards RUN on every PR; anything more is a
 # second thing to keep green.
 #
-# Separate jobs: the app (packages/frontend, pure Bloom) needs no database and the
-# backend needs no Bloom compiler, so neither should wait on the other's failure.
+# Expo release checks and backend tests run independently.
 #
 # Every check is a root script (OxyHQ/oxy docs/engineering/standards.md): the
 # jobs below split `bun run check` (lint + the repo's validators, typecheck,
@@ -107,15 +106,17 @@ jobs:
             backend:
               - *sdk
               - 'packages/backend/**'
+              - 'packages/frontend/lib/chat/**'
+              - 'packages/frontend/worker/**'
+              - 'packages/frontend/integration/**'
               # kt.realdb.test.ts runs the real allo-kt, and the integration
               # suites' devices run the engine's web build.
               - 'packages/engine/**'
-            # The Bloom app and what it builds from: AlloSDK's Bloom package and the engine (its Bloom wrapper and the
-            # Rust it compiles to wasm for the web).
+            # The app consumes the same engine and shared contracts as the integration suite.
             app:
               - *shared
               - 'packages/frontend/**'
-              - 'packages/sdk/bloom/**'
+              - 'packages/shared-types/**'
               - 'packages/engine/**'
               - 'deploy/web/**'
 
@@ -258,14 +259,17 @@ jobs:
           echo "ALLO_KT_BIN=$PWD/target/release/allo-kt" >> "$GITHUB_ENV"
 
       # The engine the integration suites' devices run (`src/__tests__/integration/device.ts`): its web build, as a test
-      # build (`--test-log`: `ktUseLog`, so a device trusts the suite's own Key Transparency log), as the Engine
-      # workflow builds it for AlloSDK's tests. Never an app's artifact: every app's build script refuses it.
+      # build (`--test-log`: `ktUseLog`, so a device trusts the suite's own Key Transparency log), also used by the Expo
+      # client integration tests. The release build explicitly rejects a test engine.
       - name: Build the engine for the tests (test-log)
         working-directory: packages/engine
         run: ./scripts/build-wasm.sh --test-log
 
       - name: Typecheck backend
         run: bun run typecheck:backend
+
+      - name: Test the Expo chat client on the real local API and ephemeral Postgres
+        run: bun run test:app:integration
 
       - name: Test backend
         run: bun run test:backend
@@ -372,86 +376,28 @@ jobs:
     permissions: *race-lane-permissions
     steps: *sdk-steps
 
-  # The Allo app (packages/frontend, pure Bloom; docs/allo-bloom-app.md): `bloom check` for the web and Android, `bloom test`,
-  # and the production web build (deploy/web/build.sh, which deploy-web.yml releases). `bloom.json` reads its siblings by the
-  # paths of the owner's tree (OxyHQ/Allo, OxyHQ/Bloom and OxyHQ/oxy side by side), so the job lays them out the same way:
-  # Bloom and oxy at the commits `packages/frontend/pins/<Repo>.pin` names (.github/scripts/sdk-pins.sh; so a pull request
-  # that moves a pin, bloom-pin.yml's or dep-pin.yml's, is checked against the new commit), with a compiler built from
-  # that Bloom (cached by its commit). The engine's wasm is built first: the web build bundles it and the tests load it. The
-  # Android app's Kotlin is compiled by app-android.yml.
+  # The release build uses the reviewed Expo lockfile and production WASM.
   app:
-    name: Allo app (Bloom)
+    name: Allo app (Expo and Bloom)
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.app == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      BLOOM_RUST_TOOLCHAIN: 1.99.0
       ENGINE_RUST_TOOLCHAIN: 1.100.1
     steps:
       - uses: actions/checkout@v7
         with:
           path: Allo
           persist-credentials: false
-      - name: The commits the app pins for the repositories it reads by path
-        id: pin
-        run: bash Allo/.github/scripts/sdk-pins.sh Allo >>"$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-        with:
-          repository: OxyHQ/Bloom
-          ref: ${{ steps.pin.outputs.Bloom }}
-          path: Bloom
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: OxyHQ/oxy
-          ref: ${{ steps.pin.outputs.oxy }}
-          path: oxy
-          persist-credentials: false
-      - name: Record what is built
-        id: sources
-        run: |
-          set -euo pipefail
-          bloom_sha="$(git -C Bloom rev-parse HEAD)"
-          echo "bloom=$bloom_sha" >>"$GITHUB_OUTPUT"
-          {
-            echo "### Allo app"
-            echo
-            echo "| repository | commit |"
-            echo "| --- | --- |"
-            echo "| OxyHQ/Allo | \`$(git -C Allo rev-parse HEAD)\` |"
-            echo "| OxyHQ/Bloom | \`$bloom_sha\` |"
-            echo "| OxyHQ/oxy | \`$(git -C oxy rev-parse HEAD)\` |"
-          } >>"$GITHUB_STEP_SUMMARY"
-      # `bloom test` runs the compiled tests under Bun, at Allo's one pin.
       - name: Expose Allo's bun pin to setup-bun
         run: ln -s Allo/package.json package.json
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - name: Restore the compiler of this Bloom commit
-        id: bloom-bin
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/bloom-bin
-          key: bloomc-bin-${{ runner.os }}-${{ env.BLOOM_RUST_TOOLCHAIN }}-${{ steps.sources.outputs.bloom }}
-      - name: Build the Bloom compiler from source
-        if: steps.bloom-bin.outputs.cache-hit != 'true'
-        working-directory: Bloom
-        run: |
-          set -euo pipefail
-          rustup toolchain install "$BLOOM_RUST_TOOLCHAIN" --profile minimal
-          RUSTUP_TOOLCHAIN="$BLOOM_RUST_TOOLCHAIN" cargo build -p bloomc --bins --locked --release
-          mkdir -p "$RUNNER_TEMP/bloom-bin"
-          install -m 755 target/release/bloom target/release/bloomc "$RUNNER_TEMP/bloom-bin/"
-      - name: Save the compiler of this Bloom commit
-        if: steps.bloom-bin.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/bloom-bin
-          key: bloomc-bin-${{ runner.os }}-${{ env.BLOOM_RUST_TOOLCHAIN }}-${{ steps.sources.outputs.bloom }}
-      - name: Put the compiler on PATH
-        run: echo "$RUNNER_TEMP/bloom-bin" >>"$GITHUB_PATH"
+      - name: Install the locked Expo and Bloom dependencies
+        working-directory: Allo
+        run: bun install --frozen-lockfile
       - name: Restore the engine's cargo cache
         id: engine-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -488,6 +434,11 @@ jobs:
       - name: Build the web app (production)
         working-directory: Allo
         run: deploy/web/build.sh
+      - name: Test the release in Chromium without live accounts
+        working-directory: Allo/packages/frontend
+        run: |
+          bunx playwright install --with-deps chromium
+          node scripts/smoke-web.mjs
 
   # Biome formats and lints the whole repository (`biome.jsonc`). Cheap and
   # repo-wide, so it runs on every PR regardless of which paths changed.

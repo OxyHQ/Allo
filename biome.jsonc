@@ -28,14 +28,5 @@
       }
     }
   },
-  "overrides": [
-    {
-      // A Bloom package's manifest (Bloom ADR 0012) is JSONC with trailing commas, as Gemies and Mention write it.
-      "includes": ["**/bloom.json"],
-      "json": {
-        "parser": { "allowComments": true, "allowTrailingCommas": true },
-        "formatter": { "trailingCommas": "all" }
-      }
-    }
-  ]
+  "css": { "parser": { "tailwindDirectives": true } }
 }

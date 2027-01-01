@@ -1,7 +1,113 @@
 {
   "name": "@allo/frontend",
   "version": "2.3.0",
-  "description": "Allo's app in Bloom's own language (bloom.json, app/, components/, lib/, state/) for the web and Android; nothing here is JavaScript",
+  "description": "Allo on React Native and web with Expo Router, Bloom and NativeWind",
   "license": "SEE LICENSE IN LICENSE",
-  "private": true
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "start": "bun run worker && expo start --port 8140",
+    "dev": "bun run start",
+    "web": "bun run worker && expo start --web --port 8140",
+    "android": "expo run:android --port 8140",
+    "worker": "bun scripts/build-worker.ts",
+    "build": "bash ../../deploy/web/build.sh",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test --no-env-file ./__tests__"
+  },
+  "expo": {
+    "install": {
+      "exclude": [
+        "typescript"
+      ]
+    },
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-notifications"
+        ]
+      }
+    }
+  },
+  "dependencies": {
+    "@allo/engine": "workspace:*",
+    "@allo/shared-types": "workspace:*",
+    "@expo/app-integrity": "~58.0.2",
+    "@expo/vector-icons": "^15.0.2",
+    "@lottiefiles/dotlottie-react": "^0.19.16",
+    "@lottiefiles/dotlottie-web": "0.80.0",
+    "@oxy.so/app-preset": "6.9.4",
+    "@oxy.so/bloom": "24.5.0",
+    "@oxy.so/bloom-data": "0.1.2",
+    "@oxy.so/bloom-lens": "1.2.0",
+    "@oxy.so/core": "7.94.0",
+    "@oxy.so/expo-splash": "^1.1.0",
+    "@oxy.so/services": "15.4.0",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-community/netinfo": "12.0.1",
+    "@react-native-masked-view/masked-view": "0.3.2",
+    "@shopify/flash-list": "~2.3.2",
+    "@tanstack/react-query": "5.108.4",
+    "base64-js": "1.5.1",
+    "expo": "58.1.5",
+    "expo-asset": "~58.0.21",
+    "expo-audio": "~58.0.12",
+    "expo-blur": "~58.0.7",
+    "expo-build-properties": "~58.0.12",
+    "expo-camera": "~58.0.15",
+    "expo-clipboard": "~58.0.4",
+    "expo-constants": "~58.0.16",
+    "expo-crypto": "~58.0.9",
+    "expo-document-picker": "~58.0.5",
+    "expo-file-system": "~58.0.18",
+    "expo-font": "~58.0.12",
+    "expo-haptics": "~58.0.8",
+    "expo-image": "~58.0.19",
+    "expo-image-manipulator": "~58.0.16",
+    "expo-image-picker": "~58.0.10",
+    "expo-linear-gradient": "~58.0.4",
+    "expo-linking": "~58.0.18",
+    "expo-modules-core": "~58.2.4",
+    "expo-notifications": "~58.1.12",
+    "expo-router": "~58.1.2",
+    "expo-secure-store": "~58.0.4",
+    "expo-sharing": "~58.0.25",
+    "expo-splash-screen": "~58.0.16",
+    "expo-sqlite": "~58.0.20",
+    "expo-system-ui": "~58.0.7",
+    "expo-video": "~58.0.14",
+    "expo-web-browser": "~58.1.0",
+    "i18next": "^26.3.6",
+    "lottie-react-native": "~7.5.0",
+    "mediabunny": "1.66.8",
+    "nativewind": "5.0.0-rc.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-i18next": "^17.0.9",
+    "react-native": "0.88.2",
+    "react-native-compressor": "2.0.6",
+    "react-native-css": "3.1.0-rc.1",
+    "react-native-gesture-handler": "~3.3.0",
+    "react-native-keyboard-controller": "1.22.7",
+    "react-native-pager-view": "9.0.7",
+    "react-native-qrcode-svg": "^6.3.0",
+    "react-native-reanimated": "4.7.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0",
+    "react-native-svg": "15.16.0",
+    "react-native-url-polyfill": "^4.0.0",
+    "react-native-web": "~0.21.4",
+    "react-native-worklets": "0.13.3",
+    "socket.io-client": "^4.8.3",
+    "tailwindcss": "4.3.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.2",
+    "@types/react": "~19.3.0",
+    "@types/react-dom": "~19.3.0",
+    "typescript": "~5.9.2",
+    "bun-types": "1.4.5",
+    "fake-indexeddb": "^6.2.4",
+    "playwright": "1.64.1"
+  }
 }

@@ -1,0 +1,223 @@
+// The real release bundle, response headers, worker and browser storage. All
+// remote requests are intercepted. No Oxy account or remote Allo device.
+import { strict as assert } from 'node:assert';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, resolve } from 'node:path';
+import { chromium } from 'playwright';
+import worker from '../../../deploy/web/worker.mjs';
+
+const channel = {
+  id: 'example',
+  handle: 'lago',
+  name: 'Lago',
+  kind: 'standard',
+  url: 'https://allo.you/ch/lago',
+  description: 'News from the lake',
+  followerCount: 18,
+  avatarUrl: null,
+  ownerAccountId: 'public-owner',
+};
+const post = {
+  id: 'test-post',
+  channelId: channel.id,
+  text: 'A fixture from the public feed',
+  publishedAt: '2026-10-12T12:00:00Z',
+  state: 'live',
+  url: channel.url + '/test-post',
+  myReaction: null,
+  reactions: [],
+  media: [],
+};
+const dist = resolve('dist');
+const mime = {
+  '.html': 'text/html',
+  '.js': 'application/javascript',
+  '.css': 'text/css',
+  '.ttf': 'font/ttf',
+  '.woff2': 'font/woff2',
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.mp3': 'audio/mpeg',
+  '.svg': 'image/svg+xml',
+};
+const assets = {
+  async fetch(url) {
+    const path = resolve(dist, '.' + new URL(url).pathname);
+    if (!path.startsWith(dist + '/')) throw Error('bad_asset');
+    const body = await readFile(path).catch(() => null);
+    return new Response(body, {
+      status: body ? 200 : 404,
+      headers: { 'content-type': mime[extname(path)] ?? 'application/octet-stream' },
+    });
+  },
+};
+const requests = [];
+const network = globalThis.fetch;
+globalThis.fetch = async (url, options) => {
+  requests.push({ url: String(url), options });
+  assert.equal(new URL(url).origin, 'https://api.allo.you');
+  return Response.json(
+    { document: 'page', lang: 'en', head: '<title>Allo</title>', body: '' },
+    { headers: { 'content-type': 'application/vnd.bloom.document+json' } },
+  );
+};
+const server = createServer(async (req, res) => {
+  const answer = await worker.fetch(
+    new Request('http://127.0.0.1' + req.url, { method: req.method, headers: req.headers }),
+    { ASSETS: assets },
+  );
+  res.writeHead(answer.status, Object.fromEntries(answer.headers));
+  res.end(Buffer.from(await answer.arrayBuffer()));
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const root = 'http://127.0.0.1:' + server.address().port;
+const browser = await chromium.launch({
+  headless: true,
+  channel: process.env.ALLO_BROWSER_CHANNEL || undefined,
+});
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 840 } });
+  const errors = [];
+  page.on('pageerror', (err) => {
+    errors.push(err.message);
+    console.error(err.stack?.slice(0, 550));
+  });
+  page.on('console', (msg) => {
+    if (msg.type() === 'error' && /Trusted|Content Security Policy|Uncaught/.test(msg.text())) {
+      errors.push(msg.text());
+      console.error(msg.text().slice(0, 300));
+    }
+  });
+  await page.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === root) return route.continue();
+    if (url.origin === 'https://api.allo.you' && url.pathname.startsWith('/public/channels')) {
+      const json = {
+        '/public/channels': { items: [channel] },
+        '/public/channels/lago': { channel },
+        '/public/channels/lago/posts': { items: [post] },
+        '/public/channels/lago/posts/test-post': { post, channel },
+      }[url.pathname];
+      if (json) return route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } });
+    }
+    if (url.origin === 'https://api.oxy.so') {
+      const headers = {
+        'access-control-allow-origin': root,
+        'access-control-allow-credentials': 'true',
+        'access-control-allow-headers':
+          route.request().headers()['access-control-request-headers'] || '*',
+        'access-control-allow-methods': 'GET,POST,OPTIONS',
+      };
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ headers, status: 204 });
+      if (url.pathname.startsWith('/auth/oauth/client/'))
+        return route.fulfill({
+          headers,
+          json: {
+            application: {
+              id: 'fixture',
+              name: 'Allo',
+              type: 'first_party',
+              isOfficial: true,
+              isInternal: false,
+              scopes: [],
+            },
+          },
+        });
+      if (url.pathname === '/auth/session/create')
+        return route.fulfill({
+          headers,
+          json: {
+            authorizeCode: 'fixture',
+            qrPayload: 'https://example.invalid/local',
+            approvalUrl: 'https://example.invalid/local',
+            status: 'pending',
+            expiresAt: Date.now() + 120000,
+          },
+        });
+      if (url.pathname.startsWith('/auth/session/status/'))
+        return route.fulfill({ headers, json: { status: 'pending', authorized: false } });
+    }
+    return route.abort();
+  });
+  const shot = async (name) => {
+    if (process.env.ALLO_SCREENS)
+      await page.screenshot({ path: resolve(process.env.ALLO_SCREENS, name + '.png') });
+  };
+  await page.goto(root);
+  await page.getByText('Sign in with Oxy', { exact: true }).waitFor({ timeout: 12000 });
+  await shot('home');
+  await page.getByText('Sign in with Oxy', { exact: true }).click({ timeout: 5000 });
+  await page.getByText('Scan with Commons to sign in', { exact: true }).waitFor({ timeout: 8000 });
+  await shot('qr');
+  await page.goto(root);
+  await page.getByText('Sign in with Oxy', { exact: true }).waitFor({ timeout: 12000 });
+  assert.equal(await page.evaluate(() => Boolean(globalThis.trustedTypes?.defaultPolicy)), true);
+  const result = await page.evaluate(async () => {
+    const engine = new Worker('/allo-engine.js');
+    let id = 0;
+    function send(command) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('worker did not answer')), 5000);
+        engine.onmessage = ({ data }) => {
+          clearTimeout(timer);
+          const answer = JSON.parse(data.reply);
+          resolve(answer.error ? answer.error.code : answer.ok);
+        };
+        engine.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error('worker failed'));
+        };
+        engine.postMessage({ id: ++id, command });
+      });
+    }
+    try {
+      const open = { action: 'open', account: 'temporary-local-device' };
+      const first = await send(open);
+      await send({ action: 'call', op: 'prepareDevice', fields: {} });
+      await send({ action: 'call', op: 'setAppData', fields: { data: 'fixture' } });
+      const saved = await send({ action: 'save' });
+      await send({ action: 'close' });
+      const restored = await send(open);
+      const value = await send({ action: 'call', op: 'appData', fields: {} });
+      const other = await send({ ...open, account: 'other-local-device' });
+      await send({ action: 'forget' });
+      return { first, saved, restored, value, other };
+    } finally {
+      engine.terminate();
+    }
+  });
+  assert.deepEqual(
+    { ...result, other: undefined },
+    { first: false, saved: true, restored: true, value: 'fixture', other: undefined },
+  );
+  assert.equal(typeof result.other, 'string');
+  await page.getByText('Discover', { exact: true }).click();
+  await page.getByText('Lago', { exact: true }).first().waitFor({ timeout: 6000 });
+  await shot('channels');
+  await page.getByRole('button', { name: /Lago/ }).first().click({ timeout: 5000 });
+  await page.getByText(post.text).first().waitFor({ timeout: 6000 });
+  await shot('channel');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(root + '/ch/lago/test-post');
+  await page.getByText(post.text).first().waitFor({ timeout: 6000 });
+  await shot('post');
+  await page.goto(root + '/share?text=PRIVATE_DRAFT&to=test-guest');
+  await page.getByText('Sign in with Oxy', { exact: true }).waitFor({ timeout: 6000 });
+  assert.equal((await page.locator('body').innerText()).includes('PRIVATE_DRAFT'), false);
+  assert.ok(
+    requests.every(
+      ({ url, options }) =>
+        !url.includes('PRIVATE_DRAFT') && Object.keys(options.headers).length === 1,
+    ),
+  );
+  await shot('invitation');
+  assert.deepEqual(errors, []);
+  console.log(
+    'Chrome passed signed-out, Commons QR, CSP, worker storage, discovery, channel, deep link and draft checks',
+  );
+} finally {
+  await browser.close();
+  server.close();
+  globalThis.fetch = network;
+}

@@ -1,6 +1,6 @@
 # Allo
 
-Encrypted messaging: a 100% Bloom app (`packages/frontend`, web and Android) over AlloSDK's screens, Express + Postgres backend, the Rust OpenMLS engine (`packages/engine`). Agent: `allo`.
+Allo is an Expo Router app for web and Android with React Native, NativeWind and Bloom. The backend uses Express and Postgres. The OpenMLS engine lives in `packages/engine`. Agent `allo`.
 
 ## Commands
 
@@ -20,8 +20,8 @@ bun run dev                 # all packages (dev:backend for one)
 bun run build               # all packages
 bun run lint:fix            # Biome safe fixes
 bun run doctor:oxy          # Oxy dependency checks (also `i18n:check`)
-cd packages/frontend && bloom check && bloom test       # the app; `bloom dev web --port 8140` serves it
-cd packages/sdk/bloom && bloom check && bloom test      # AlloSDK's Bloom package (needs the engine's test wasm: packages/engine/scripts/build-wasm.sh --test-log)
+bun run typecheck:app && bun run test:app
+bun run dev:frontend        # Metro on 8140, requires the release wasm
 ```
 
 Backend tests need a local Postgres, `ALLO_KT_BIN` (allo-kt) and the engine's test wasm
@@ -31,20 +31,19 @@ Backend tests need a local Postgres, `ALLO_KT_BIN` (allo-kt) and the engine's te
 
 - Agent rules by area: [`docs/agent-rules/`](docs/agent-rules/), one file per topic (see Docs below).
 - Product and API docs: [`docs/index.mdx`](docs/index.mdx), [`docs/architecture.mdx`](docs/architecture.mdx), [`docs/platform/`](docs/platform/), ADRs in [`docs/adr/`](docs/adr/).
-- The app: [`docs/allo-bloom-app.md`](docs/allo-bloom-app.md) (plan and phases), [`frontend-architecture.md`](docs/agent-rules/frontend-architecture.md). Schema decisions: [`packages/backend/src/db/schema/CONVENTIONS.md`](packages/backend/src/db/schema/CONVENTIONS.md).
-- Packages: `packages/{frontend,backend,engine,shared-types,contracts,sdk}`; workspace ids are `@allo/<name>`. The app is `packages/frontend` (Bloom, `bloom.json`); AlloSDK's screens are `packages/sdk/bloom`.
+- See [the app and its links](packages/frontend/README.md), [frontend conventions](docs/agent-rules/frontend-architecture.md) and [schema conventions](packages/backend/src/db/schema/CONVENTIONS.md).
+- The app in `packages/frontend` owns screens and device lifecycle. `packages/sdk` serves backend consumers.
 
 ## Conventions that differ from defaults
 
-- Biome is the only formatter and linter for the TypeScript; add a new guard to `biome.jsonc`. The app is Bloom: `bloom check` is its checker.
-- Build UI only from Bloom (`TopToolbar`, `Button`, surfaces, BloomUI); a screen another app could show lives once in AlloSDK (`packages/sdk/bloom`), the app only hosts it. A missing piece is fixed in Bloom (`scripts/ship.sh --wait` on Bloom's `main`), never hand-built here.
+- Biome formats and lints TypeScript. Add new guards to `biome.jsonc`. Use Bloom's React controls and the existing NativeWind styles.
 - The theme is set once at the app's root and cascades; no literal colours, no shadows, pure flow layout, skeletons never spinners. Strings in `locales/`.
 - Row ids are `text` in two shapes (uuid v7 and 24-char hex): never validate an id against one shape. Id-shape rule: [postgres-and-drizzle](https://github.com/OxyHQ/oxy/blob/main/docs/postgres-and-drizzle.md).
 - Postgres is the only store; routes go through `db/<domain>/` repositories and never build SQL.
 - `oxy.middleware.auth()` takes a token only from a header starting with exactly `"Bearer "`.
 - First-party never asks people for permissions: this app acts for a person with `actingFor` on what oxy's first-party registry declares (oxy ADR 0066); permissions, scopes and consent are only for third parties.
-- The app builds (CI, the web deploy, the Android build and release) against one commit of each repository it reads by path, `packages/frontend/pins/<Repo>.pin` (`Bloom.pin`, `oxy.pin`; read by `.github/scripts/sdk-pins.sh`), never a moving branch head. oxy's `main` reaches Allo only through the pull request that moves `oxy.pin` (oxy's `dep-pin.yml`, or by hand), whose CI runs first ([the SDK pins](https://github.com/OxyHQ/oxy/blob/main/docs/engineering/build-and-deploy.md#the-sdk-pins)). Bloom's `main` reaches Allo only through the `bloom-pin/main` pull request (`.github/workflows/bloom-pin.yml` calls oxy's): CI runs on it, a migration the new Bloom needs is pushed to it, and allo.you changes only when it merges, by itself once every check is green unless a Bloom changelog fragment in it says `existing: changed` (then a person checks each `opt-in` and merges). An app change that needs a newer Bloom or oxy moves that pin in the same pull request. Why: Bloom #2066 changed the existing bottom bar in place and mention.org's mobile bar broke with no Mention change ([the Bloom pin](https://github.com/OxyHQ/oxy/blob/main/docs/engineering/build-and-deploy.md#the-bloom-pin)).
-- The app's version is `bloom.json`'s `app` (`version` and `build` together, versionCode = major × 1,000,000 + minor × 1,000 + patch); Android betas release themselves (`android-release.yml`: after a push that touches the app or daily when the Bloom pin or oxy moved, with a computed version, on Play's beta track), the web after the owner switches `vars.BLOOM_WEB_DEPLOY` on.
+- Use the workspace lockfile for Expo, Bloom and Oxy Services. Keep one version of each platform SDK across the app.
+- Android versions live in `packages/frontend/app.config.js` and its manifest. The Android development build is manual only. Web deploys require `vars.BLOOM_WEB_DEPLOY`.
 
 ## Boundaries
 
@@ -56,8 +55,8 @@ Backend tests need a local Postgres, `ALLO_KT_BIN` (allo-kt) and the engine's te
 ## Testing
 
 - Backend change: `bun run typecheck` then the targeted `bun test` file; DB code uses the `*.realdb.test.ts` pattern (each creates its own database).
-- App change: `bloom check` and `bloom test` in `packages/frontend`, and the Android Kotlin (`bloom build android --check-only`, under `.android-build/android-check.lock` on the owner's Mac; CI: `app-android.yml`). SDK change: the same in `packages/sdk/bloom`.
-- Done means `bun run check` passes (the app's part needs `bloom` on PATH, the backend's a Postgres and `ALLO_KT_BIN`). CI runs the same, split into jobs, in `.github/workflows/ci.yml`.
+- App changes require `bun run typecheck:app`, `bun run test:app`, a web build and the Chrome smoke test. Android compilation runs in `app-android.yml`. See [setup and integration tests](packages/frontend/README.md).
+- Run `bun run check` with a local Postgres, `ALLO_KT_BIN` and the test wasm. CI splits these jobs in `.github/workflows/ci.yml`.
 
 ## PRs and commits
 
@@ -78,7 +77,7 @@ Moved-out rules, read before changing the area:
 
 - [`deployment.md`](docs/agent-rules/deployment.md): ECS deploy, migrations phases, boot gate, the web app's Worker and the Android release.
 - [`tooling-and-ci.md`](docs/agent-rules/tooling-and-ci.md): Biome, CI and the app's checks.
-- [`frontend-architecture.md`](docs/agent-rules/frontend-architecture.md): the Bloom app, a thin host over AlloSDK's screens; theming and checks.
+- [Frontend architecture](docs/agent-rules/frontend-architecture.md) describes Expo, React and the Rust device integration.
 - [`data-storage.md`](docs/agent-rules/data-storage.md): Postgres, id shapes, creation-order caveat.
 - [`the-allo-platform.md`](docs/agent-rules/the-allo-platform.md), [`key-features.md`](docs/agent-rules/key-features.md), [`dependency-gotchas.md`](docs/agent-rules/dependency-gotchas.md).
 - Oxy-wide: [lint-and-format](https://github.com/OxyHQ/oxy/blob/main/docs/engineering/lint-and-format.md), [build-and-runtime-traps](https://github.com/OxyHQ/oxy/blob/main/docs/engineering/build-and-runtime-traps.md), [gate-writing](https://github.com/OxyHQ/oxy/blob/main/docs/engineering/gate-writing.md), [Bloom app conventions](https://github.com/OxyHQ/Bloom/blob/main/docs/app-conventions.mdx).

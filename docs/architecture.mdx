@@ -6,8 +6,8 @@ order: 1
 
 # Architecture
 
-Allo is a Bun workspace monorepo. The app is a Bloom app that hosts AlloSDK's screens; every key lives in a Rust engine
-on the device; the backend is a modular monolith over Postgres that keeps the device registry, publishes it in a Key
+Allo is a Bun workspace. The Expo app delegates device keys to the Rust engine. The Express backend
+uses Postgres to store the device registry, publishes it in a Key
 Transparency log, and stores and relays ciphertext. The decisions are
 [ADR 0003](./adr/0003-e2e-every-app-key-transparency) (devices, Key Transparency, the engine),
 [ADR 0004](./adr/0004-channels) (channels) and [ADR 0005](./adr/0005-encrypted-attachments) (attachments).
@@ -16,58 +16,48 @@ Transparency log, and stores and relays ciphertext. The decisions are
 
 ```
 packages/
-  frontend/      @allo/frontend       the app: 100% Bloom (bloom.json), web and Android
-  sdk/           @oxy.so/allo-sdk     the managed-team snapshot read for backends (TypeScript);
-                                      bloom/: AlloSDK, the Bloom library with AlloChat and the screens
-  engine/        @allo/engine         allo-engine (Rust, OpenMLS) and its bindings; kt/: allo-kt; bloom/: MlsEngine
+  frontend/      @allo/frontend       Expo Router, React, NativeWind, Bloom and AlloChat
+  sdk/           @oxy.so/allo-sdk     managed-team snapshot reads for backends
+  engine/        @allo/engine         allo-engine (Rust, OpenMLS), bindings and allo-kt
   backend/       @allo/backend        Express, drizzle, Socket.IO
   shared-types/  @allo/shared-types   the /v1 wire contract: zod schemas and their types
   contracts/     @oxy.so/allo-contracts
 ```
 
 ```
-frontend (Bloom)  -->  AlloSDK (packages/sdk/bloom)  -->  MlsEngine (packages/engine/bloom)  -->  allo-engine
+Expo screens  -->  AlloChat (frontend/lib/chat)  -->  worker or JNI  -->  allo-engine
                                      |
                                      +--- HTTPS /v1 and the /v1 socket --->  backend  --->  allo-kt (child process)
 ```
 
-The app depends on Bloom, BloomUI, oxy's `OxyCore` and `OxyServices` and AlloSDK through `bloom.json` (path
-dependencies on the Bloom and oxy checkouts beside this one, each at the commit `packages/frontend/pins/<Repo>.pin` names). It
-has no npm dependencies. The backend consumes `@allo/shared-types` and validates every `/v1` body with it. Its
-integration suites (`packages/backend/src/__tests__/integration/`) drive it with devices over the real engine, running
-`AlloChat`'s flows. The retired TypeScript stack (`@allo/core`, `@allo/react`, on `ts-mls`) and its enrollment routes
-(`/v1/instances`) were deleted in December 2026. What a host imports and provides, and how AlloSDK changes without
-breaking Mention: [AlloSDK](./platform/sdk).
+The workspace lockfile pins Expo, Bloom and Oxy Services. The backend validates `/v1` payloads through
+`@allo/shared-types`. Temporary Postgres integration tests cover the engine and the Expo client's HTTP and
+socket flows. See [SDK](./platform/sdk) for other apps.
 
 Root scripts:
 
 ```sh
 bun run dev                # every workspace (dev:backend for the backend alone)
 bun run build              # every workspace
-bun run typecheck          # backend, SDK packages, the app (bloom check)
-bun run test               # backend, SDK packages, the app (bloom test)
+bun run typecheck          # backend, SDK packages, Expo app
+bun run test               # backend on both drivers, SDK packages, Expo app
 bun run check              # what CI runs: lint, validators, typecheck, test
 ```
 
 ## The app
 
-`packages/frontend` is a thin host over AlloSDK's screens; [`frontend-architecture.md`](./agent-rules/frontend-architecture.md)
-has its rules and [`allo-bloom-app.md`](./allo-bloom-app.md) its routes and phases. `state/allo-app/AlloApp.bloom` makes
-what the screens need for the signed-in account: one `AlloChat` (the device), one `AlloChannels`, the people (read from
-Oxy as the person) and the privacy settings. Mention hosts the same AlloSDK screens over its own `AlloChat`.
+The [app](./allo-bloom-app.md) in `packages/frontend` owns its React screens, authentication through Oxy Services,
+channels, contacts and privacy settings. [Frontend conventions](./agent-rules/frontend-architecture.md) describe the device host.
 
 ## The device
 
-`AlloChat` (`packages/sdk/bloom/state/allo-chat/AlloChat.bloom`) is one app installation as a device of one account's
-chats:
+`AlloChat` (`packages/frontend/lib/chat/chat.ts`) represents one account's device on this installation.
 
 - **Registration.** The first `start()` asks the engine for an Ed25519 signing key and an X25519 transfer key, registers
   with `POST /v1/devices` (the Oxy session plus an Oxy app assertion on the web, or the app's public Oxy client id on
   Android), and uploads key packages. The device is active at once.
-- **State.** The engine's state, the verified device lists and the device's record of its chats are one envelope (a fresh
-  data key sealed under the device's non-extractable `IsolatedKey`) kept in Bloom's `SecretVault` (`allo.<accountId>`), one
-  web tab writing at a time. A state that no
-  longer opens registers again with `replaces`, which revokes the device it was.
+- **State.** The web worker reopens the existing envelope using IndexedDB. The Android module uses the existing
+  Keystore and database identifiers. Each account owns a separate record. Storage errors must surface to the user.
 - **Trust.** Before it encrypts to an account, it reads `GET /v1/kt/epoch` (its keys must be Allo's, compiled into the engine; a newer epoch is
   reached through `GET /v1/kt/audit`'s append-only proof) and the
   account's lookup proof (`GET /v1/kt/lookup/:account`); the engine keeps the device list only if the proof verifies.
@@ -227,8 +217,8 @@ ECS tasks; without it the server runs single-instance and says so. Domain code e
 
 | target | how | output |
 | --- | --- | --- |
-| Web | `deploy-web.yml` runs `deploy/web/build.sh` (`bloom build web --renderer dom --release`, the engine's wasm from the same commit) | the Cloudflare Worker `allo-frontend` on allo.you (`deploy/web/wrangler.toml`); released only once `vars.BLOOM_WEB_DEPLOY` is `true` |
-| Android | `android-release.yml`, oxy's reusable workflow with the `bloom-native` builder and `liballo_engine.so` per ABI | `you.allo.app`, signed with the Oxy key, on Play's `beta` track |
+| Web | `deploy-web.yml` runs `deploy/web/build.sh` with Expo and the production engine | Cloudflare Worker `allo-frontend` on allo.you when `vars.BLOOM_WEB_DEPLOY` is enabled |
+| Android | `app-android.yml` verifies Kotlin and JNI. `android-release.yml` is manual | Development APK only |
 | Backend | `deploy-aws.yml` | a `linux/arm64` image from `packages/backend/Dockerfile` (with `allo-kt` built in its `kt` stage), pushed to ECR as `oxy/allo`, rolled out on ECS; port `8080` (`4140` locally); `api.allo.you` |
 
 The deploy applies migrations in both phases: `--phase=pre` before the rollout (additive) and `--phase=post` after it

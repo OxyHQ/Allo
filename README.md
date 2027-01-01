@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>A cross platform chat app with end to end encrypted direct messages.</b><br>
-  One Bloom app for the web and Android, an Express backend on PostgreSQL, and identity from Oxy.
+  One Expo app using Bloom for web and Android, an Express backend on PostgreSQL, and identity from Oxy.
 </p>
 
 <p align="center">
@@ -21,11 +21,10 @@ server stores ciphertext and public keys, never a key that opens a message. Phot
 device and stored as private, encrypted Oxy files.
 
 > [!NOTE]
-> The app reaches the engine only through AlloSDK's `AlloChat` (`packages/sdk/bloom`), the same code Mention runs.
+> The app reaches the Rust engine through `AlloChat` in [the frontend](packages/frontend/lib/chat).
 > On the web the keys are sealed under a non-extractable WebCrypto key in IndexedDB: a script running in the page's
 > origin can use them while it runs, though it cannot export them. [`docs/encryption.mdx`](docs/encryption.mdx) and
-> the [threat model](docs/platform/threat-model.md) say what is defended and what is not built yet (backups, group
-> chats).
+> the [threat model](docs/platform/threat-model.md) describe the platform's protections and limits.
 
 ## Packages
 
@@ -33,16 +32,13 @@ The repo is a Bun workspace monorepo. Everything lives under `packages/`.
 
 | Package | What it is |
 |---|---|
-| [`packages/frontend`](packages/frontend/) | The app for the web (allo.you) and Android, 100% Bloom: a thin host over AlloSDK's screens ([`docs/allo-bloom-app.md`](docs/allo-bloom-app.md)) |
-| [`packages/sdk`](packages/sdk/) | `@oxy.so/allo-sdk` for other apps, and AlloSDK's Bloom screens (`bloom/`) every Oxy app shows |
+| [`packages/frontend`](packages/frontend/) | Expo Router, Bloom and NativeWind for allo.you and Android |
+| [`packages/sdk`](packages/sdk/) | `@oxy.so/allo-sdk` for managed-team snapshot reads by backends |
 | [`packages/engine`](packages/engine/) | The end-to-end engine (Rust, OpenMLS), for Android, iOS and the web (wasm), and `allo-kt`, the Key Transparency directory (`kt/`) |
 | [`@allo/backend`](packages/backend/) | Express API and Socket.IO server — PostgreSQL via drizzle, for every domain |
 | [`@allo/shared-types`](packages/shared-types/) | The `/v1` wire contract: zod schemas and types |
 
-Identity and sessions come from the Oxy platform rather than from a login system in this
-repo: oxy's Bloom packages (`OxyCore`, `OxyServices`) in the app,
-`@oxy.so/core/server` for the backend's auth, CORS and rate limit middleware, and
-Bloom for the app's UI.
+Identity and sessions come from Oxy Services. The backend uses `@oxy.so/core/server` for authentication, CORS and rate limits.
 
 There is no `controllers/` directory in the backend: routes hold their own handlers and call `services/`, the
 Socket.IO server is `src/runtime/socket.ts`, and `server.ts` only boots.
@@ -57,12 +53,12 @@ bun install            # postinstall builds the contracts, the SDK and @allo/sha
 bun run dev:backend    # bun --watch with hot reload
 ```
 
-The app is Bloom (the `bloom` compiler, built from OxyHQ/Bloom beside this checkout, with OxyHQ/oxy beside it too):
+See [the frontend README](packages/frontend/README.md) for native setup and the browser test.
 
 ```bash
-packages/engine/scripts/build-wasm.sh                   # the engine for the web, once
-cd packages/frontend && bloom dev web --port 8140       # the web app
-bloom check && bloom test                               # its checks
+packages/engine/scripts/build-wasm.sh
+bun run typecheck:app && bun run test:app
+bun run dev:frontend
 ```
 
 Before opening a pull request, run what CI runs:
@@ -86,8 +82,8 @@ bun run check
 | `bun run build:shared-types` / `build:backend` | Build one of them |
 | `bun run lint` | Read-only style and lint checks (Biome) |
 | `bun run format` | Writes formatting (Biome) |
-| `bun run typecheck` | Type checks: the backend, the SDK packages and the app (`bloom check`) |
-| `bun run test` | Tests: the backend (on both drivers), the SDK packages and the app (`bloom test`) |
+| `bun run typecheck` | Check backend, SDK packages and Expo app |
+| `bun run test` | Test backend on both drivers, SDK packages and Expo app |
 | `bun run check` | What CI runs: lint, the repo's validators, typecheck and test, never modifying files |
 | `bun run start:backend` | Production start |
 | `bun run clean` | Remove build artifacts and `node_modules` |
@@ -110,7 +106,7 @@ the rollout it lands on.
 > [!NOTE]
 > Formatting and linting are Biome (`biome.jsonc`): `bun run lint` runs `biome check .`,
 > `bun run lint:fix` applies safe fixes and `bun run format` formats. CI runs `bun run lint` in its
-> `lint` job. The app is checked by `bloom check`.
+> `lint` job. The app also runs TypeScript and a Chromium smoke test.
 
 ## The Allo platform
 
@@ -130,8 +126,8 @@ Describing the system as it runs today:
 | [Architecture](docs/architecture.mdx) | Packages, the device, the backend, realtime and deploy |
 | [Encryption](docs/encryption.mdx) | The engine, devices, Key Transparency, and what is not built |
 | [Threat model](docs/platform/threat-model.md) | What the server sees, who is defended against, and what is not |
-| [The app](docs/allo-bloom-app.md) | The Bloom app's routes, phases and deploy (in Spanish) |
-| [AlloSDK](docs/platform/sdk.md) | What an app imports and provides to show Allo's chats and channels, and how the SDK changes |
+| [The app](packages/frontend/README.md) | App setup, links, tests and deployment |
+| [SDK](docs/platform/sdk.md) | Backend entry point and cross-app links |
 
 Per package detail lives in [`packages/backend/README.md`](packages/backend/README.md) and
 [`packages/sdk/README.md`](packages/sdk/README.md).

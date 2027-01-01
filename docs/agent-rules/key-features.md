@@ -8,11 +8,7 @@ What Allo does today, where each piece lives, and the rules each one keeps. The 
   device's Ed25519 signature (`X-Allo-Instance`, `X-Allo-Timestamp`, `X-Allo-Signature`, checked by
   `middleware/instanceAuth.ts`, made by the engine's `signRequest`). The `/v1` socket's handshake needs the same Oxy
   token and a device signature (`signSocket`).
-- **Chats are 1:1 and one per pair.** A direct conversation's `dm_key` is `dm:<a>:<b>` (the two account ids in order,
-  no app), unique, so Allo and Mention share one chat per pair; a person who left it is a member again when either
-  writes. AlloSDK makes 1:1 conversations and private channels; group chats are not built in AlloSDK (the backend's
-  `group` kind is the retired app's). A device keeps the last 200 messages of each conversation
-  (`ALLO_MESSAGES_KEPT`); unread counts live on the device.
+- **Chats.** Direct conversations are unique per pair. Groups and private channels also use the Rust client. A device keeps the latest 200 messages per conversation.
 - **Who can message you, and Requests.** `chatAcceptance.ts` decides once, where a conversation or a pending chat is
   made: a block either way (Allo's own and Oxy's) stops it; the recipient's `privacy_who_can_message` (`everyone`,
   `following`, `nobody`) applies; a chat from someone the recipient does not follow lands in their Requests. Apps ask
@@ -22,8 +18,7 @@ What Allo does today, where each piece lives, and the rules each one keeps. The 
   (Settings → Chats; Original needs Allo Plus, `GET /api/plus`), sealed on the device and stored as a private, encrypted
   Oxy file of the sender's. The key travels only inside the MLS message.
 - **Deferred delivery.** A message to someone with no device waits, sealed, on the sending device; the server holds
-  only the pair (`pending_chat_requests`) and tells the sender when the recipient's first device is published. Mention
-  tells the recipient through its own content-free notification (`AlloChatHost.tellRecipient`).
+  only the pair and tells the sender when the recipient's first device is published.
 - **Channels** (ADR 0004). A standard channel is public and not end to end: one Oxy account publishes (its admins are
   whoever operates that account in Oxy, asked on every publish), anyone follows, followers react; allo.you serves its
   pages (`/ch/<handle>`, `/ch/<handle>/<postId>`) from `routes/webDocuments.ts` for search engines and link previews.
@@ -39,21 +34,19 @@ What Allo does today, where each piece lives, and the rules each one keeps. The 
   enforce. The `user_settings` table still carries Mention-era columns nothing reads (profile visibility, hidden words,
   restricted users, the `hide*Counts` and `allowTags` flags) and the `restricts` table with its
   `/api/profile/restricts` routes; dropping them is a `post`-phase migration of its own.
-- **People.** The app and AlloSDK read people from Oxy as the person (`AlloPeople`, `AlloApp.people()`).
+- **People.** The app reads Oxy profiles as the signed-in person.
   `/api/directory/*` (`routes/directory.ts`) answers the same lookups for a caller with no Oxy client of its own, through
   Allo's workload service token; `by-ids` answers 502 when Oxy could not answer for an id (an outage is never "no such
   account"), and the responses are a projection (`DirectoryUser` in `@allo/shared-types`), never Oxy's `User`, which
   carries email, phone, address and birthday. No app calls it today.
 - **Moderation:** CrowdSource for account reports (`services/moderation/`, `POST /api/reports`). Message content is
   never sent for review. The app has no report screen yet.
-- **Strings:** the app's in `packages/frontend/locales/` (en, es, it), AlloSDK's in `packages/sdk/bloom/locales/`
-  (15 languages); keys are nested objects (`{"auth":{"signIn":"…"}}`), never one flat dotted string.
+- **Strings.** The app's English, Spanish and Italian translations are in `packages/frontend/locales/`.
 
 ## Built on the backend, with no client yet
 
 ADR 0002's calls, status updates and presence run on the backend (`/v1/calls`, `/v1/statuses`, `/v1/presence`, with
-`calls.realdb.test.ts`, `statuses.realdb.test.ts`, `presence.realdb.test.ts`), but no Bloom client uses them: the
-TypeScript client half was the retired app's. Their server rules stand for the client that comes:
+`calls.realdb.test.ts`, `statuses.realdb.test.ts`, `presence.realdb.test.ts`). Their server rules are documented here.
 
 - **Presence is a watch set, and it is reciprocal** (`presenceService.ts`): a client says which accounts it is showing
   and hears about those only; an account that hides its own presence receives nobody else's; you may ask only about

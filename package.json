@@ -2,17 +2,33 @@
   "name": "allo",
   "version": "2.0.0",
   "license": "SEE LICENSE IN LICENSE",
-  "description": "Allo monorepo: the Bloom app, the backend, the engine and the SDKs",
+  "description": "Allo monorepo: the Expo app, backend, engine and SDKs",
   "private": true,
   "packageManager": "bun@1.4.5",
   "workspaces": [
     "packages/*"
   ],
   "overrides": {
-    "@isaacs/brace-expansion": "^5.0.1"
+    "@isaacs/brace-expansion": "^5.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-native-css": "3.1.0-rc.1",
+    "lightningcss": "1.30.1",
+    "@oxy.so/core": "7.94.0",
+    "@oxy.so/contracts": "7.31.0",
+    "@oxy.so/bloom": "24.5.0",
+    "@oxy.so/services": "15.4.0"
   },
   "resolutions": {
-    "@isaacs/brace-expansion": "^5.0.1"
+    "@isaacs/brace-expansion": "^5.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-native-css": "3.1.0-rc.1",
+    "lightningcss": "1.30.1",
+    "@oxy.so/core": "7.94.0",
+    "@oxy.so/contracts": "7.31.0",
+    "@oxy.so/bloom": "24.5.0",
+    "@oxy.so/services": "15.4.0"
   },
   "scripts": {
     "prepare": "node scripts/install-git-hooks.mjs",
@@ -26,11 +42,11 @@
     "test:backend": "bun run --filter @allo/backend test",
     "test:backend:bun-sql": "DATABASE_DRIVER=bun-sql bun run --filter @allo/backend test",
     "test:sdk": "bun run --filter @allo/shared-types test && bun run --filter @oxy.so/allo-sdk test",
-    "test:app": "cd packages/frontend && bloom test",
+    "test:app": "bun run --filter @allo/frontend test",
     "test:deploy-scripts": "bash -n .github/scripts/*.sh && bash .github/scripts/test-deploy-ecs-image.sh && bash .github/scripts/test-deploy-scope.sh",
     "typecheck": "bun run typecheck:backend && bun run typecheck:sdk && bun run typecheck:app",
     "typecheck:sdk": "bun run --filter @allo/shared-types typecheck",
-    "typecheck:app": "cd packages/frontend && bloom check --platform web,android",
+    "typecheck:app": "bun run --filter @allo/frontend typecheck",
     "typecheck:backend": "cd packages/backend && bun check -p tsconfig.json",
     "lint": "biome check .",
     "check": "bun run check:team-openapi && bun run --filter @allo/backend db:check-locks && bun run lint && bun run check:secrets && bun run i18n:check && bun run check:bun-pin && bun run test:deploy-scripts && bun run typecheck && bun run test",
@@ -45,7 +61,10 @@
     "check:bun-pin": "bun ./scripts/check-bun-pin.mjs && bun ./scripts/test-check-bun-pin.mjs",
     "check:secrets": "bun scripts/test-check-secret-scan.mjs && bun scripts/check-secret-scan.mjs",
     "check:team-openapi": "bun scripts/check-team-openapi.ts",
-    "build:contracts": "bun run --filter @oxy.so/allo-contracts build"
+    "build:contracts": "bun run --filter @oxy.so/allo-contracts build",
+    "dev:frontend": "bun run --filter @allo/frontend dev",
+    "build:frontend": "bun run --filter @allo/frontend build",
+    "test:app:integration": "cd packages/backend && bun test --no-env-file --preload ./src/__tests__/setup.ts ../frontend/integration/chat.realdb.test.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
