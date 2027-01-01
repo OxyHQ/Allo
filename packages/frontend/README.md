@@ -55,7 +55,11 @@ or `null` when the destination is invalid.
 
 IDs are trimmed and must match `[A-Za-z0-9_-]+`. Draft text is trimmed and
 limited to 4,096 Unicode code points. Unpaired UTF-16 surrogates become `U+FFFD`.
-Pass raw text. The helpers apply `encodeURIComponent` once.
+Pass raw text. The helpers apply `encodeURIComponent` once. Allo receives
+the same draft via a web link or its app scheme. The [native intent
+handler](app/+native-intent.tsx) keeps query delimiters inside the draft
+encoded until Expo parses the route. For example, sharing `A&B + %20` keeps
+the literal `%20` and never adds a recipient from the text.
 Supply only user-approved share text. URLs may remain in browser history.
 Never include credentials, session data or device state.
 
