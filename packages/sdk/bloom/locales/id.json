@@ -13,6 +13,17 @@
       "someoneMissing": "Beberapa orang di tautan tidak ditemukan. Pilih mereka di sini.",
       "notAccepted": "Orang ini tidak menerima obrolan darimu."
     },
+    "profile": {
+      "audio": "Audio",
+      "callAudio": "Telepon {name}",
+      "callVideo": "Panggilan video dengan {name}",
+      "soundOff": "Bisukan suara obrolan ini",
+      "soundOn": "Aktifkan suara obrolan ini",
+      "noMembers": "Tidak ada anggota lain",
+      "noGroups": "Tidak ada grup bersama",
+      "files": "File yang dibagikan",
+      "links": "Tautan yang dibagikan"
+    },
     "inbox": {
       "you": "Anda",
       "empty": "Belum ada pesan",

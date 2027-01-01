@@ -243,7 +243,7 @@ public struct AlloInboxRow: Equatable, Identifiable {
   public let unread: Int
   /// A channel's row: its handle (a press opens its conversation in the channel mode); empty for a chat.
   public var channel: String = ""
-  /// The reader turned the channel's notifications off: its count is drawn quiet, with the muted mark.
+  /// A quiet chat on this device or a channel with notifications disabled.
   public var muted: Bool = false
   public var thumbnail: String = ""
   public var groupArtwork: AlloGroupArtwork? = none
@@ -321,6 +321,7 @@ func alloInboxRows(
       lastLine: alloPreview(previewText, mine: latestMessage?.sender == chat.accountId),
       lastAt: conversation.lastAt,
       unread: conversation.unread,
+      muted: mailbox?.isMuted(conversation.id) == true,
       thumbnail: alloListThumbnail(latestMessage, chat: chat),
       groupArtwork: conversation.group ? alloArtwork(conversation, me: chat.accountId, names: names, people: people, mailbox: mailbox) : none,
       canInspect: conversation.group || names.known[conversation.peer] != none,
@@ -460,6 +461,10 @@ public struct AlloInboxScreen: View {
 
   public var mailbox: AlloMailbox? = none
   public var sounds: AlloSoundOption? = none
+  /// Supply only for eligible destinations. A direct chat can have a recipient
+  /// before it has an id. A group has an id and no recipient. The resulting
+  /// handler receives false for an audio call and true for a video call.
+  public var profileCall: (String, AlloRecipient?) -> ((Bool) -> Void)? = { _, _ in none }
   public var onLeft: ((String) -> Void)? = none
   public var selection: String = ""
   public var reader: (() -> View)? = none
@@ -476,14 +481,17 @@ public struct AlloInboxScreen: View {
 
   private func information() -> ThreadInspector? {
     guard let target = mailbox?.details else { return none }
+    let active = mailbox ?? local
+    let beside = threadSplit()
     return ThreadInspector(
       title: String(localized: "allo.inbox.information", defaultValue: "Information"),
-      closeLabel: String.common(.close),
+      closeLabel: beside ? String.common(.close) : String.common(.back),
       isPresented: true,
-      onClose: { mailbox?.inspect(none) },
+      onClose: { if beside { active.inspect(none) } else { active.profileBack() } },
       content: {
         AlloInformation(
-          chat: chat, mailbox: mailbox ?? local, people: people, target: target,
+          chat: chat, mailbox: active, people: people, target: target,
+          hasSounds: sounds != none, profileCall: profileCall, beside: beside,
           onOpen: onOpen, onLeft: { id in onLeft?(id) },
         )
       },
@@ -745,7 +753,7 @@ struct AlloConversationFrame: View {
     .onChange(of: messages.last?.id ?? "") {
       _, _ in
       if !previewing, let reader, let message = messages.last, reader.received(message, me: me) {
-        mailbox?.onReceived()
+        mailbox?.received(in: message.conversationId)
       }
     }
   }

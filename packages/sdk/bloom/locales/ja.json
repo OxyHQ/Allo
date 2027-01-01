@@ -13,6 +13,17 @@
       "someoneMissing": "リンクの一部の人が見つかりませんでした。ここで選んでください。",
       "notAccepted": "この人はあなたからのチャットを受け付けていません。"
     },
+    "profile": {
+      "audio": "音声",
+      "callAudio": "{name}に電話",
+      "callVideo": "{name}とビデオ通話",
+      "soundOff": "このチャットのサウンドをオフにする",
+      "soundOn": "このチャットのサウンドをオンにする",
+      "noMembers": "ほかにメンバーはいません",
+      "noGroups": "共通のグループはありません",
+      "files": "共有ファイル",
+      "links": "共有リンク"
+    },
     "inbox": {
       "you": "あなた",
       "empty": "まだメッセージはありません",

@@ -119,7 +119,7 @@ public struct AlloChatLayout: View {
       },
       bottomToolbar: bottomToolbar,
     )
-    .when("android") { v in v.onBack(mailbox.details == none ? none : { mailbox.inspect(none) }) }
+    .when("android") { v in v.onBack(mailbox.details == none ? none : { mailbox.profileBack() }) }
   }
 }
 

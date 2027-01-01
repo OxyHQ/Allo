@@ -13,6 +13,17 @@
       "someoneMissing": "Bağlantıdaki bazı kişiler bulunamadı. Onları buradan seç.",
       "notAccepted": "Bu kişi senden sohbet kabul etmiyor."
     },
+    "profile": {
+      "audio": "Ses",
+      "callAudio": "{name} adlı kişiyi ara",
+      "callVideo": "{name} ile görüntülü arama",
+      "soundOff": "Bu sohbetin seslerini kapat",
+      "soundOn": "Bu sohbetin seslerini aç",
+      "noMembers": "Başka üye yok",
+      "noGroups": "Ortak grup yok",
+      "files": "Paylaşılan dosyalar",
+      "links": "Paylaşılan bağlantılar"
+    },
     "inbox": {
       "you": "Sen",
       "empty": "Henüz mesaj yok",

@@ -13,6 +13,17 @@
       "someoneMissing": "Some of the people in the link couldn't be found. Choose them here.",
       "notAccepted": "They don't take chats from you."
     },
+    "profile": {
+      "audio": "Audio",
+      "callAudio": "Call {name}",
+      "callVideo": "Video call with {name}",
+      "soundOff": "Mute sounds for this chat",
+      "soundOn": "Enable sounds for this chat",
+      "noMembers": "No other members",
+      "noGroups": "No groups in common",
+      "files": "Shared files",
+      "links": "Shared links"
+    },
     "inbox": {
       "you": "You",
       "empty": "No messages yet",

@@ -13,6 +13,17 @@
       "someoneMissing": "Não foi possível encontrar algumas pessoas do link. Escolha-as aqui.",
       "notAccepted": "Essa pessoa não aceita chats seus."
     },
+    "profile": {
+      "audio": "Áudio",
+      "callAudio": "Ligar para {name}",
+      "callVideo": "Chamada de vídeo com {name}",
+      "soundOff": "Silenciar sons desta conversa",
+      "soundOn": "Ativar sons desta conversa",
+      "noMembers": "Nenhum outro membro",
+      "noGroups": "Nenhum grupo em comum",
+      "files": "Arquivos compartilhados",
+      "links": "Links compartilhados"
+    },
     "inbox": {
       "you": "Você",
       "empty": "Nenhuma mensagem ainda",

@@ -13,6 +13,17 @@
       "someoneMissing": "No s'han trobat algunes de les persones de l'enllaç. Tria-les aquí.",
       "notAccepted": "No accepta xats teus."
     },
+    "profile": {
+      "audio": "Àudio",
+      "callAudio": "Truca a {name}",
+      "callVideo": "Videotrucada amb {name}",
+      "soundOff": "Silencia els sons d’aquest xat",
+      "soundOn": "Activa els sons d’aquest xat",
+      "noMembers": "No hi ha més membres",
+      "noGroups": "Cap grup en comú",
+      "files": "Fitxers compartits",
+      "links": "Enllaços compartits"
+    },
     "inbox": {
       "you": "Tu",
       "empty": "Encara no hi ha missatges",

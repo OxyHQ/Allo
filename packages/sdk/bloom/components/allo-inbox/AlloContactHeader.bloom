@@ -45,6 +45,35 @@ public struct AlloContactAction: Identifiable {
   public let run: () -> Void
 }
 
+/// One pair of tiles for the signed-in app, Studio and other hosts.
+public func alloContactCalls(_ name: String, call: ((Bool) -> Void)?) -> [AlloContactAction] {
+  guard let call else { return [] }
+  return [
+    AlloContactAction(
+      id: "audio",
+      icon: .phone,
+      title: String(localized: "allo.profile.audio", defaultValue: "Audio"),
+      label: String(
+        localized: "allo.profile.callAudio",
+        args: ["name": name],
+        defaultValue: "Call {name}",
+      ),
+      run: { call(false) },
+    ),
+    AlloContactAction(
+      id: "video",
+      icon: .videoOn,
+      title: String(localized: "allo.attachment.video", defaultValue: "Video"),
+      label: String(
+        localized: "allo.profile.callVideo",
+        args: ["name": name],
+        defaultValue: "Video call with {name}",
+      ),
+      run: { call(true) },
+    ),
+  ]
+}
+
 public struct AlloContactHeader: View {
   public let name: String
   public var subtitle: String = ""
@@ -120,17 +149,38 @@ public struct AlloSharedPhotos: View {
   public let photos: [AlloPhoto]
   public var room: String = ""
   public var chat: AlloChat? = none
+  /// Unopened local events may have only a thumbnail or a filename. Resolve
+  /// the viewer's album at presentation, after the tapped image has opened.
+  public var messages: [AlloMessage] = []
+  @State private var visible = 6
+
   public var body: some View {
-    if !photos.isEmpty {
-      AlloPhotoViewer(room: room, album: { id in alloAlbum(photos, selecting: id, chat: chat) }) {
+    if !photos.isEmpty || !messages.isEmpty {
+      AlloPhotoViewer(
+        room: room,
+        album: { id in
+          if let chat, !messages.isEmpty {
+            let held = chat.thread(room).filter { alloPublishedMessage($0) }
+            return alloAlbum(alloPhotos(chat, Array(held.reversed())), selecting: id, chat: chat)
+          }
+          return alloAlbum(photos, selecting: id, chat: chat)
+        },
+      ) {
         show in
         VStack(alignment: .leading, spacing: .sm) {
           Text(String(localized: "allo.inbox.photos", defaultValue: "Shared photos"))
           .font(.headline)
           .weight(.semibold)
           Grid {
-            for i in 0..<photos.count {
-              let photo = photos[i]
+            if let chat, !messages.isEmpty {
+              for message in messages.prefix(visible) {
+                if let file = message.attachment {
+                  AlloProfilePhoto(chat: chat, message: message, file: file, show: show)
+                  .id(message.id)
+                }
+              }
+            }
+            for photo in photos.prefix(visible) {
               MediaCard(label: photo.label, onPress: { show(photo.id) }, corner: .lg) {
                 Image(photo.uri).contentFit(.cover).frame(width: .full).aspectRatio(1.0)
               }
@@ -140,8 +190,72 @@ public struct AlloSharedPhotos: View {
           .fixedColumns(3)
           .spacing(.xs)
           .frame(width: .full)
+          if max(photos.count, messages.count) > visible {
+            Button(String.common(.showMore)).style(.plain).onPress { visible += 12 }
+          }
         }
         .frame(width: .full)
+      }
+    }
+  }
+}
+
+private struct AlloProfilePhoto: View {
+  let chat: AlloChat
+  let message: AlloMessage
+  let file: AlloAttachment
+  let show: (String) -> Void
+  @State private var waiting = false
+
+  var body: some View {
+    let state = chat.attachmentState(message.id)
+    let action = alloAttachmentAction(file.id, phase: state?.phase)
+    let blocked = !chat.canAttach || action == .unavailable
+    let title = file.name.isEmpty ? alloAttachmentWord(file.kind) : file.name
+    let label = blocked ? String(
+      localized: "allo.attachment.gone",
+      defaultValue: "This attachment is no longer available",
+    ) : state?.phase == "failed" ? String.common(.retry) + " " + title : title
+    let source = action == .ready ? state?.url : alloAttachmentPreview(file)
+    MediaCard(
+      label: label,
+      onPress: {
+        guard !blocked else { return }
+        if action == .ready {
+          show(message.id)
+        } else {
+          waiting = true
+          if action == .open { Task { let _ = await chat.openAttachment(message) } }
+        }
+      },
+      corner: .lg,
+    ) {
+      if blocked || state?.phase == "failed" || action == .wait || source == none {
+        VStack(alignment: .center, spacing: .xxs) {
+          if action == .wait {
+            ProgressBar(state?.progress ?? 0.0, 1.0).frame(width: .full)
+          } else {
+            Icon(blocked ? .forbidLine : .image).foreground(.muted)
+          }
+          Text(label).font(.caption2).lineLimit(2).textAlign(.center)
+        }
+        .padding(.xs)
+        .justify(.center)
+        .frame(width: .full)
+        .aspectRatio(1.0)
+        .background(.surface)
+      } else {
+        Image(source).contentFit(.cover).frame(width: .full).aspectRatio(1.0)
+      }
+    }
+    .disabled(blocked)
+    // Join a reader's in-flight request. A dismissed tile has no listener
+    // left to present a gallery over the next contact.
+    .onChange(of: action) {
+      _, next in
+      if waiting && next != .wait {
+        waiting = false
+        if next == .ready { show(message.id) }
       }
     }
   }
@@ -153,14 +267,26 @@ public struct AlloContactLinks: View {
   public let contacts: [AlloChoice]
   public var members: Bool = false
   public var available: (String) -> Bool = { _ in true }
+  public var role: (String) -> String? = { _ in none }
   public let open: (String) -> Void
+  @State private var visible = 5
 
   public var body: some View {
-    if !contacts.isEmpty {
-      GroupedSection {
-        for contact in contacts {
+    GroupedSection {
+      if contacts.isEmpty {
+        GroupedSectionItem(
+          members ? String(
+            localized: "allo.profile.noMembers",
+            defaultValue: "No other members",
+          ) : String(localized: "allo.profile.noGroups", defaultValue: "No groups in common"),
+        )
+        .chevron(false)
+      } else {
+        for contact in contacts.prefix(visible) {
           let enabled = available(contact.id)
           GroupedSectionItem(contact.name)
+          .description(contact.handle.isEmpty ? "" : "@" + contact.handle)
+          .value(role(contact.id) ?? "")
           .leadingView(
             AlloPortrait(
               name: contact.name,
@@ -174,13 +300,16 @@ public struct AlloContactLinks: View {
           .onPress { if enabled { open(contact.id) } }
           .id(contact.id)
         }
+        if contacts.count > visible {
+          GroupedSectionItem(String.common(.showMore)).chevron(false).onPress { visible += 20 }
+        }
       }
-      .title(
-        members ? String(
-          localized: "allo.inbox.groupWithYou",
-          defaultValue: "In this group with you",
-        ) : String(localized: "allo.inbox.sharedGroups", defaultValue: "Groups in common"),
-      )
     }
+    .title(
+      members ? String(
+        localized: "allo.inbox.groupWithYou",
+        defaultValue: "In this group with you",
+      ) : String(localized: "allo.inbox.sharedGroups", defaultValue: "Groups in common"),
+    )
   }
 }

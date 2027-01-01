@@ -13,6 +13,17 @@
       "someoneMissing": "Certaines personnes du lien sont introuvables. Choisissez-les ici.",
       "notAccepted": "Cette personne n'accepte pas vos chats."
     },
+    "profile": {
+      "audio": "Audio",
+      "callAudio": "Appeler {name}",
+      "callVideo": "Appel vidéo avec {name}",
+      "soundOff": "Couper les sons de cette discussion",
+      "soundOn": "Activer les sons de cette discussion",
+      "noMembers": "Aucun autre membre",
+      "noGroups": "Aucun groupe en commun",
+      "files": "Fichiers partagés",
+      "links": "Liens partagés"
+    },
     "inbox": {
       "you": "Vous",
       "empty": "Aucun message pour l'instant",
