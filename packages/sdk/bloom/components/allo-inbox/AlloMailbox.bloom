@@ -53,6 +53,8 @@ private struct MailboxFolders: Codable, Equatable {
   var archived: [String] = []
   var marks: [String: Int]? = none
   var messagePins: [String: String]? = none
+  /// Absent in older stores. These are app sounds, not channel push settings.
+  var quiet: [String: Bool]? = none
 }
 
 /// One outstanding confirmation or submission. Capture the returned
@@ -111,6 +113,8 @@ public final class AlloMailbox {
   public var hideList = false
   public var editingPins = false
   public private(set) var details: AlloDetails? = none
+  private var previous: [AlloDetails] = []
+  public var parent: AlloDetails? { previous.last }
   public var folder: String { inArchive ? "archive" : unreadOnly ? "unread" : "all" }
 
   public func showFolder(_ destination: String) {
@@ -122,7 +126,27 @@ public final class AlloMailbox {
 
   public func inspect(_ target: AlloDetails?) {
     inspection.cancel()
+    previous = []
     details = details == target ? none : target
+  }
+
+  /// Follow a shared group or a participant without changing the open reader.
+  /// Returning to a profile already on the path does not stack a duplicate.
+  public func visit(_ target: AlloDetails) {
+    guard let current = details, current != target else { return }
+    inspection.cancel()
+    if let index = previous.firstIndex(of: target) {
+      previous = Array(previous.prefix(index))
+    } else {
+      previous.append(current)
+    }
+    details = target
+  }
+
+  public func profileBack() {
+    inspection.cancel()
+    details = previous.last
+    if !previous.isEmpty { previous.removeLast() }
   }
 
   /// Returning from Leave may dismiss only the inspector it came from,
@@ -272,6 +296,22 @@ public final class AlloMailbox {
 
   public func isPinned(_ id: String) -> Bool { folders.pinned.contains(id) }
 
+  public func isMuted(_ id: String) -> Bool { folders.quiet?[id] == true }
+
+  public func toggleMute(_ id: String) {
+    guard !id.isEmpty else { return }
+    var quiet = folders.quiet ?? [:]
+    if isMuted(id) { quiet.removeValue(forKey: id) } else { quiet[id] = true }
+    var next = folders
+    next.quiet = quiet
+    undo = none
+    update(next)
+  }
+
+  /// Host callbacks still own the master switch and playback.
+  public func sent(in id: String) { if !isMuted(id) { onSent() } }
+  public func received(in id: String) { if !isMuted(id) { onReceived() } }
+
   public func archivedCount(_ rows: [AlloInboxRow]) -> Int {
     if folders.archived.isEmpty { return 0 }
     let stored = Set(folders.archived)
@@ -326,6 +366,11 @@ public final class AlloMailbox {
     var next = folders
     next.pinned = folders.pinned.filter { $0 != id }
     next.archived = folders.archived.filter { $0 != id }
+    if let current = next.quiet {
+      var quiet = current
+      quiet.removeValue(forKey: id)
+      next.quiet = quiet
+    }
     if let current = next.marks {
       var marks = current
       marks.removeValue(forKey: id)

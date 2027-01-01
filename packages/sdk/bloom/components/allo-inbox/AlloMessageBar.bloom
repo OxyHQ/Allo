@@ -39,7 +39,7 @@ struct AlloMessageBar: View {
           await device.sendAttachment(file, in: target, caption: caption)
         },
       )
-      if sent { notices?.onSent() }
+      if sent { notices?.sent(in: target) }
     }
   }
 

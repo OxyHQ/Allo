@@ -1,0 +1,217 @@
+import AlloChat
+import AlloInbox
+import AlloShare
+
+test("profile shows unopened photos, other files and links from this conversation only") {
+  let photo = AlloAttachment(
+    id: "photo",
+    key: "",
+    chunk: 0,
+    size: 0,
+    plain: 0,
+    kind: "image",
+    mime: "image/jpeg",
+    name: "canal.jpg",
+  )
+  let file = AlloAttachment(
+    id: "file",
+    key: "",
+    chunk: 0,
+    size: 0,
+    plain: 0,
+    kind: "file",
+    mime: "text/plain",
+    name: "notes.txt",
+  )
+  let movie = AlloAttachment(
+    id: "video",
+    key: "",
+    chunk: 0,
+    size: 0,
+    plain: 0,
+    kind: "video",
+    mime: "video/mp4",
+    name: "park.mp4",
+  )
+  let messages = [
+    AlloMessage(
+      id: "1",
+      conversationId: "trip",
+      sender: "ana",
+      text: "At https://park.test/canal",
+      at: 1.0,
+      attachment: photo,
+    ),
+    AlloMessage(
+      id: "2",
+      conversationId: "trip",
+      sender: "ana",
+      text: "",
+      at: 2.0,
+      attachment: file,
+    ),
+    AlloMessage(
+      id: "3",
+      conversationId: "other",
+      sender: "ana",
+      text: "https://other.test/url",
+      at: 3.0,
+      attachment: photo,
+    ),
+    AlloMessage(
+      id: "sending:4",
+      conversationId: "trip",
+      sender: "me",
+      text: "https://sending.test/page",
+      at: 4.0,
+      attachment: file,
+    ),
+    AlloMessage(
+      id: "5",
+      conversationId: "trip",
+      sender: "me",
+      text: "https://pending.test/page",
+      at: 5.0,
+      pending: true,
+      attachment: photo,
+    ),
+    AlloMessage(
+      id: "6",
+      conversationId: "trip",
+      sender: "ana",
+      text: "https://park.test/canal",
+      at: 6.0,
+      attachment: movie,
+    ),
+    AlloMessage(
+      id: "7",
+      conversationId: "trip",
+      sender: "me",
+      text: "> https://quote.test/ignored\n\nhttps://walk.test/trail",
+      at: 7.0,
+    ),
+    AlloMessage(
+      id: "8",
+      conversationId: "trip",
+      sender: "ana",
+      text: "",
+      at: 8.0,
+      attachment: photo,
+    ),
+  ]
+  let history = alloProfileHistory(messages, room: "trip")
+  #expect(history.photos.map { $0.id } == ["8", "1"])
+  #expect(history.files.map { $0.id } == ["6", "2"])
+  #expect(
+    history.links.map { $0.absoluteString } ==
+      ["https://walk.test/trail", "https://park.test/canal"],
+  )
+  #expect(alloProfileHistory(messages, room: "").photos.isEmpty)
+  #expect(alloProfileHistory(messages, room: "nothing").links.isEmpty)
+}
+
+test("profile links keep paths and fragments, skip credentials, custom schemes and quoted punctuation") {
+  let urls = alloSharedLinks(
+    [
+      "(https://example.test/guide/1?near=cafe#photos), http://cafe.test/menu.",
+      "https://example.test/guide/1?near=cafe#photos",
+      "file:///local/notes myapp://open https://name@cafe.test/private https://wrong.test\\@example.test js:https://not-a-link.test/id",
+      "See [more](https://park.test/walk) or https://park.test/Bridge_(South)",
+    ],
+  )
+  #expect(
+    urls.map { $0.absoluteString } ==
+      [
+        "https://example.test/guide/1?near=cafe#photos",
+        "http://cafe.test/menu",
+        "https://park.test/walk",
+        "https://park.test/Bridge_(South)",
+      ],
+  )
+}
+
+@MainActor
+private func profileSounds() async -> [String] {
+  let account = "test.profile.sounds"
+  var events: [String] = []
+  let box = AlloMailbox(
+    account: account,
+    onSent: { events.append("out") },
+    onReceived: { events.append("in") },
+  )
+  box.forget()
+  box.pin("a")
+  box.toggleMute("a")
+  box.sent(in: "a")
+  box.received(in: "a")
+  box.sent(in: "b")
+  box.received(in: "b")
+  let another = AlloMailbox(account: "test.profile.other")
+  another.forget()
+  events.append(another.isMuted("a") ? "leak" : "private")
+  let restored = AlloMailbox(account: account)
+  events.append(restored.isMuted("a") && restored.isPinned("a") ? "both" : "lost")
+  box.move(["a"], archive: true)
+  box.undoMove()
+  events.append(box.isMuted("a") ? "quiet" : "lost")
+  box.toggleMute("a")
+  box.sent(in: "a")
+  box.received(in: "a")
+  box.toggleMute("a")
+  box.remove("a")
+  events.append(AlloMailbox(account: account).isMuted("a") ? "stale" : "removed")
+  box.toggleMute("b")
+  box.forget()
+  events.append(AlloMailbox(account: account).isMuted("b") ? "stale" : "forgotten")
+  return events
+}
+
+test("profile mute is per account and room, independent of favorites and forgotten on removal") {
+  #expect(
+    await profileSounds() ==
+      ["out", "in", "private", "both", "quiet", "out", "in", "removed", "forgotten"],
+  )
+}
+
+@MainActor
+private func profileRoute() async -> [Bool] {
+  let person = AlloDetails.person(AlloRecipient(id: "alex", name: "Alex"))
+  let group = AlloDetails.group("weekend")
+  let box = AlloMailbox()
+  box.inspect(person)
+  box.visit(group)
+  var checks = [box.details == group, box.parent == person]
+  var left = false
+  let delayedLeave = box.afterLeaving("weekend", onLeft: { _ in left = true })
+  box.visit(person)
+  checks.append(box.details == person && box.parent == none)
+  box.visit(group)
+  delayedLeave()
+  checks.append(!left && box.details == group)
+  box.profileBack()
+  checks.append(box.details == person && box.parent == none)
+  box.profileBack()
+  checks.append(box.details == none)
+  box.inspect(group)
+  box.visit(person)
+  box.opened()
+  checks.append(box.details == none && box.parent == none)
+  box.inspect(group)
+  box.visit(person)
+  box.forget()
+  checks.append(box.details == none && box.parent == none)
+  return checks
+}
+
+test("profile back stays in the inspector and closing, navigation or logout clears its path") {
+  #expect(await profileRoute() == [true, true, true, true, true, true, true, true])
+}
+
+test("profile offers the same audio and video handlers only when the host can call") {
+  #expect(alloContactCalls("Ana", call: none).isEmpty)
+  var video: [Bool] = []
+  let actions = alloContactCalls("Ana", call: { flag in video.append(flag) })
+  #expect(actions.map { $0.id } == ["audio", "video"])
+  for action in actions { action.run() }
+  #expect(video == [false, true])
+}

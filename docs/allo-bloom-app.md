@@ -42,7 +42,7 @@ Para cambiar una pantalla compartida, empieza por la fila correspondiente de la 
 | Cabecera, conversación y desplazamiento | `AlloTimeline` y `alloThreadToolbar` | Identidad, mensajes, resultados de búsqueda y acciones |
 | Mensajes, citas, imágenes y pie de envío | `AlloBubble`, `AlloPhotoViewer` y `AlloSentFooter` | Estado de entrega, selección, medios y reacciones |
 | Texto, adjuntos y cámara | `AlloComposer` | Borrador, permisos y acciones de envío |
-| Información de la conversación | `AlloContactHeader` y `AlloSharedPhotos` | Datos de la persona o el grupo, operaciones disponibles y fotos abiertas |
+| Perfil y grupo | `AlloContactProfile`, `AlloContactHeader`, `AlloContactLinks` y `AlloSharedPhotos` | Identidad, acciones disponibles, contactos e historial de la conversación en el dispositivo |
 
 En la [app](../packages/frontend/components/shell/), `AlloShell` y `AlloWorkspace` conectan la sesión, las rutas,
 los equipos y los servicios con estas vistas. `ChatsInbox` entrega el lector de la ruta a `AlloInboxScreen`.
@@ -62,7 +62,18 @@ dependen de las acciones disponibles en el anfitrión. La app muestra las accion
   En el menú de reacciones se marca la elección de quien ha iniciado sesión. La insignia del mensaje también
   puede mostrar la reacción de otra persona. Al cambiar una reacción no se añade una burbuja ni un aviso de lectura.
 - El visor pertenece al lector, de modo que reciclar una fila al desplazarse conserva la foto abierta.
-  La ficha solo usa las imágenes que el dispositivo ya ha abierto.
+  La ficha muestra las fotos publicadas aunque aún no estén abiertas. Usa la miniatura o el nombre del archivo
+  hasta que se pulse la foto. El visor agrupa las fotos abiertas de la misma conversación. La ficha y el lector
+  conservan cada uno su acceso a las copias temporales mientras están en pantalla.
+- El perfil lateral y el panel móvil comparten contenido. Se puede explorar un grupo en común y sus miembros
+  sin cambiar el lector. En escritorio se vuelve al perfil anterior con la ruta superior. En móvil se usa Atrás.
+  El distintivo que se elige para el grupo es local. Los permisos actuales del grupo determinan quién puede
+  cambiar su nombre o sus participantes. Al abrir una ficha no se inicia un chat ni se marca como leído.
+- Los apartados de fotos, archivos y enlaces reflejan el historial disponible en este dispositivo. Los archivos,
+  incluidos vídeos y notas de voz, se guardan bajo petición. Los enlaces HTTP y HTTPS se abren al pulsarlos.
+  La ficha ignora las citas, los envíos pendientes y las direcciones con credenciales, y no solicita vistas previas.
+  El anfitrión pasa a `AlloInboxScreen.profileCall` un proveedor que recibe el identificador de conversación
+  y la persona, o `none` para grupos. Devuelve `none` cuando las llamadas no están disponibles en ese destino.
 - Elegir una persona en **Nuevo mensaje** abre el mismo lector que un enlace `/c/<id>`. Se puede entrar sin haber enviado
   el primer mensaje. La entrada `?text=` solo propone un borrador. El texto y la cita se conservan al salir del lector.
   Los adjuntos locales se liberan al abandonarlo, una vez termine cualquier envío que ya esté en curso.
@@ -78,7 +89,9 @@ dependen de las acciones disponibles en el anfitrión. La app muestra las accion
   reciben únicamente los archivos destinados a cada uno. Al buscar o seleccionar se cierra la cámara o la grabadora.
   Una foto que se está descargando se abre cuando termina la descarga si el lector ha pulsado sobre ella.
 - En **Ajustes → Chats** se pueden silenciar los efectos de la conversación. La app usa `SoundPlayer` en primer plano.
-  Volver a leer el historial mantiene el silencio.
+  Desde la ficha se pueden silenciar los efectos de envío y recepción de ese chat en este dispositivo.
+  La preferencia queda asociada al identificador de conversación y la cuenta hasta que se quite el chat o
+  se cierre la sesión. Las notificaciones del sistema y la configuración de los canales se mantienen por separado.
 
 ### Verificación de una actualización
 
@@ -89,6 +102,9 @@ dependen de las acciones disponibles en el anfitrión. La app muestra las accion
    Alterna dos conversaciones, abre una foto y vuelve desde la información del grupo.
 3. Comprueba un enlace de notificación en frío, solicitudes pendientes y cierre de sesión. Verifica los anfitriones
    que integran solo la conversación de AlloSDK. Tienen que poder navegar y cerrar el lector sin el menú de Allo.
+4. Ejecuta `bloom test profile` desde `packages/sdk/bloom`. Prueba una ficha sin historial y otra con una foto
+   pendiente de abrir, un archivo y un enlace. Comprueba que al volver desde otro perfil se conserva el borrador
+   y que silenciar el chat deja intactos los sonidos de los demás.
 
 ## Rutas
 

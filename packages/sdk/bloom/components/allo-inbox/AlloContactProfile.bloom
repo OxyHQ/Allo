@@ -1,0 +1,255 @@
+import AlloChat
+import FileUpload
+
+/// One inspector body in a compact panel or beside a conversation. A host
+/// supplies the same header and real destinations, plus either an AlloChat
+/// or the local photos and captions it already has. No preview fetches a URL.
+public struct AlloContactProfile: View {
+  public let room: String
+  public let header: () -> View
+  public var trail: View? = none
+  public var sounds: AlloSoundOption? = none
+  public var handle: String = ""
+  public let contacts: [AlloChoice]
+  public var members: Bool = false
+  public var available: (String) -> Bool = { _ in true }
+  public var role: (String) -> String? = { _ in none }
+  public let open: (String) -> Void
+  public var chat: AlloChat? = none
+  public var photos: [AlloPhoto] = []
+  public var texts: [String] = []
+
+  public var body: some View {
+    VStack(alignment: .center, spacing: .lg) {
+      if let trail { trail }
+      header()
+      if sounds != none || !handle.isEmpty {
+        GroupedSection {
+          if let option = sounds {
+            GroupedSectionItem(
+              option.enabled ? String(
+                localized: "allo.profile.soundOff",
+                defaultValue: "Mute sounds for this chat",
+              ) : String(
+                localized: "allo.profile.soundOn",
+                defaultValue: "Enable sounds for this chat",
+              ),
+            )
+            .leadingView(Icon(option.enabled ? .volumeUp : .volumeMute).foreground(.primary))
+            .chevron(false)
+            .testID("allo-profile-sounds")
+            .onPress { option.toggle() }
+          }
+          if !handle.isEmpty {
+            GroupedSectionItem(String.common(.copy) + " " + handle)
+            .leadingView(Icon(.fileCopy).foreground(.primary))
+            .chevron(false)
+            .testID("allo-profile-copy")
+            .onPress { Task { await Pasteboard.general.setString(handle) } }
+          }
+        }
+      }
+      AlloContactLinks(
+        contacts: contacts,
+        members: members,
+        available: available,
+        role: role,
+        open: open,
+      )
+      AlloProfileMedia(room: room, chat: chat, photos: photos, texts: texts).id(room)
+    }
+    .frame(width: .full)
+    .padding(.lg)
+    .animation(.fade, room)
+  }
+}
+
+/// One snapshot of the local conversation, most recent first. Ignore pending
+/// uploads and the quoted excerpt of replies. A link may occur in a caption.
+public struct AlloProfileHistory {
+  public let photos: [AlloMessage]
+  public let files: [AlloMessage]
+  public let links: [URL]
+}
+
+public func alloProfileHistory(_ messages: [AlloMessage], room: String) -> AlloProfileHistory {
+  var photos: [AlloMessage] = []
+  var files: [AlloMessage] = []
+  var texts: [String] = []
+  for message in messages.reversed() {
+    guard !room.isEmpty, message.conversationId == room, alloPublishedMessage(message) else {
+      continue
+    }
+    if let file = message.attachment, !file.id.isEmpty {
+      if file.kind == "image" { photos.append(message) } else { files.append(message) }
+    }
+    if message.text.contains("://") {
+      texts.append(alloTurnText(message.text, hasAttachment: message.attachment != none).body)
+    }
+  }
+  return AlloProfileHistory(photos: photos, files: files, links: alloSharedLinks(texts))
+}
+
+/// Only explicit web links, not credentials, app links, or arbitrary schemes.
+/// Display the host parsed by the same URL object that opens on a tap.
+public func alloSharedLinks(_ texts: [String]) -> [URL] {
+  let link = Regex(pattern: "(?:^|[\\s(\\[<{\"'“])((?:https?)://[^\\s<>\"“”]+)", flags: "i")
+  let ending = Regex(pattern: "[.,;:!?\\]}'»。！？、]+$")
+  var links: [URL] = []
+  var seen = Set<String>()
+  for text in texts {
+    for candidate in text.matches(of: link) {
+      guard let raw = candidate.group(1) else { continue }
+      var address = raw.replacing(ending, with: "")
+      if address.hasSuffix(")") && !address.contains("(") { address = String(address.dropLast()) }
+      guard !address.contains("\\"), let safe = safeLinkURL(address), let url = URL.parse(
+        safe,
+      ), url.scheme == "https" ||
+        url.scheme == "http", !url.host.isEmpty, !url.absoluteString.contains(
+        Regex(pattern: "^https?://[^/?#]*@"),
+      ), !seen.contains(url.absoluteString) else { continue }
+      seen.insert(url.absoluteString)
+      links.append(url)
+    }
+  }
+  return links
+}
+
+private struct AlloProfileMedia: View {
+  let room: String
+  let chat: AlloChat?
+  let photos: [AlloPhoto]
+  let texts: [String]
+  @Environment(\.openURL) private var openURL
+  @State private var fileLimit = 4
+  @State private var linkLimit = 4
+
+  var body: some View {
+    let history = chat.map { alloProfileHistory($0.thread(room), room: room) }
+    let links = history?.links ?? alloSharedLinks(Array(texts.reversed()))
+    let files = history?.files ?? []
+    let images = history?.photos ?? []
+    VStack(alignment: .leading, spacing: .lg) {
+      if !images.isEmpty || !photos.isEmpty {
+        AlloSharedPhotos(photos: photos, room: room, chat: chat, messages: images)
+      }
+      if (images.isEmpty && photos.isEmpty) || files.isEmpty || links.isEmpty {
+        GroupedSection {
+          if images.isEmpty && photos.isEmpty {
+            GroupedSectionItem(
+              String(localized: "allo.inbox.photos", defaultValue: "Shared photos"),
+            )
+            .leadingView(Icon(.image))
+            .value("0")
+            .chevron(false)
+          }
+          if files.isEmpty {
+            GroupedSectionItem(
+              String(localized: "allo.profile.files", defaultValue: "Shared files"),
+            )
+            .leadingView(Icon(.attachment))
+            .value("0")
+            .chevron(false)
+          }
+          if links.isEmpty {
+            GroupedSectionItem(
+              String(localized: "allo.profile.links", defaultValue: "Shared links"),
+            )
+            .leadingView(Icon(.link))
+            .value("0")
+            .chevron(false)
+          }
+        }
+      }
+      if let chat, !files.isEmpty {
+        GroupedSection {
+          for message in files.prefix(fileLimit) {
+            if let file = message.attachment {
+              AlloProfileFile(chat: chat, message: message, file: file).id(message.id)
+            }
+          }
+          if files.count > fileLimit {
+            GroupedSectionItem(String.common(.showMore)).chevron(false).onPress { fileLimit += 12 }
+          }
+        }
+        .title(String(localized: "allo.profile.files", defaultValue: "Shared files"))
+      }
+      if !links.isEmpty {
+        GroupedSection {
+          for url in links.prefix(linkLimit) {
+            GroupedSectionItem(url.host)
+            .description(url.absoluteString)
+            .leadingView(Icon(.link))
+            .trailing(Icon(.arrowRightUp).foreground(.muted))
+            .chevron(false)
+            .label(url.absoluteString)
+            .onPress { openURL(url) }
+            .id(url.absoluteString)
+          }
+          if links.count > linkLimit {
+            GroupedSectionItem(String.common(.showMore)).chevron(false).onPress { linkLimit += 12 }
+          }
+        }
+        .title(String(localized: "allo.profile.links", defaultValue: "Shared links"))
+      }
+    }
+    .frame(width: .full)
+    .task(id: room) {
+      guard let chat, !room.isEmpty else { return }
+      let release = chat.attachmentReader(in: room)
+      defer { release() }
+      await Task.cancellation
+    }
+  }
+}
+
+private struct AlloProfileFile: View {
+  let chat: AlloChat
+  let message: AlloMessage
+  let file: AlloAttachment
+  @State private var saving = false
+  @State private var pending = AlloPendingAction()
+
+  var body: some View {
+    let state = chat.attachmentState(message.id)
+    let action = alloAttachmentAction(file.id, phase: state?.phase)
+    let unavailable = !chat.canAttach || action == .unavailable
+    let busy = saving || action == .wait
+    let name = file.name.isEmpty ? alloAttachmentWord(file.kind) : file.name
+    let detail = unavailable ? String(
+      localized: "allo.attachment.gone",
+      defaultValue: "This attachment is no longer available",
+    ) : busy ? String.common(.loading) : state?.phase == "failed" ? String.common(
+      .retry,
+    ) : formatFileSize(file.plain)
+    let save = String(
+      localized: "allo.attachment.saveFile",
+      args: ["name": name],
+      defaultValue: "Save {name}",
+    )
+    GroupedSectionItem(name)
+    .description(detail)
+    .leadingView(Icon(file.kind == "video" ? .videoOn : .attachment))
+    .trailing(Icon(.download).foreground(.primary))
+    .chevron(false)
+    .label((unavailable ? name : save) + ", " + detail)
+    .disabled(unavailable || busy)
+    .onPress {
+      guard !unavailable, !busy else { return }
+      let current = pending.begin()
+      saving = true
+      Task {
+        // The reader can keep an opening alive after the profile closed.
+        // Only this visible file row may present the system save dialog.
+        let opened = await chat.openAttachment(message)
+        guard current() else { return }
+        if opened != none { let _ = await chat.saveAttachment(message) }
+        saving = false
+      }
+    }
+    .onDisappear {
+      pending.cancel()
+      saving = false
+    }
+  }
+}

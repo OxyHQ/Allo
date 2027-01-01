@@ -13,6 +13,17 @@
       "someoneMissing": "找不到链接中的部分用户，请在这里选择。",
       "notAccepted": "对方不接受你的聊天。"
     },
+    "profile": {
+      "audio": "语音",
+      "callAudio": "呼叫{name}",
+      "callVideo": "与{name}视频通话",
+      "soundOff": "关闭此聊天的声音",
+      "soundOn": "开启此聊天的声音",
+      "noMembers": "没有其他成员",
+      "noGroups": "没有共同群组",
+      "files": "共享文件",
+      "links": "共享链接"
+    },
     "inbox": {
       "you": "你",
       "empty": "还没有消息",
