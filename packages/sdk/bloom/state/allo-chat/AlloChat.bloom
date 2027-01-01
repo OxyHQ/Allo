@@ -353,7 +353,7 @@ public func alloRefused(_ code: String) -> Bool {
   code == "not_accepted" || code == "forbidden"
 }
 
-/// A reaction in a private channel, decrypted on this device: one per person per message (a new one replaces it).
+/// A reaction in a chat or a private channel, decrypted on this device: one per person per message (a new one replaces it).
 public struct AlloSealedReaction: Codable, Equatable {
   public let conversationId: String
   /// The message (its event id) reacted to.
@@ -362,7 +362,7 @@ public struct AlloSealedReaction: Codable, Equatable {
   public let key: String
 }
 
-/// One reaction and how many people chose it, as a channel's post shows it.
+/// One reaction and how many people chose it.
 public struct AlloReactionCount: Equatable {
   public let key: String
   public let count: Int
@@ -381,6 +381,14 @@ public struct AlloMessage: Codable, Equatable, Identifiable {
   public var pending: Bool = false
   /// A photo, video or file it carries (ADR 0005); `text` is then its caption.
   public var attachment: AlloAttachment? = none
+}
+
+let ALLO_SENDING_PREFIX = "sending:"
+
+/// Only server events can be referenced by an id. A queued send and the
+/// local preview of a file in flight both get a new id on delivery.
+public func alloPublishedMessage(_ message: AlloMessage) -> Bool {
+  !message.pending && !message.id.isEmpty && !message.id.hasPrefix(ALLO_SENDING_PREFIX)
 }
 
 /// One device of the person's account, as the account's own list says it (`GET /v1/devices`).
@@ -556,6 +564,9 @@ public final class AlloChat {
   public private(set) var privacy: AlloPrivacySettings? = none
   /// Every message this device holds, oldest first (`thread(_:)` for one conversation).
   public private(set) var messages: [AlloMessage] = []
+  // Index once when a reaction changes. Reading a visible row should
+  // never walk all the reactions from all the person's conversations.
+  private var marks: [String: [AlloSealedReaction]] = [:]
   /// This device's id once registered.
   public private(set) var deviceId: String? = none
   /// Every version of this account's device list the log holds, newest first, as this device last verified it (its own
@@ -601,6 +612,7 @@ public final class AlloChat {
   var openings: [String: AlloAttachmentState] = [:]
   /// The opened copies, oldest first.
   @ObservationIgnored var openedFiles: [AlloOpenedFile] = []
+  @ObservationIgnored let attachmentOwners = AlloAttachmentOwners()
 
   /// `store` keeps what is not secret (which device this installation is, the state's generation); `vault` the keys and the
   /// sealed state (a test gives its own of each).
@@ -865,11 +877,12 @@ public final class AlloChat {
     if !text.isEmpty {
       record = try JSON.decode(AlloChatRecord.self, from: text)
       // An attachment's bubble whose send the app did not live to finish: nothing was sent.
-      record.messages = record.messages.filter { !$0.id.hasPrefix("sending:") }
+      record.messages = record.messages.filter { !$0.id.hasPrefix(ALLO_SENDING_PREFIX) }
     }
     let id = try await self.identityOf(engine)
     self.engine = engine
     self.record = record
+    self.marks = record.reactions.grouped(by: { $0.messageId })
     self.deviceId = id
     if let device = id {
       self.store.set(device, for: self.deviceKey)
@@ -1034,6 +1047,7 @@ public final class AlloChat {
     self.deviceId = none
     self.releaseAttachments()
     self.record = AlloChatRecord()
+    self.marks = [:]
     self.publish()
     self.phase = AlloChatPhase.unavailable("removed")
   }
@@ -1789,6 +1803,10 @@ public final class AlloChat {
     if mine.count > ALLO_MESSAGES_KEPT {
       let drop = mine[0].id
       self.record.messages = self.record.messages.filter { $0.id != drop }
+      if self.marks[drop] != none {
+        self.record.reactions = self.record.reactions.filter { $0.messageId != drop }
+        self.marks.removeValue(forKey: drop)
+      }
     }
     self.record.conversations = self.record.conversations.map { c in
       if c.id != message.conversationId {
@@ -1806,31 +1824,48 @@ public final class AlloChat {
 
   /// The person opened the conversation: nothing unread in it.
   public func markRead(_ conversationId: String) {
-    // Mounts and layout changes can ask more than once. Do not publish a
-    // fresh inbox or save the device again if the reader already caught up.
-    if !self.clearUnread(conversationId) { return }
+    markChatsRead([conversationId])
+  }
+
+  /// Update multiple rows with one publish and one device save. Opening
+  /// a reader twice, or marking an already read row, changes nothing.
+  public func markChatsRead(_ ids: [String]) {
+    changeUnread(Set(ids), unread: false)
+  }
+
+  /// A local reminder. Never replace a real incoming count with one.
+  public func markUnread(_ conversationId: String) {
+    changeUnread(Set([conversationId]), unread: true)
+  }
+
+  private func changeUnread(_ ids: Set<String>, unread: Bool) {
+    if !updateUnread(ids, unread: unread) { return }
     Task.run { _ in
-      let _ = try? await self.exclusive { try await self.markReadNow(conversationId) }
-    }
-  }
-
-  func markReadNow(_ conversationId: String) async throws {
-    let _ = self.clearUnread(conversationId)
-    try await self.save()
-  }
-
-  func clearUnread(_ conversationId: String) -> Bool {
-    guard self.record.conversations.contains(where: { $0.id == conversationId && $0.unread > 0 }) else { return false }
-    self.record.conversations = self.record.conversations.map { c in
-      if c.id != conversationId {
-        return c
+      let _ = try? await self.exclusive {
+        // Another tab may have saved a newer device record.
+        let _ = await self.updateUnread(ids, unread: unread)
+        try await self.save()
       }
-      var next = c
-      next.unread = 0
-      return next
     }
-    self.publish()
-    return true
+  }
+
+  private func updateUnread(_ ids: Set<String>, unread: Bool) -> Bool {
+    var changed = false
+    var next = self.record.conversations
+    for i in 0..<next.count {
+      let room = next[i]
+      if !ids.contains(room.id) || (room.unread > 0) == unread { continue }
+      if unread && (room.request || !room.channelId.isEmpty) { continue }
+      var item = room
+      item.unread = unread ? 1 : 0
+      next[i] = item
+      changed = true
+    }
+    if changed {
+      self.record.conversations = next
+      self.publish()
+    }
+    return changed
   }
 
   /// Sends `text` in a conversation this device is in (the inbox's composer).
@@ -2296,6 +2331,41 @@ public final class AlloChat {
     guard let conversation = self.record.conversations.first(where: { $0.id == conversationId && !$0.channelId.isEmpty }) else {
       return AlloSendOutcome.failed("not_found")
     }
+    return (try? await self.exclusive {
+      await self.sendReaction(key, to: messageId, in: conversation, remove: remove)
+    }) ?? AlloSendOutcome.failed("failed")
+  }
+
+  /// Only a published turn in an active, accepted chat may be reacted to.
+  /// Selecting one's current emoji takes it back, as in the Studio reader.
+  public func reactToMessage(_ key: String, to message: AlloMessage) async -> AlloSendOutcome {
+    guard !key.isEmpty, alloPublishedMessage(message) else { return .failed("not_found") }
+    guard await self.start() else { return .unavailable }
+    return (try? await self.exclusive { await self.reactToTurn(key, message) }) ?? AlloSendOutcome.failed("failed")
+  }
+
+  private func reactToTurn(_ key: String, _ message: AlloMessage) async -> AlloSendOutcome {
+    guard let room = self.record.conversations.first(where: { $0.id == message.conversationId }),
+      room.channelId.isEmpty, !room.request, !room.peerLeft, !alloIsPending(room.id),
+      self.record.messages.contains(where: { $0.id == message.id && $0.conversationId == room.id && alloPublishedMessage($0) }) else {
+      return AlloSendOutcome.failed("not_found")
+    }
+    let remove = self.ownReaction(message.id, in: room.id) == key
+    return await self.sendReaction(key, to: message.id, in: room, remove: remove)
+  }
+
+  public func myReaction(to message: AlloMessage) -> String? {
+    self.ownReaction(message.id, in: message.conversationId)
+  }
+
+  /// A turn shows the reader's own reaction, then the most common one.
+  public func reaction(to message: AlloMessage) -> String {
+    guard let group = self.marks[message.id], !group.isEmpty else { return "" }
+    if let mine = self.ownReaction(message.id, in: message.conversationId) { return mine }
+    return self.reactionCounts(message.id, in: message.conversationId).first?.key ?? ""
+  }
+
+  private func sendReaction(_ key: String, to messageId: String, in conversation: AlloConversation, remove: Bool) async -> AlloSendOutcome {
     let body = jsonObject([
       "v": Int.encode(1),
       "t": String.encode("reaction"),
@@ -2303,10 +2373,6 @@ public final class AlloChat {
       "key": String.encode(key),
       "op": String.encode(remove ? "remove" : "add"),
     ])
-    return (try? await self.exclusive { await self.reactNow(body, in: conversation) }) ?? AlloSendOutcome.failed("failed")
-  }
-
-  func reactNow(_ body: JSONValue, in conversation: AlloConversation) async -> AlloSendOutcome {
     let outcome = await self.attempt { let _ = try await self.postSealed(JSON.stringify(body), in: conversation) }
     if outcome == AlloSendOutcome.sent {
       self.rememberReaction(conversation.id, body, from: self.host.accountId)
@@ -2317,9 +2383,13 @@ public final class AlloChat {
 
   /// The reactions to one message of a private channel, the most chosen first.
   public func reactions(to messageId: String, inChannel conversationId: String) -> [AlloReactionCount] {
+    self.reactionCounts(messageId, in: conversationId)
+  }
+
+  private func reactionCounts(_ messageId: String, in conversationId: String) -> [AlloReactionCount] {
     var counts: [String: Int] = [:]
-    for r in self.record.reactions {
-      if r.conversationId == conversationId && r.messageId == messageId {
+    for r in self.marks[messageId] ?? [] {
+      if r.conversationId == conversationId {
         counts[r.key] = (counts[r.key] ?? 0) + 1
       }
     }
@@ -2328,7 +2398,11 @@ public final class AlloChat {
 
   /// This person's own reaction to one message of a private channel, none when they left none.
   public func myReaction(to messageId: String, inChannel conversationId: String) -> String? {
-    self.record.reactions.first(where: { $0.conversationId == conversationId && $0.messageId == messageId && $0.account == self.host.accountId })?.key
+    self.ownReaction(messageId, in: conversationId)
+  }
+
+  private func ownReaction(_ messageId: String, in conversationId: String) -> String? {
+    self.marks[messageId]?.first(where: { $0.conversationId == conversationId && $0.account == self.host.accountId })?.key
   }
 
   /// The private channel `channelId`'s conversation (the id its group carries), when this device is in it.
@@ -2559,11 +2633,16 @@ public final class AlloChat {
     if target.isEmpty || key.isEmpty {
       return
     }
-    self.record.reactions = self.record.reactions.filter { !($0.conversationId == conversationId && $0.messageId == target && $0.account == account) }
+    var group = (self.marks[target] ?? []).filter { $0.conversationId != conversationId || $0.account != account }
     if message["op"]?.string != "remove" {
-      self.record.reactions.append(AlloSealedReaction(conversationId: conversationId, messageId: target, account: account, key: key))
+      group.append(AlloSealedReaction(conversationId: conversationId, messageId: target, account: account, key: key))
     }
-    self.publish()
+    self.record.reactions = self.record.reactions.filter { $0.messageId != target } + group
+    if group.isEmpty {
+      self.marks.removeValue(forKey: target)
+    } else {
+      self.marks[target] = group
+    }
   }
 
   // MARK: Receiving
@@ -3038,6 +3117,8 @@ public final class AlloChat {
       }
       self.record.conversations = self.record.conversations.filter { $0.id != conversationId }
       self.record.messages = self.record.messages.filter { $0.conversationId != conversationId }
+      self.record.reactions = self.record.reactions.filter { $0.conversationId != conversationId }
+      self.marks = self.record.reactions.grouped(by: { $0.messageId })
       self.publish()
       try await self.save()
       return true

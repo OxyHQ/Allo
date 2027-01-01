@@ -2,6 +2,7 @@
 // the screen's toolbar over Allo's invitation to sign in with Oxy (the Expo app's welcome: one account for every Oxy app, chats
 // end-to-end encrypted). Signed in, the screen itself.
 
+import AppShell
 import Session
 import SettingsDialog
 
@@ -19,6 +20,7 @@ struct SignedOutInvitation: View {
         .testID("allo-sign-in")
         .onPress { Session.shared.signIn() },
       )
+      .frame(width: .full, maxWidth: "440")
     }
     .justify(.center)
     .padding("2xl")
@@ -47,10 +49,17 @@ public struct SessionGate: View {
   public var body: some View {
     if session.signedIn {
       content
-    } else if session.resolving {
-      ScrollView { ListSkeleton() }.frame(width: .full).topToolbar(toolbar())
     } else {
-      ScrollView { SignedOutInvitation(description: description) }.frame(width: .full).topToolbar(toolbar())
+      PanelRow(docked: Viewport.shared.fits(768.0)) {
+        ShellPanel {
+          ScrollView {
+            if session.resolving { ListSkeleton() }
+            else { SignedOutInvitation(description: description) }
+          }
+          .frame(width: .full)
+          .topToolbar(toolbar())
+        }
+      }
     }
   }
 }

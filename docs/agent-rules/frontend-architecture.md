@@ -9,12 +9,15 @@ The Expo app it replaced was never launched and is in git history only.
   are AlloSDK's screens (`packages/sdk/bloom`), the same ones Mention shows. The app hands them its navigation (callbacks), its
   session (`AlloChatHost`, `AlloPeople`, `AlloChannelsHost`) and its theme. A screen never lives twice: what another host could use
   goes in the SDK, with an option for what differs (`root`, `leading`), never an app-specific branch.
+- The [shared chat components](../allo-bloom-app.md#dónde-se-construye-cada-pantalla) own presentation for both Allo and
+  Studio. Keep transport, navigation callbacks, capability checks and directory data at the host boundary. Only pass actions
+  supported by that host. Test the narrow reader, wide list and conversation, and the standalone conversation in an SDK consumer.
 - **Bloom's pieces only.** Every screen uses Bloom's `TopToolbar`, `Button`, surfaces and lists; the shell is Bloom's `AiChatShell`
   with BloomUI's `Sidebar` (docked from 768, the reveal drawer below) and the `NavigationStack`'s tabs; the settings are BloomUI's
   `SettingsDialog` (a dialog on the web, the stack's screens on Android). A missing piece is fixed in Bloom (`scripts/ship.sh` on
   Bloom's `main`), never hand-built here.
 - **Layout and theme.** Pure flow layout (stacks, their spacing, padding and frames); the theme is set once at the root
-  (`.colorPreset`, the account's colour or Allo's green) and everything inherits it; no literal colours, no shadows; a screen that
+  (`.colorPreset`, the account's colour or the shared monochrome preset) and everything inherits it; no literal colours, no shadows; a screen that
   reads data draws Bloom's skeleton, never a spinner.
 - **Where the API is** comes from the build (`bloom.json`'s `config`, Bloom ADR 0012): `BuildConfig.alloApi` is
   `https://api.allo.you` in a release build and the backend on this machine (`bun run dev:backend`, port 4140; a phone over

@@ -6,6 +6,13 @@ import Conversation
 private let noMailbox: AlloMailbox? = none
 let alloReadingList = EnvironmentKey("alloReadingList", default: noMailbox)
 
+/// Only hosts with a recipient picker supply a forward action.
+struct AlloForward {
+  let choose: (String) -> Void
+}
+private let noForward: AlloForward? = none
+let alloForward = EnvironmentKey("alloForward", default: noForward)
+
 /// One model for the timeline, its header and the editor. It belongs to
 /// a single conversation. Opening history never replays a delivery effect.
 @Observable
@@ -21,8 +28,8 @@ public final class AlloReader {
   }
   public var searching = false
   public var query = ""
-  public private(set) var reveal: ConversationReveal? = none
-  @ObservationIgnored private var token = 0
+  public let focus = AlloMessageFocus()
+  public var reveal: ConversationReveal? { focus.reveal }
   @ObservationIgnored private var delivered = Set<String>()
   @ObservationIgnored private var lastCue = ""
   @ObservationIgnored private let opened: Double
@@ -79,14 +86,19 @@ public final class AlloReader {
 
   public func find(_ results: [String], step: Int) {
     guard !results.isEmpty else {
-      reveal = none
+      focus.clear()
       return
     }
     let index = results.firstIndex(of: reveal?.id ?? "") ?? -1
     let at = index < 0 || step == 0 ? results.count - 1 : (index + step + results.count) %
       results.count
-    token += 1
-    reveal = ConversationReveal(id: results[at], token: token, held: true)
+    focus.show(results[at], held: true)
+  }
+
+  func jump(to id: String) {
+    selected.clear()
+    closeSearch()
+    focus.show(id)
   }
 
   public func dismissTools() {
@@ -96,16 +108,32 @@ public final class AlloReader {
   public func closeSearch() {
     searching = false
     query = ""
-    reveal = none
+    focus.clear()
   }
 
   public func transcript(_ messages: [AlloMessage]) -> String {
     let chosen = Set(selected.ids)
-    return messages
-      .filter { chosen.contains($0.id) }
-      .map { alloMessageLine($0) }
-      .joined(separator: "\n")
+    let turns = messages.filter { chosen.contains($0.id) }
+    guard turns.count == chosen.count else { return "" }
+    return turns.map { alloMessageLine($0) }.joined(separator: "\n")
   }
+}
+
+/// Preserve transcript order. Never silently omit a selected attachment,
+/// pending message or missing row, or include the quoted sender's words.
+public func alloForwardText(_ messages: [AlloMessage], ids: [String]) -> String {
+  guard !ids.isEmpty else { return "" }
+  let chosen = Set(ids)
+  var lines: [String] = []
+  for message in messages {
+    if !chosen.contains(message.id) { continue }
+    guard alloPublishedMessage(message), message.attachment == none else { return "" }
+    let body = alloTurnText(message.text).body
+    guard !body.trimmed().isEmpty else { return "" }
+    lines.append(body)
+  }
+  guard lines.count == chosen.count else { return "" }
+  return lines.joined(separator: "\n")
 }
 
 /// Both direct chats and groups use the same toolbar and scroll owner.
@@ -113,6 +141,8 @@ struct AlloReaderBar: View {
   let reader: AlloReader
   let messages: [AlloMessage]
   let composer: View
+  let replies: Bool
+  @Environment(\.alloForward) private var forward: AlloForward?
 
   var body: some View {
     VStack(spacing: .none) {
@@ -124,20 +154,20 @@ struct AlloReaderBar: View {
 
   private func controls() -> some View {
     if !reader.selected.ids.isEmpty {
-      IslandRow {
-        Button(icon: .close, label: String.common(.cancel))
-        .onPress { reader.selected.clear() }
-        .keyboardShortcut("Escape")
-        ToolbarGroup {
-          Text(String(reader.selected.ids.count)).font(.headline)
-          Button(icon: .fileCopy, label: String.common(.copy))
-          .onPress {
-            let text = reader.transcript(messages)
-            reader.selected.clear()
-            if !text.isEmpty { Task { await Pasteboard.general.setString(text) } }
-          }
-        }
-      }
+      let text = replies && forward != none ? alloForwardText(messages, ids: reader.selected.ids) : ""
+      AlloSelectionBar(
+        selection: reader.selected,
+        focus: reader.focus,
+        menu: Binding(get: reader.menu, set: { key in reader.menu = key }),
+        copy: {
+          let copied = reader.transcript(messages)
+          if !copied.isEmpty { Task { await Pasteboard.general.setString(copied) } }
+        },
+        forward: text.isEmpty ? none : {
+          reader.selected.clear()
+          forward?.choose(text)
+        },
+      )
     } else if reader.searching {
       let hits = reader.matching(messages)
       IslandRow {

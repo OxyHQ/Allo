@@ -115,9 +115,9 @@ public final class Session {
     return user.color ?? user.raw.object?["themePreference"]?.object?["colorPreset"]?.string
   }
 
-  /// The colour the app wears: the account's own, else Allo's green.
+  /// Follow the account when it has a colour. The default matches Allo in Studio.
   public var colorPreset: ColorPreset {
-    accountColor.flatMap { namedColorPreset($0) } ?? .green
+    accountColor.flatMap { namedColorPreset($0) } ?? .mono
   }
 
   /// The cold boot, once: the account this app or the device holds, or nobody. It never signs in by itself.

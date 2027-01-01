@@ -243,6 +243,42 @@ struct AlloOpenedFile {
   let document: PickedDocument
 }
 
+/// A reader and an album can overlap during navigation. A completion from
+/// an old reader must not repopulate its cache or replace a new attempt.
+@MainActor
+final class AlloAttachmentOwners {
+  private var sequence = 0
+  private var attempts: [String: Int] = [:]
+  private var rooms: [String: String] = [:]
+  var readers: [Int: String] = [:]
+  var albums: [Int: Set<String>] = [:]
+
+  func next() -> Int {
+    sequence += 1
+    return sequence
+  }
+
+  func begin(_ id: String, in room: String) -> () -> Bool {
+    let ticket = next()
+    attempts[id] = ticket
+    rooms[id] = room
+    return { self.attempts[id] == ticket }
+  }
+
+  func retire(_ id: String) {
+    attempts.removeValue(forKey: id)
+    rooms.removeValue(forKey: id)
+  }
+
+  func held(_ id: String) -> Bool { albums.values.contains(where: { $0.contains(id) }) }
+
+  func room(of id: String) -> String? { rooms[id] }
+
+  func ids(in room: String) -> [String] {
+    rooms.keys.filter { rooms[$0] == room }
+  }
+}
+
 /// A neutral name for a sealed file: what Oxy files and its type filter see instead of the real one.
 func alloSealedName() -> String {
   "allo-" + SecureRandom.hex(byteCount: 12) + ".bin"
@@ -280,7 +316,7 @@ extension AlloChat {
     if !(await self.start()) {
       return AlloSendOutcome.unavailable
     }
-    let echo = "sending:" + SecureRandom.hex(byteCount: 12)
+    let echo = ALLO_SENDING_PREFIX + SecureRandom.hex(byteCount: 12)
     var encoded = document
     var sealed: PickedDocument? = none
     var uploaded = ""
@@ -462,8 +498,11 @@ extension AlloChat {
     guard let engine = self.engine else {
       return none
     }
+    let current = self.attachmentOwners.begin(message.id, in: message.conversationId)
     self.openings[message.id] = AlloAttachmentState(phase: "opening")
-    guard let address = await attachments.url(attachment.id), let source = URL.parse(address) else {
+    let resolved = await attachments.url(attachment.id)
+    guard current() else { return none }
+    guard let address = resolved, let source = URL.parse(address) else {
       self.openings[message.id] = AlloAttachmentState(phase: "gone")
       return none
     }
@@ -471,9 +510,11 @@ extension AlloChat {
     var writer: FileWriter? = none
     do {
       let fetched = try await FileBytes.fetch(source, name: alloSealedName(), mimeType: "application/octet-stream", onProgress: { received in
+        guard current() else { return }
         self.openings[message.id] = AlloAttachmentState(phase: "opening", progress: 0.7 * Double(received) / Double(max(1, attachment.size)))
       })
       cipher = fetched
+      guard current() else { throw AlloAttachmentAccountGone() }
       if try await FileBytes.size(of: fetched.url) != attachment.size {
         throw AlloStepError(code: "size")
       }
@@ -485,19 +526,24 @@ extension AlloChat {
         let slice = try await FileBytes.read(fetched.url, offset: index * step, length: step)
         let opened = try await engine.fileOpen(key: attachment.key, index: index, last: index == count - 1, ciphertext: slice)
         try await made.append(opened)
+        guard current() else { throw AlloAttachmentAccountGone() }
         self.openings[message.id] = AlloAttachmentState(phase: "opening", progress: 0.7 + 0.3 * Double(index + 1) / Double(count))
       }
       fetched.release()
       cipher = none
       let done = try await made.finish()
+      guard current() else {
+        done.release()
+        return none
+      }
       self.keepOpened(message.id, done)
-      return done.url.absoluteString
+      return self.openings[message.id]?.url
     } catch {
       cipher?.release()
       if let unfinished = writer {
         await unfinished.discard()
       }
-      self.openings[message.id] = AlloAttachmentState(phase: "failed")
+      if current() { self.openings[message.id] = AlloAttachmentState(phase: "failed") }
       return none
     }
   }
@@ -507,10 +553,36 @@ extension AlloChat {
     self.openedFiles = self.openedFiles.filter { $0.id != id } + [AlloOpenedFile(id: id, document: document)]
     self.openings[id] = AlloAttachmentState(phase: "opened", progress: 1.0, url: document.url.absoluteString)
     while self.openedFiles.count > ALLO_ATTACHMENTS_KEPT {
-      let oldest = self.openedFiles[0]
+      // A late prefetch may not displace a visible page. If every cached
+      // image is held by the viewer, the late prefetch itself is discarded.
+      guard let oldest = self.openedFiles.first(where: { !self.attachmentOwners.held($0.id) }) else { return }
       oldest.document.release()
+      self.attachmentOwners.retire(oldest.id)
       self.openings.removeValue(forKey: oldest.id)
       self.openedFiles = self.openedFiles.filter { $0.id != oldest.id }
+    }
+  }
+
+  /// Hold the exact pages the user opened, across virtual row recycling.
+  public func holdGallery(_ ids: [String]) -> () -> Void {
+    let ticket = self.attachmentOwners.next()
+    self.attachmentOwners.albums[ticket] = Set(ids)
+    let room = ids.first.flatMap { self.attachmentOwners.room(of: $0) }
+    let close = room.map { self.attachmentReader(in: $0) }
+    return {
+      self.attachmentOwners.albums.removeValue(forKey: ticket)
+      close?()
+    }
+  }
+
+  /// Only the last reader of a room releases its local documents.
+  public func attachmentReader(in room: String) -> () -> Void {
+    let ticket = self.attachmentOwners.next()
+    self.attachmentOwners.readers[ticket] = room
+    return {
+      guard self.attachmentOwners.readers.removeValue(forKey: ticket) != none,
+        !self.attachmentOwners.readers.values.contains(room) else { return }
+      self.releaseCopies(self.attachmentOwners.ids(in: room))
     }
   }
 
@@ -526,12 +598,20 @@ extension AlloChat {
     return (try? await FileBytes.save(url, name: attachment.name, mimeType: attachment.mime)) ?? false
   }
 
-  /// Lets every opened copy go (the conversation closed).
-  public func releaseAttachments() {
-    for held in self.openedFiles {
-      held.document.release()
-      self.openings.removeValue(forKey: held.id)
+  private func releaseCopies(_ ids: [String]) {
+    let expired = Set(ids)
+    for id in ids {
+      self.attachmentOwners.retire(id)
+      self.openings.removeValue(forKey: id)
     }
-    self.openedFiles = []
+    for held in self.openedFiles { if expired.contains(held.id) { held.document.release() } }
+    self.openedFiles = self.openedFiles.filter { !expired.contains($0.id) }
+  }
+
+  /// Account teardown also invalidates downloads that have not finished.
+  public func releaseAttachments() {
+    self.attachmentOwners.readers = [:]
+    self.attachmentOwners.albums = [:]
+    self.releaseCopies(Array(self.openings.keys))
   }
 }

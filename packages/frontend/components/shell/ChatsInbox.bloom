@@ -4,61 +4,43 @@ import AlloInbox
 import AppShell
 import PrivacyKit
 import Routes
+import Session
 
-/// Opening the first chat pushes its address. Picking a different row in
-/// the same wide workspace replaces only the current reader's history entry.
+/// Bind the routed workspace to the active account and its real services.
 public struct ChatsInbox: View {
   public var conversation: String = ""
   public var draft: String = ""
   public var focus: String = ""
 
-  private func open(_ route: Route) {
-    if threadSplit() && !conversation.isEmpty {
-      replace(route)
-    } else {
-      push(route)
-    }
-  }
+  private let sounds = AlloChatSounds.shared
 
   public var body: some View {
     if let chat = AlloApp.shared.chat() {
-      let selected = conversation.isEmpty ? "" : (chat.conversation(named: conversation)?.id ?? conversation)
-      let inbox = AlloApp.shared.mailbox(chat)
-      AlloInboxScreen(
-        chat: chat,
-        people: AlloApp.shared.people(),
-        onOpen: { id in if selected != id { open(Route.conversation(id: id, text: none)) } },
-        root: true,
-        leading: alloMenuButton(),
+      AlloWorkspace(
+        chat: chat, people: AlloApp.shared.people(), mailbox: AlloApp.shared.mailbox(chat),
+        conversation: conversation, draft: draft, focus: focus,
+        sounds: AlloSoundOption(enabled: sounds.enabled, toggle: { sounds.setEnabled(!sounds.enabled) }),
         channels: AlloApp.shared.channels(),
-        onOpenChannel: { handle in open(Route.channel(handle: handle)) },
-        title: String(localized: "tabs.chats", defaultValue: "Chats"),
-        mailbox: inbox,
-        selection: selected,
-        reader: conversation.isEmpty ? none : {
-          AlloConversationScreen(
-            chat: chat,
-            people: AlloApp.shared.people(),
-            conversationId: conversation,
-            block: { person in await alloBlock(person) },
-            onClosed: { if canDismiss() { dismiss() } else { replace(Route.chats) } },
-            draft: draft,
-            focus: focus,
-          )
-          .id(conversation)
+        onChannel: { handle in
+          let route = Route.channel(handle: handle)
+          if threadSplit() && !conversation.isEmpty { replace(route) } else { push(route) }
         },
-        docked: Viewport.shared.fits(768.0),
+        block: alloBlocker(chat.accountId),
       )
       .id(chat.accountId)
     }
   }
 }
 
-/// A request's Block: the person blocked on Allo (Settings → Privacy → Blocked lists them).
+/// Bind the request to its owner's scoped client before opening a confirmation.
+/// A switch while the dialog or the request is pending retires this action.
 @MainActor
-func alloBlock(_ person: String) async -> Bool {
-  guard let store = AlloApp.shared.privacy() else {
-    return false
+private func alloBlocker(_ owner: String) -> ((String) async -> Bool)? {
+  let session = Session.shared
+  guard session.accountId == owner, let store = AlloApp.shared.privacy() else { return none }
+  return { person in
+    guard await session.accountId == owner else { return false }
+    let blocked = await store.block(person)
+    return await session.accountId == owner && blocked
   }
-  return await store.block(person)
 }

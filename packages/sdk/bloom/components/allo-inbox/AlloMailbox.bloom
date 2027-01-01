@@ -1,5 +1,39 @@
 import AlloChat
+import AlloShare
 import AppShell
+
+/// Search the local history once per query, never once for every row.
+/// Only matches for the supplied inbox can become visible in its sections.
+@MainActor
+public func alloMatchingRooms(
+  _ query: String,
+  inbox: [AlloConversation],
+  messages: [AlloMessage],
+  names: AlloInboxPeople,
+) -> Set<String> {
+  let phrase = query.trimmed().foldedForSearch()
+  var matched: Set<String> = []
+  if phrase.isEmpty { return matched }
+  for room in inbox {
+    let accounts = room.group ? room.members : [room.peer]
+    if accounts.contains(where: { account in
+      guard let person = names.known[account] else { return false }
+      return person.name.foldedForSearch().contains(phrase) ||
+        (!person.handle.isEmpty && ("@" + person.handle).foldedForSearch().contains(phrase))
+    }) {
+      matched.insert(room.id)
+    }
+  }
+  let visible = Set(inbox.map { $0.id })
+  for message in messages {
+    let id = message.conversationId
+    if !visible.contains(id) || matched.contains(id) { continue }
+    if message.text.foldedForSearch().contains(phrase) || message.attachment?.name.foldedForSearch().contains(phrase) == true {
+      matched.insert(id)
+    }
+  }
+  return matched
+}
 
 /// A pinned conversation occupies exactly one slot in the workspace.
 /// Searches and the unread filter present every match as a normal row.
@@ -11,12 +45,48 @@ public struct AlloInboxSections {
   }
 }
 
-/// Only conversation and channel identifiers survive a restart. As with
+/// Only identifiers and built-in icon indices survive a restart. As with
 /// AlloRecents the host forgets these preferences when the account leaves.
 /// Queries, names, text and media never enter the preferences store.
 private struct MailboxFolders: Codable, Equatable {
   var pinned: [String] = []
   var archived: [String] = []
+  var marks: [String: Int]? = none
+  var messagePins: [String: String]? = none
+}
+
+/// One outstanding confirmation or submission. Capture the returned
+/// callback before suspending. It succeeds once, and only while this
+/// screen and account still own the operation.
+@MainActor
+public final class AlloPendingAction {
+  private var generation = 0
+
+  public init() {}
+
+  public func begin() -> () -> Bool {
+    generation += 1
+    let ticket = generation
+    return {
+      guard self.generation == ticket else { return false }
+      self.cancel()
+      return true
+    }
+  }
+
+  public func cancel() { generation += 1 }
+
+  /// A request can remove its own row before a delayed save returns.
+  /// Let the enclosing route, not the disappearing row, own dismissal.
+  public func whileCurrent(_ action: (() -> Void)?) -> (() -> Void)? {
+    guard let action else { return none }
+    let ticket = generation
+    return {
+      guard ticket == self.generation else { return }
+      self.cancel()
+      action()
+    }
+  }
 }
 
 @MainActor
@@ -31,10 +101,69 @@ public final class AlloMailbox {
   public let onSent: () -> Void
   public let onReceived: () -> Void
   public let selection = ItemSelection()
+  public let groupCreation = AlloPendingAction()
+  @ObservationIgnored private let inspection = AlloPendingAction()
+  /// Only the creating session can say "you created this group".
+  var createdGroup = ""
   public var query = ""
   public var unreadOnly = false
   public var inArchive = false
   public var hideList = false
+  public var editingPins = false
+  public private(set) var details: AlloDetails? = none
+  public var folder: String { inArchive ? "archive" : unreadOnly ? "unread" : "all" }
+
+  public func showFolder(_ destination: String) {
+    guard ["all", "archive", "unread"].contains(destination) else { return }
+    reset()
+    inArchive = destination == "archive"
+    unreadOnly = destination == "unread"
+  }
+
+  public func inspect(_ target: AlloDetails?) {
+    inspection.cancel()
+    details = details == target ? none : target
+  }
+
+  /// Returning from Leave may dismiss only the inspector it came from,
+  /// even if the user closed that inspector and opened the same one again.
+  public func afterLeaving(_ id: String, onLeft: (String) -> Void) -> () -> Void {
+    let finish = inspection.whileCurrent({
+      guard self.details == .group(id) else { return }
+      self.inspect(none)
+      self.remove(id)
+      onLeft(id)
+    })
+    return { finish?() }
+  }
+
+  /// A wide root may preview a previously read chat. Never switch to a
+  /// different composer behind the user when that chat receives a message.
+  public func preview(in rooms: [AlloConversation], keeping previous: String) -> String {
+    guard !inArchive && !unreadOnly else { return "" }
+    if !previous.isEmpty, let room = rooms.first(where: { $0.id == previous }) {
+      if room.request || isArchived(previous) { return "" }
+      // Don't remove an open composer with unsent files under the user.
+      return room.unread == 0 || drafts[previous]?.composing == true ? previous : ""
+    }
+    return rooms.first(where: { !$0.request && $0.unread == 0 && !isArchived($0.id) })?.id ?? ""
+  }
+
+  public func toggleList() {
+    if details != none && !threadListFitsWithInspector(navigation: true) {
+      inspect(none)
+      hideList = false
+    } else {
+      hideList = !hideList
+    }
+  }
+
+  public func opened() {
+    selection.clear()
+    editingPins = false
+    undo = none
+    inspect(none)
+  }
 
   public init(account: String = "", onSent: () -> Void = {}, onReceived: () -> Void = {}) {
     self.onSent = onSent
@@ -78,20 +207,67 @@ public final class AlloMailbox {
   }
 
   public func forget() {
+    groupCreation.cancel()
     for draft in drafts.values { draft.forget() }
     drafts = [:]
     if !owner.isEmpty { store.remove(owner) }
     folders = MailboxFolders()
+    createdGroup = ""
     undo = none
     reset()
   }
 
   public func reset() {
+    opened()
     query = ""
     unreadOnly = false
     inArchive = false
     hideList = false
-    selection.clear()
+  }
+
+  public func groupMark(_ id: String) -> String {
+    guard let index = folders.marks?[id], index >= 0, index < alloGroupMarks.count else { return "" }
+    return alloGroupMarks[index]
+  }
+
+  /// Store only the index of a built-in icon for this account, never the
+  /// name of the group, its members, their photos or message text.
+  public func setGroupMark(_ mark: String, for id: String) {
+    var marks = folders.marks ?? [:]
+    if let index = alloGroupMarks.firstIndex(where: { $0 == mark }) {
+      marks[id] = index
+    } else {
+      marks.removeValue(forKey: id)
+    }
+    var next = folders
+    next.marks = marks
+    undo = none
+    update(next)
+  }
+
+  /// Message pins are personal. Only an event id is retained. The preview
+  /// always comes from this device's current conversation.
+  public func isMessagePinned(_ message: AlloMessage) -> Bool {
+    folders.messagePins?[message.conversationId] == message.id
+  }
+
+  public func pinnedMessage(_ messages: [AlloMessage]) -> AlloMessage? {
+    guard let room = messages.first?.conversationId, let id = folders.messagePins?[room] else { return none }
+    return messages.first(where: { $0.id == id && $0.conversationId == room })
+  }
+
+  public func toggleMessagePin(_ message: AlloMessage) {
+    guard alloPublishedMessage(message) else { return }
+    var pins = folders.messagePins ?? [:]
+    if isMessagePinned(message) {
+      pins.removeValue(forKey: message.conversationId)
+    } else {
+      pins[message.conversationId] = message.id
+    }
+    var next = folders
+    next.messagePins = pins
+    undo = none
+    update(next)
   }
 
   public func isPinned(_ id: String) -> Bool { folders.pinned.contains(id) }
@@ -116,17 +292,22 @@ public final class AlloMailbox {
 
   public func pin(_ id: String) {
     undo = none
-    let pinned = isPinned(id) ? folders.pinned.filter { $0 != id } : [id] + folders.pinned
-    update(MailboxFolders(pinned: pinned, archived: folders.archived.filter { $0 != id }))
+    var next = folders
+    next.pinned = isPinned(id) ? folders.pinned.filter { $0 != id } : [id] + folders.pinned
+    next.archived = folders.archived.filter { $0 != id }
+    update(next)
   }
 
   public func move(_ ids: [String], archive: Bool) {
     if ids.isEmpty { return }
     let keys = Set(ids)
     let elsewhere = folders.archived.filter { !keys.contains($0) }
-    let pinned = folders.pinned.filter { !keys.contains($0) }
+    var next = folders
+    next.pinned = folders.pinned.filter { !keys.contains($0) }
+    next.archived = archive ? elsewhere + ids : elsewhere
     undo = folders
-    update(MailboxFolders(pinned: pinned, archived: archive ? elsewhere + ids : elsewhere))
+    update(next)
+    if !archive && elsewhere.isEmpty { inArchive = false }
   }
 
   public func undoMove() {
@@ -137,9 +318,36 @@ public final class AlloMailbox {
 
   public func dismissUndo() { undo = none }
 
+  /// Deleting a conversation in its host also removes its saved positions.
+  /// Never let Undo bring back a removed room or a different account's pins.
+  public func remove(_ id: String) {
+    if createdGroup == id { createdGroup = "" }
+    undo = none
+    var next = folders
+    next.pinned = folders.pinned.filter { $0 != id }
+    next.archived = folders.archived.filter { $0 != id }
+    if let current = next.marks {
+      var marks = current
+      marks.removeValue(forKey: id)
+      next.marks = marks
+    }
+    if let current = next.messagePins {
+      var pins = current
+      pins.removeValue(forKey: id)
+      next.messagePins = pins
+    }
+    if next != folders { update(next) }
+    if folders.archived.isEmpty { inArchive = false }
+    if selection.ids.contains(id) { selection.toggle(id) }
+    drafts.removeValue(forKey: id)?.forget()
+  }
+
   /// Preserve recency within both groups. Search the readable preview on
   /// this device, without sending a chat name or a query to a service.
-  public func sections(_ rows: [AlloInboxRow]) -> AlloInboxSections {
+  public func sections(
+    _ rows: [AlloInboxRow],
+    matches: ((String, String) -> Bool)? = none,
+  ) -> AlloInboxSections {
     let phrase = query.trimmed().foldedForSearch()
     let stored = Set(folders.archived)
     let stars = Set(folders.pinned)
@@ -150,7 +358,8 @@ public final class AlloMailbox {
       if !phrase.isEmpty &&
         !row.name.foldedForSearch().contains(phrase) &&
         !row.lastLine.foldedForSearch().contains(phrase) &&
-        !row.channel.foldedForSearch().contains(phrase) {
+        !row.channel.foldedForSearch().contains(phrase) &&
+        matches?(row.id, phrase) != true {
         continue
       }
       if stars.contains(row.id) { first.append(row) } else { rest.append(row) }

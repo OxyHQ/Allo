@@ -55,144 +55,93 @@ public func alloGroupManages(_ conversation: AlloConversation, me: String) -> Bo
   conversation.admins.contains(me)
 }
 
-/// The picker of `/new`: pick people (Oxy's directory, the ones written to lately first) and make a group of them with a name,
-/// or, with `addTo`, add them to that group (its members are not offered). The toolbar's button does it once someone is picked.
-struct AlloGroupPicker: View {
+/// A removal replaces the whole roster. Build it from the room as it is
+/// after confirmation, including anyone who joined while the prompt was up.
+public func alloMembersAfterRemoval(
+  _ current: AlloConversation?,
+  room: String,
+  me: String,
+  removing: String,
+) -> [String]? {
+  guard let current, current.id == room, current.group, current.channelId.isEmpty,
+    alloGroupManages(current, me: me), current.members.contains(me),
+    removing != me, current.members.contains(removing) else { return none }
+  return current.members.filter { $0 != removing }
+}
+
+/// Membership operations are explicit. Cancel never changes the roster.
+struct AlloAddMembers: View {
   let chat: AlloChat
   let people: AlloPeople
-  /// The group people are added to; empty: a new group.
-  var addTo: String = ""
-  /// The group made (its conversation's id), or the one added to.
-  let onDone: (String) -> Void
-
+  let names: AlloInboxPeople
+  let conversation: String
+  let finish: () -> Void
   @State private var model = AlloSendModel(recents: AlloRecents.shared)
-  @State private var query: String = ""
-  @State private var picked: [AlloRecipient] = []
-  @State private var name: String = ""
-  @State private var busy: Bool = false
-  @State private var failed: Bool = false
+  @State private var query = ""
+  @State private var picked: [AlloChoice] = []
+  @State private var busy = false
+  @State private var failed = false
 
-  func excluded() -> [String] {
-    let members = chat.conversation(named: addTo)?.members ?? []
-    return members + [chat.accountId]
-  }
-
-  func toggle(_ person: AlloRecipient) {
-    let next = picked.contains(where: { $0.id == person.id }) ? picked.filter { $0.id != person.id } : picked + [person]
-    picked = next
-  }
-
-  func submit() {
-    if picked.isEmpty || busy { return }
+  private func add() {
+    guard !busy, !picked.isEmpty, let room = chat.conversation(named: conversation),
+      alloGroupManages(room, me: chat.accountId) else { return }
+    let extra = picked.filter { !room.members.contains($0.id) }
+    if extra.isEmpty {
+      finish()
+      return
+    }
     busy = true
     failed = false
-    let ids = picked.map { $0.id }
     Task {
-      if addTo.isEmpty {
-        do {
-          let made = try await chat.createGroup(ids, name: name.trimmed())
-          busy = false
-          onDone(made.id)
-        } catch {
-          busy = false
-          failed = true
-        }
-        return
-      }
-      let members = chat.conversation(named: addTo)?.members ?? []
-      let done = await chat.setGroupMembers(addTo, accounts: members + ids)
+      let success = await chat.setGroupMembers(conversation, accounts: room.members + extra.map { $0.id })
       busy = false
-      failed = !done
-      if done { onDone(addTo) }
+      failed = !success
+      if success {
+        for choice in extra { if let person = choice.person { names.remember(person) } }
+        finish()
+      }
     }
   }
 
   var body: some View {
-    let offered = model.people.filter { !excluded().contains($0.id) }
+    let existing = Set((chat.conversation(named: conversation)?.members ?? []) + [chat.accountId])
+    let current = query.trimmed() == model.searched
+    let available = current ? model.people.filter { !existing.contains($0.id) }.map { alloChoice($0, people) } : []
     ScrollView {
-      VStack(alignment: .leading, spacing: .md) {
-        if addTo.isEmpty {
-          TextField($name, String(localized: "allo.group.name", defaultValue: "Group name"))
-          .placeholder(String(localized: "allo.group.namePlaceholder", defaultValue: "Name it (optional)"))
-          .maxLength(ALLO_GROUP_NAME_MAX)
-          .testID("allo-group-name")
-          .frame(width: .full)
-        }
-        if !picked.isEmpty {
-          // Who is picked, each removable: the form's members (the original's `NewGroupForm`).
-          Text(String(localized: "allo.group.selected", args: ["count": "\(picked.count)"], defaultValue: "{count} selected")).font(.headline)
-          VStack(alignment: .leading, spacing: .none) {
-            for person in picked {
-              ListItem(person.name)
-              .supporting(person.handle.isEmpty ? "" : "@\(person.handle)")
-              .prefix(Avatar(people.picture(person.avatar), { name: person.name }))
-              .trailing(
-                Button(Icon(.close))
-                .style(.plain)
-                .size(.compact)
-                .label(String(localized: "allo.group.removePicked", args: ["name": person.name], defaultValue: "Remove {name}"))
-                .onPress { toggle(person) },
-              )
-              .id("picked-\(person.id)")
-            }
-          }
-          .frame(width: .full)
-        }
-        Search($query)
-        .placeholder(String.common(.search))
-        .label(String.common(.search))
-        .autocapitalize(.none)
-        .autocorrect(false)
-        .onClearText { query = "" }
-        .frame(width: .full)
+      VStack(alignment: .center, spacing: .lg) {
+        AlloPeoplePicker(
+          query: $query, options: available, chosen: picked.map { $0.id },
+          loading: !current || model.phase == AlloSendPhase.loading,
+          retry: model.phase == AlloSendPhase.failed ? { Task { await model.search(people, query) } } : none,
+          choose: { person in
+            picked = picked.contains(where: { $0.id == person.id }) ? picked.filter { $0.id != person.id } : picked + [person]
+          },
+        )
         if failed {
-          Text(
-            addTo.isEmpty
-              ? String(localized: "allo.group.createFailed", defaultValue: "Couldn't make the group. Try again.")
-              : String(localized: "allo.group.addFailed", defaultValue: "Couldn't add them. Try again."),
-          )
-          .font(.caption1)
-          .foreground(.destructive)
-        }
-        if model.phase == AlloSendPhase.loading && offered.isEmpty {
-          ListSkeleton()
-        } else if offered.isEmpty {
-          EmptyState(model.searched.isEmpty ? String(localized: "allo.group.nobody", defaultValue: "Search for people to add") : String.common(.noResults))
-          .style(.compact)
-        } else {
-          VStack(alignment: .leading, spacing: .none) {
-            for person in offered {
-              ListItem(person.name)
-              .supporting(person.handle.isEmpty ? "" : "@\(person.handle)")
-              .prefix(Avatar(people.picture(person.avatar), { name: person.name }))
-              .checkable(Binding(get: picked.contains(where: { $0.id == person.id }), set: { _ in toggle(person) }))
-              .selectionLabel(String(localized: "allo.group.pick", args: ["name": person.name], defaultValue: "Pick {name}"))
-              .label(person.name)
-              .testID("allo-group-person-\(person.id)")
-              .id(person.id)
-            }
-          }
-          .frame(width: .full)
+          Text(String(localized: "allo.group.addFailed", defaultValue: "Couldn't add them. Try again."))
+          .font(.caption1).foreground(.destructive)
         }
       }
-      .padding(.horizontal, .md)
-      .padding(.vertical, .sm)
+      .padding(.lg)
       .frame(width: .full)
     }
     .frame(width: .full)
     .topToolbar(
-      TopToolbar(addTo.isEmpty ? String(localized: "allo.group.new", defaultValue: "New group") : String(localized: "allo.group.addMembers", defaultValue: "Add members"))
+      TopToolbar(String(localized: "allo.group.addMembers", defaultValue: "Add members"))
+      .toolbarLeading(Button(icon: .arrowLeftS, label: String.common(.back)).disabled(busy).onPress { finish() })
       .toolbar(
-        Button(addTo.isEmpty ? String(localized: "allo.group.create", defaultValue: "Create group") : String(localized: "allo.group.add", defaultValue: "Add"))
-        .disabled(picked.isEmpty)
+        Button(String(localized: "allo.group.add", defaultValue: "Add"))
+        .disabled(picked.isEmpty || busy)
         .loading(busy)
         .testID("allo-group-submit")
-        .onPress { submit() },
+        .onPress { add() },
       ),
     )
     .task(id: people.readerId ?? "") { await model.load(people) }
     .task(id: query) {
-      do { try await sleep(for: .milliseconds(300.0)) } catch { return }
+      if !query.trimmed().isEmpty {
+        do { try await sleep(for: .milliseconds(300.0)) } catch { return }
+      }
       await model.search(people, query)
     }
   }
@@ -205,6 +154,7 @@ struct AlloGroupInfo: View {
   let people: AlloPeople
   let names: AlloInboxPeople
   let conversationId: String
+  var mailbox: AlloMailbox? = none
   /// The reader left the group: the host leaves its screen.
   var onLeft: () -> Void = {}
 
@@ -214,6 +164,7 @@ struct AlloGroupInfo: View {
   @State private var query: String = ""
   @State private var busy: Bool = false
   @State private var failed: Bool = false
+  @State private var confirmation = AlloPendingAction()
 
   func run(_ action: () async -> Bool) {
     busy = true
@@ -232,6 +183,11 @@ struct AlloGroupInfo: View {
   }
 
   func remove(_ group: AlloConversation, _ account: String) {
+    guard !busy else { return }
+    let id = group.id
+    let finish = confirmation.begin()
+    let device = chat
+    busy = true
     Task {
       let sure = await confirm(
         title: String(localized: "allo.group.removeTitle", args: ["name": names.name(account)], defaultValue: "Remove {name}?"),
@@ -240,13 +196,25 @@ struct AlloGroupInfo: View {
         cancelLabel: String.common(.cancel),
         destructive: true,
       )
-      if sure {
-        run({ await chat.setGroupMembers(conversationId, accounts: group.members.filter { $0 != account }) })
+      guard finish() else { return }
+      busy = false
+      guard sure, conversationId == id, chat.accountId == device.accountId else { return }
+      guard let members = alloMembersAfterRemoval(
+        device.conversation(named: id), room: id, me: device.accountId, removing: account,
+      ) else {
+        failed = true
+        return
       }
+      run({ await device.setGroupMembers(id, accounts: members) })
     }
   }
 
   func leave() {
+    guard !busy else { return }
+    let id = conversationId
+    let finish = confirmation.begin()
+    let device = chat
+    busy = true
     Task {
       let sure = await confirm(
         title: String(localized: "allo.group.leaveTitle", defaultValue: "Leave this group?"),
@@ -255,18 +223,25 @@ struct AlloGroupInfo: View {
         cancelLabel: String.common(.cancel),
         destructive: true,
       )
-      if !sure { return }
-      busy = true
-      let done = await chat.leaveGroup(conversationId)
-      busy = false
-      failed = !done
-      if done { onLeft() }
+      guard finish() else { return }
+      guard sure, conversationId == id, chat.accountId == device.accountId else {
+        busy = false
+        return
+      }
+      let completed = confirmation.begin()
+      let closeRoom = onLeft
+      let done = await device.leaveGroup(id)
+      if completed() {
+        busy = false
+        failed = !done
+      }
+      if done { closeRoom() }
     }
   }
 
   var body: some View {
     if adding {
-      AlloGroupPicker(chat: chat, people: people, addTo: conversationId, onDone: { _ in adding = false })
+      AlloAddMembers(chat: chat, people: people, names: names, conversation: conversationId, finish: { adding = false })
     } else if let group = chat.conversation(named: conversationId) {
       let me = chat.accountId
       let manages = alloGroupManages(group, me: me)
@@ -276,19 +251,31 @@ struct AlloGroupInfo: View {
       ScrollView {
         VStack(alignment: .leading, spacing: .md) {
           VStack(alignment: .center, spacing: .xs) {
-            Avatar(none, { name: title }).size(.xl)
+            AlloPortrait(
+              name: title,
+              group: alloArtwork(group, me: me, names: names, people: people, mailbox: mailbox),
+              size: 96.0,
+            )
             Text(title).font(.title2).testID("allo-group-title")
             Text(String(localized: "allo.group.count", args: ["count": "\(group.members.count)"], defaultValue: "{count} members")).font(.caption1).foreground(.muted)
           }
           .frame(width: .full)
           if manages {
-            TextField($name, String(localized: "allo.group.name", defaultValue: "Group name"))
-            .placeholder(String(localized: "allo.group.namePlaceholder", defaultValue: "Name it (optional)"))
-            .maxLength(ALLO_GROUP_NAME_MAX)
-            .testID("allo-group-rename")
-            .frame(width: .full)
+            AlloGroupNameField(title: $name, fieldId: "allo-group-rename")
+          }
+          if let mailbox {
+            let mark = mailbox.groupMark(group.id)
+            AlloGroupMarks(mark: mark, choose: { value in
+              mailbox.setGroupMark(mark == value ? "" : value, for: group.id)
+            })
+            Text(String(localized: "allo.inbox.onDeviceIcon", defaultValue: "Group icon on this device"))
+            .font(.body2).foreground(.muted).textAlign(.center).frame(width: .full)
+          }
+          if manages {
             Button(String(localized: "allo.group.saveName", defaultValue: "Save name"))
+            .style(.solid)
             .disabled(name.trimmed() == group.name || busy)
+            .frame(width: .full)
             .testID("allo-group-rename-save")
             .onPress { rename(group) }
           }
@@ -297,12 +284,13 @@ struct AlloGroupInfo: View {
             if manages {
               Button(String(localized: "allo.group.addMembers", defaultValue: "Add members"))
               .style(.plain)
+              .disabled(busy)
               .testID("allo-group-add")
               .onPress { adding = true }
             }
           }
           .frame(width: .full)
-          if group.members.count > 8 {
+          if group.members.count > 8 || !query.isEmpty {
             Search($query)
             .placeholder(String.common(.search))
             .label(String.common(.search))
@@ -313,7 +301,7 @@ struct AlloGroupInfo: View {
             for account in shown {
               ListItem(account == me ? String(localized: "allo.inbox.you", defaultValue: "You") : names.name(account))
               .supporting(names.known[account].map { $0.handle.isEmpty ? "" : "@\($0.handle)" } ?? "")
-              .prefix(Avatar(people.picture(names.known[account]?.avatar), { name: names.name(account) }))
+              .prefix(AlloPortrait(name: names.name(account), picture: people.picture(names.known[account]?.avatar), size: 40.0))
               .trailing(
                 HStack(alignment: .center, spacing: .xs) {
                   if let role = alloGroupRole(group, account) {
@@ -352,6 +340,10 @@ struct AlloGroupInfo: View {
       }
       .frame(width: .full)
       .topToolbar(TopToolbar(String(localized: "allo.group.info", defaultValue: "Group info")))
+      .task(id: conversationId) {
+        defer { confirmation.cancel() }
+        await Task.cancellation
+      }
       .task(id: group.name) {
         // The field follows the name until it is edited, and again whenever the name changes.
         if named != group.name {
@@ -391,16 +383,33 @@ struct AlloGroupConversation: View {
     let messages = chat.thread(conversationId)
     AlloConversationFrame(
       room: conversationId,
-      toolbar: alloConversationTitle(title, subtitle: String(localized: "allo.group.count", args: ["count": "\(members.count)"], defaultValue: "{count} members"), picture: none, pictured: true, opens: true, onTitle: { showingInfo = true }, mailbox: mailbox, reader: reader),
+      toolbar: alloConversationTitle(
+        title, picture: none, pictured: true,
+        group: group.map { alloArtwork($0, me: me, names: names, people: people, mailbox: mailbox) },
+        opens: true, onTitle: {
+          if let mailbox { mailbox.inspect(.group(conversationId)) } else { showingInfo = true }
+        }, mailbox: mailbox, reader: reader, pinned: mailbox?.pinnedMessage(messages),
+      ),
       bar: AlloMessageBar(chat: chat, conversationId: conversationId, editor: reader.draft, initialDraft: draft, hidden: reader.composerHidden),
       lines: alloThreadLines(messages, me: me, today: String(localized: "allo.thread.today", defaultValue: "Today"), yesterday: String(localized: "allo.thread.yesterday", defaultValue: "Yesterday")),
-      row: { line in
+      row: { line, show in
         AlloThreadRow(
           chat: chat, line: line, messages: messages, me: me, reader: reader,
-          authors: names, people: people, onContact: { person in contact = person },
+          showPhoto: show, authors: names, people: people, onContact: { person in
+            if let mailbox { mailbox.inspect(.person(person)) } else { contact = person }
+          },
         )
       },
+      album: { id in alloAlbum(alloPhotos(chat, messages), selecting: id, chat: chat) },
+      header: messages.isEmpty ? {
+        AlloConversationIntro(
+          name: title,
+          members: members.filter { $0 != me }.map { names.name($0) },
+          created: mailbox?.createdGroup == conversationId,
+        )
+      } : none,
       reader: reader,
+      chat: chat,
       messages: messages,
       me: me,
       focus: focus,
@@ -436,14 +445,6 @@ struct AlloGroupConversation: View {
       },
       { onDismiss: { showingInfo = false } },
     )
-    .task {
-      defer {
-        reader.draft.leave()
-        chat.releaseAttachments()
-      }
-      let _ = await chat.start()
-      await Task.cancellation
-    }
     .task(id: members.count) { await names.load(people, members) }
   }
 }

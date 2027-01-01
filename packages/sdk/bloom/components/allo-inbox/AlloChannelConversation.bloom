@@ -152,7 +152,7 @@ struct AlloChannelConversation: View {
         onInfo: { sheet = "info" },
       ),
       lines: lines,
-      row: { line in
+      row: { line, _ in
         AlloChannelThreadRow(
           channels: channels,
           channel: channel,

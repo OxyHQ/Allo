@@ -16,7 +16,7 @@
     "build": 2003000,
     "displayName": "Allo",
     "description": "Allo is end-to-end encrypted messaging from Oxy: chats on every device you sign in to, and channels.",
-    "colorPreset": "green",
+    "colorPreset": "mono",
     "url": "https://allo.you",
     "socialImage": "assets/images/og-image.jpg",
     "socialImageAlt": "Allo, encrypted messaging from Oxy.",
