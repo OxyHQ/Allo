@@ -1,8 +1,8 @@
 # Allo Platform concepts (historical)
 
 > **Historical.** This page is the conceptual contract of the retired TypeScript SDK (`@allo/core`, `@allo/react`) and
-> its enrollment model (instances, approvals, backups), deleted in December 2026 (#475, #493). That SDK is gone; today's is
-> AlloSDK, described in [`sdk.md`](./sdk.md), with its rules in
+> its enrollment model (instances, approvals, backups), deleted in December 2026 (#475, #493). For current client integrations,
+> see [Allo links and server SDK](./sdk.md),
 > [`the-allo-platform.md`](../agent-rules/the-allo-platform.md) and [ADR 0003](../adr/0003-e2e-every-app-key-transparency.md).
 > What follows is kept because the ADRs cite its sections.
 

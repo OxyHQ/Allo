@@ -1,7 +1,7 @@
 # Allo API v1
 
 The wire contract between `@allo/backend` and its clients (the Rust engine and
-AlloSDK's `AlloChat`). Every shape named here is a zod schema in
+the Expo app's `AlloChat`). Every shape named here is a zod schema in
 `packages/shared-types/src/`, exported from `@allo/shared-types` together with
 its inferred type (`fooSchema` ↔ `Foo`). The backend validates request bodies
 and query strings with them. This page is
@@ -508,7 +508,7 @@ know rather than reporting a message it cannot read — so a kind added in a
 later release is ignored in silence by the releases before it. `EventRef` names another message as
 `{ kind: "event", conversationId, eventId }` once the server has assigned an
 id, or `{ kind: "local", conversationId, idempotencyKey }` while it is still
-the sender's local echo. A file is AlloSDK's `attachment` message (ADR 0005),
+the sender's local echo. The app sends a file as an `attachment` message (ADR 0005),
 which names an Oxy file; the `media` kind that named a blob of Allo's own store
 went with that store.
 

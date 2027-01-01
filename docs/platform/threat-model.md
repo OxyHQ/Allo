@@ -1,7 +1,7 @@
 # Allo Platform threat model
 
 Scope: Allo's chats and private channels as they run today: MLS groups of the Rust engine (`allo-engine`), driven by
-AlloSDK's `AlloChat` in Allo's app and in Mention, relayed by the Allo backend, with each account's devices published
+the Expo app's `AlloChat`, relayed by the Allo backend, with each account's devices published
 in a Key Transparency log. Standard channels are public and out of the end-to-end scope (section 5). Everything marked
 "not built" is a design commitment for a later phase, not a property of the tree.
 
@@ -94,13 +94,12 @@ device in the log, not that nobody can add one (ADR 0003 §9):
   account while showing it to contacts needs a split view of the log.
 - A fully compromised Oxy can register a device for any account, the same way, and the same remedy applies.
 
-**What "visible" means today.** The defences ADR 0003 §3.2 builds on top of publication are not built: a device does
-not check its own account's history proof (self-monitoring), does not verify an audit proof between epochs, does not
-gossip roots with other members, the signed roots are not mirrored publicly, and there is no contact verification
-code. Settings → Devices lists what the server says (`GET /v1/devices`), not a verified list. So today a device the
-backend publishes for an account is in the log but nothing on the account's own devices raises it, and a backend that
-shows the account one list and its contacts another would not be caught. Nothing about devices is ever said in the
-chats (the owner's call, 2026-12-14); the devices list is the only place a person sees them.
+**What "visible" means today.** `AlloChat.checkOwnHistoryNow` asks the engine to check the account's
+history on startup and on `kt.epoch`. The client also requests an audit proof when the engine needs one.
+Settings → Devices still displays the server's `GET /v1/devices` response. The list itself does not
+establish proof of publication. Device changes stay out of the chats. The app has no cross-device
+comparison of roots, public mirror of signed roots or contact verification code. The local checks alone
+cannot establish that two clients saw the same log.
 
 ## 5. What the server can still see
 
@@ -122,9 +121,9 @@ chats (the owner's call, 2026-12-14); the devices list is the only place a perso
   but the writer, the reactors and the followers. A **private** channel is a `channel` conversation: on top of a
   group's metadata the server knows its handle and name, its admins, the follow requests and their approvals. Its posts
   and reactions are end to end. Every member sees every other member's account in the MLS tree.
-- Presence, calls and status updates (ADR 0002) have server routes but no client today; if a client uses them, the
-  server sees who is online and whom each socket watches, call metadata (who, when, how long, relayed or not), and each
-  status's audience and viewers, as ADR 0002 sets out.
+- Foreground calls use the server's signalling routes. The server sees call metadata such as participants,
+  time, duration and relay use. ADR 0002 also describes the metadata available when presence or status
+  features are used, including online state, watched accounts, audiences and viewers.
 
 This metadata is the price of a server-relayed design and is not hidden from the operator.
 
@@ -136,7 +135,7 @@ This metadata is the price of a server-relayed design and is not hidden from the
   Encryption is end to end, not end to eye.
 - **Malicious JavaScript on a web origin.** It can use the origin's device keys while it runs and read what the page
   draws. Non-extractable keys stop export only. A strict Content Security Policy and Trusted Types on every page of the
-  origin are the defence ADR 0003 §5.3 asks for; Allo's `bloom.json` declares none for allo.you yet.
+  origin are the defence ADR 0003 §5.3 asks for. Allo's web response headers are set in `deploy/web/worker.mjs`.
 - **Losing every device.** History is gone: it comes only from the account's other devices (ADR 0003 §4), and no
   backup exists (§4.3, planned). The account itself is not lost: signing in on a new device registers it, and the old
   devices are removed from the Oxy session.
@@ -156,10 +155,10 @@ This metadata is the price of a server-relayed design and is not hidden from the
 | The server cannot add a reader without publishing it | Devices seal only to log-verified devices and admit only log-verified joiners | engine `messaging.rs`: `a_direct_conversation_reaches_every_verified_device_and_nothing_else`, `a_new_device_joins_by_external_commit_only_once_the_log_lists_it` |
 | The log cannot be swapped, forked or rolled back | Allo's log keys are compiled in; a newer epoch only through an append-only proof; two roots for one epoch refused; lists are never rolled back | engine `messaging.rs`: `the_log_cannot_be_swapped_or_rolled_back`; `kt.rs`; `kt/tests/directory.rs`; backend `kt.realdb.test.ts` |
 | A device of a third account never joins a 1:1 conversation | Engine rule 7 | engine `ghost.rs` |
-| Removing a device cuts its future access | Revocation in the log, `instance_revoked` with `ktEpoch`, the elector's Remove | engine `revoke.rs`; backend `devices.realdb.test.ts`; AlloSDK `AlloDevices.test.bloom` |
-| One installation is one device | Registration is idempotent; a lost state registers with `replaces` | backend `devices.realdb.test.ts`; AlloSDK `AlloChat.test.bloom` |
+| Removing a device cuts its future access | Revocation in the log, `instance_revoked` with `ktEpoch`, the elector's Remove | engine `revoke.rs`; backend `devices.realdb.test.ts`; frontend `integration/chat.realdb.test.ts` |
+| One installation is one device | The app reopens the account's device and refuses silent re-registration on missing history | backend `devices.realdb.test.ts`; frontend `integration/chat.realdb.test.ts` |
 | A new device joins with no other device online | It joins by external commit from the stored GroupInfo | engine `messaging.rs`; backend `groupInfo.realdb.test.ts` |
-| A new device's own account notices it | Self-monitoring of the history proof | not built |
+| The app checks its account history | The engine receives the account's history proof at startup and on `kt.epoch` | frontend `lib/chat/chat.ts`, `checkOwnHistoryNow` |
 | A split view of the log is noticed | Gossip of roots and a public mirror | not built |
 
 ## 8. Supervised accounts and live messaging authority
@@ -177,8 +176,8 @@ historical membership set includes removed senders: approving the remaining memb
 a removed, unapproved sender. A denied historical participant withholds the entire conversation; Allo does not filter
 individual MLS commits or advance a conversation's sequence past denied ciphertext.
 
-The retired app hid cached conversations while authority was unknown or denied; AlloSDK's screens have no such
-presentation gate yet, so a supervised account's device shows what it already decrypted. No central policy request
+The retired app hid cached conversations while authority was unknown or denied. The Expo app's
+sign-in screen does not apply an equivalent supervision check to content already decrypted on a device. No central policy request
 contains message plaintext or attachment keys.
 
 Deployment requires the reviewed Allo Oxy application capabilities `safety:messaging:v1`,

@@ -75,6 +75,9 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const root = 'http://127.0.0.1:' + server.address().port;
 const browser = await chromium.launch({
   headless: true,
+  // Keep Web Audio's clock running even on hosts without a working output
+  // device. The call test still verifies decoded samples on both peers.
+  args: ['--disable-audio-output'],
   channel: process.env.ALLO_BROWSER_CHANNEL || undefined,
 });
 try {
@@ -249,9 +252,20 @@ try {
   await page.goto(root + '/ch/lago/test-post');
   await page.getByText(post.text).first().waitFor({ timeout: 6000 });
   await shot('post');
-  await page.goto(root + '/share?text=PRIVATE_DRAFT&to=test-guest');
-  await page.getByText('Sign in with Oxy', { exact: true }).waitFor({ timeout: 6000 });
-  assert.equal((await page.locator('body').innerText()).includes('PRIVATE_DRAFT'), false);
+  const publicRequests = requests.length;
+  for (const path of [
+    '/c/test-guest?text=PRIVATE_DRAFT%20%26%20%F0%9F%8E%A5',
+    '/c/thread_1/event_2',
+    '/share?text=PRIVATE_DRAFT&to=test-guest',
+  ]) {
+    const response = await page.goto(root + path);
+    assert.equal(response?.status(), 200);
+    assert.equal(response.headers()['referrer-policy'], 'no-referrer');
+    assert.equal(response.headers()['x-robots-tag'], 'noindex');
+    await page.getByText('Sign in with Oxy', { exact: true }).waitFor({ timeout: 6000 });
+    assert.equal((await page.locator('body').innerText()).includes('PRIVATE_DRAFT'), false);
+    assert.equal(requests.length, publicRequests, 'A private link requested public document data');
+  }
   assert.ok(
     requests.every(
       ({ url, options }) =>

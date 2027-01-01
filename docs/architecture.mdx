@@ -163,8 +163,9 @@ connected device over the socket or, for an application message to a device with
 (`db/expiry.ts`) deletes rows past `expires_at`. The ring worker ends unanswered calls;
 `ktPublisher` is above.
 
-**Built for clients that are not here.** Status updates, calls and presence (ADR 0002) have routes, services and tests
-but no Bloom client. The retired app's history offers, account backup and blob store (`/v1/blobs`) went with their
+**Client support.** The [Expo app](../packages/frontend/README.md#voice-and-video-calls)
+handles foreground calls. Status updates and presence have server routes (ADR 0002).
+The retired app's history offers, account backup and blob store (`/v1/blobs`) went with their
 tables on 2026-12-17 (migration `0026_retire_blobs_backups_history_offers`): history is the engine's in-group sync
 (ADR 0003 §4), and every file, a chat's or a status's, is an Oxy file sealed on the device (ADR 0005).
 
@@ -207,9 +208,10 @@ does. Two handshake middlewares in order: `oxy.middleware.socket()`, then the de
 
 The pattern is nudge, then pull: after an event commits, the server emits `sync.nudge` to each recipient device's room
 and the device pulls `GET /v1/sync` (it also syncs on every connect). The nudge may be lost; the delivery rows are the
-durable path. AlloSDK also listens to `pending.ready` and `keypackages.low`; a revoked device reaches its conversations'
-members as the `instance_revoked` control event in their sync stream. The server also emits `device.added`,
-`instance.revoked`, `kt.epoch` and `channel.post` to account rooms, which AlloSDK does not listen to today. With `REDIS_URL` set, the Redis adapter carries room emits across
+durable path. `AlloChat` listens for `pending.ready`, `keypackages.low` and `kt.epoch`. Calls use
+`call.incoming` and `call.updated`. Conversation members receive `instance_revoked` in their sync
+stream. The server also emits `device.added`, `instance.revoked` and `channel.post` to account rooms.
+With `REDIS_URL` set, the Redis adapter carries room emits across
 ECS tasks; without it the server runs single-instance and says so. Domain code emits through the `Realtime` seam
 (`runtime/realtime.ts`), a no-op in tests.
 
