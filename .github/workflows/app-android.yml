@@ -1,25 +1,27 @@
-name: Allo app Android (Bloom)
+name: Allo app Android (Expo)
 
-# The Allo app's Android build, compiled: `bloom build android --check-only` writes the Gradle project of `packages/frontend` and
-# compiles its Kotlin (`:app:compileDebugKotlin`, no APK). `bloom check --platform android` runs no kotlinc, so a change could pass CI
-# and still break the APK. It builds against the Bloom and oxy commits `packages/frontend/pins/` names (.github/scripts/sdk-pins.sh), laid out as the owner's tree,
-# with a compiler built from that Bloom (cached by its commit), as Mention's android-kotlin-bloom.yml does. The engine's `.so` is
-# not needed to compile the Kotlin. Gradle's dependencies and build cache are kept by setup-gradle (written on pushes to main, read
-# by pull requests).
+# Compile the real Expo application and its local engine module in CI.
+# No device, signing credentials or store access is used.
 
 on:
   push:
     branches: [main]
     paths:
       - 'packages/frontend/**'
-      - 'packages/sdk/bloom/**'
-      - 'packages/engine/bloom/**'
+      - 'packages/engine/**'
+      - 'bun.lock'
+      - 'package.json'
       - '.github/workflows/app-android.yml'
   # Every pull request (and merge group): the check is required, and the scope job below skips it when nothing it builds from changed.
   pull_request:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      build_debug:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,16 +31,13 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
-  BLOOM_RUST_TOOLCHAIN: 1.99.0
-  # What the generated project builds with (Bloom's android.rs): Gradle 9.4.1, compileSdk 37.
-  GRADLE_VERSION: 9.4.1
+  APP_VARIANT: development
+  EXPO_NO_TELEMETRY: '1'
+  RUST_TOOLCHAIN: 1.100.1
   ANDROID_PACKAGES: platforms;android-37.0 build-tools;37.0.0
 
 jobs:
-  # Whether the change reaches the Android app (packages/frontend, the SDK and engine Bloom packages or this workflow). The check below is a required status of main's merge rules, so it
-  # runs on every pull request and merge group (no `paths:` filter, which would leave it pending forever) and is skipped,
-  # which counts as passing, when nothing it builds from changed. A red Kotlin check merged once because it was not required
-  # (Mention #2800, 2026-12-12; Allo's had the same hole).
+  # Keep the required Kotlin check on every PR, including merge groups.
   scope:
     name: What the Android app is built from
     if: github.repository == 'OxyHQ/Allo'
@@ -66,7 +65,7 @@ jobs:
             echo "android=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           count=$(printf '%s\n' "$files" | grep -c . || true)
-          if [ "$count" -ge 300 ] || printf '%s\n' "$files" | grep -qE '^(packages/frontend/|packages/sdk/bloom/|packages/engine/bloom/|\.github/workflows/app-android\.yml$)'; then
+          if [ "$count" -ge 300 ] || printf '%s\n' "$files" | grep -qE '^(packages/frontend/|packages/engine/|bun\.lock$|package\.json$||\.github/workflows/app-android\.yml$)'; then
             echo "android=true" >> "$GITHUB_OUTPUT"
           else
             echo "android=false" >> "$GITHUB_OUTPUT"
@@ -77,72 +76,26 @@ jobs:
     needs: scope
     if: github.repository == 'OxyHQ/Allo' && needs.scope.outputs.android == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
         with:
           path: Allo
           persist-credentials: false
-      - name: The commits the app pins for the repositories it reads by path
-        id: pin
-        run: bash Allo/.github/scripts/sdk-pins.sh Allo >>"$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
+      - name: Expose Allo's bun pin to setup-bun
+        run: ln -s Allo/package.json package.json
+      - uses: oven-sh/setup-bun@v2
         with:
-          repository: OxyHQ/Bloom
-          ref: ${{ steps.pin.outputs.Bloom }}
-          path: Bloom
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: OxyHQ/oxy
-          ref: ${{ steps.pin.outputs.oxy }}
-          path: oxy
-          persist-credentials: false
-      - name: Record what is built
-        id: sources
-        run: |
-          set -euo pipefail
-          bloom_sha="$(git -C Bloom rev-parse HEAD)"
-          echo "bloom=$bloom_sha" >>"$GITHUB_OUTPUT"
-          {
-            echo "### Allo's Android Kotlin"
-            echo
-            echo "| repository | commit |"
-            echo "| --- | --- |"
-            echo "| OxyHQ/Allo | \`$(git -C Allo rev-parse HEAD)\` |"
-            echo "| OxyHQ/Bloom | \`$bloom_sha\` |"
-            echo "| OxyHQ/oxy | \`$(git -C oxy rev-parse HEAD)\` |"
-          } >>"$GITHUB_STEP_SUMMARY"
-      - name: Restore the compiler of this Bloom commit
-        id: bloom-bin
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/bloom-bin
-          key: bloomc-bin-${{ runner.os }}-${{ env.BLOOM_RUST_TOOLCHAIN }}-${{ steps.sources.outputs.bloom }}
-      - name: Build the Bloom compiler from source
-        if: steps.bloom-bin.outputs.cache-hit != 'true'
-        working-directory: Bloom
-        run: |
-          set -euo pipefail
-          rustup toolchain install "$BLOOM_RUST_TOOLCHAIN" --profile minimal
-          RUSTUP_TOOLCHAIN="$BLOOM_RUST_TOOLCHAIN" cargo build -p bloomc --bins --locked --release
-          mkdir -p "$RUNNER_TEMP/bloom-bin"
-          install -m 755 target/release/bloom target/release/bloomc "$RUNNER_TEMP/bloom-bin/"
-      - name: Save the compiler of this Bloom commit
-        if: steps.bloom-bin.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/bloom-bin
-          key: bloomc-bin-${{ runner.os }}-${{ env.BLOOM_RUST_TOOLCHAIN }}-${{ steps.sources.outputs.bloom }}
-      - name: Put the compiler on PATH
-        run: echo "$RUNNER_TEMP/bloom-bin" >>"$GITHUB_PATH"
+          bun-version-file: package.json
+      - name: Install the locked Expo and Bloom dependencies
+        working-directory: Allo
+        run: bun install --frozen-lockfile
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          gradle-version: ${{ env.GRADLE_VERSION }}
           cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: The Android SDK packages
         run: |
@@ -152,8 +105,28 @@ jobs:
           # Word splitting is the package list.
           # shellcheck disable=SC2086
           "$sdkmanager" --install $ANDROID_PACKAGES >/dev/null
-      - name: Compile the Android app's Kotlin
+      - name: Build the published JNI client
+        working-directory: Allo/packages/engine
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN" ./scripts/build-android.sh
+      - name: Generate the Expo project and bundle the Android JS
         working-directory: Allo/packages/frontend
-        env:
-          GRADLE_OPTS: -Dorg.gradle.caching=true
-        run: bloom build android --check-only
+        run: |
+          bunx expo export --platform android --max-workers 2 --output-dir "$RUNNER_TEMP/export"
+          bunx expo prebuild --platform android --no-install --skip-dependency-update react,react-native
+      - name: Compile the Android app's Kotlin
+        working-directory: Allo/packages/frontend/android
+        run: ./gradlew :app:compileDebugKotlin --max-workers=2 --build-cache
+      - name: Assemble a development build on explicit dispatch
+        if: inputs.build_debug == true
+        working-directory: Allo/packages/frontend/android
+        run: ./gradlew :app:assembleDebug --max-workers=2 --build-cache
+      - uses: actions/upload-artifact@v7
+        if: inputs.build_debug == true
+        with:
+          name: allo-development-apk
+          path: Allo/packages/frontend/android/app/build/outputs/apk/debug/*.apk
+          retention-days: 7

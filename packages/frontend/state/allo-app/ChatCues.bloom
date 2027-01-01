@@ -1,4 +1,0 @@
-/// Short mono PCM effects for native speakers. The gain is baked into the
-/// cue, leaving system volume, audio focus and the silent switch alone.
-let sendCue = "bloom-send-notice"
-let receiveCue = "bloom-receive-notice"

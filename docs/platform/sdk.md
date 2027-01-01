@@ -1,3 +1,9 @@
+# Allo integrations
+
+The [server SDK](../../packages/sdk/README.md) reads managed-team snapshots. Other apps open [authenticated links](../../packages/frontend/README.md#links-from-mention-and-other-apps) into the Expo app.
+
+> Historical reference only. The former standalone client and its build instructions below have been retired.
+
 # AlloSDK
 
 AlloSDK is how an Oxy app shows a person's Allo chats and channels: a Bloom library in `packages/sdk/bloom` (its

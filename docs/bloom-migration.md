@@ -1,3 +1,9 @@
+# Historical migration notes
+
+See [the current Expo app](../packages/frontend/README.md) for the supported setup.
+
+> Historical reference only. The former standalone client and its build instructions below have been retired.
+
 # Allo on Bloom
 
 > **Historical in part.** This is the plan of 2026-12-10. The TypeScript SDK it describes as today's (`@allo/core`,

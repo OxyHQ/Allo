@@ -1,3 +1,0 @@
-/// The browser keeps the original compressed effects and mix.
-let sendCue = "bloom-send"
-let receiveCue = "bloom-receive"

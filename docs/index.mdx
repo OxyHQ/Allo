@@ -14,8 +14,7 @@ server stores and relays ciphertext and never holds a key that opens it.
 
 ## What it is
 
-- **The app** (`packages/frontend`) is 100% Bloom, for the web (allo.you) and Android (`you.allo.app`): a thin host
-  over AlloSDK's screens (`packages/sdk/bloom`), the same chat screens Mention shows. iOS is later.
+- **The app** (`packages/frontend`) uses React, Expo, NativeWind and Bloom on allo.you and Android (`you.allo.app`).
 - **The engine** (`packages/engine`, `allo-engine`) is Rust on OpenMLS and holds every key. The web runs it as wasm,
   Android as a `.so`; iOS has a C ABI build.
 - **The backend** (`packages/backend`) is Express and Socket.IO over Postgres: the device registry, the Key Transparency
@@ -29,8 +28,8 @@ events, delivery state, channels and a settings document.
 ## How it fits together
 
 ```
-   Allo app / Mention (Bloom)
-     AlloSDK screens  ->  AlloChat  ---- HTTPS /v1, signed by the device ---->  Allo backend (Express + Postgres)
+   Allo app (Expo Router)
+     React screens  ->  AlloChat  ---- HTTPS /v1, signed by the device ---->  Allo backend (Express + Postgres)
                             |       <--- Socket.IO /v1: nudges -----------          |
                             v                                                       +-- allo-kt: the Key Transparency log
      MlsEngine -> allo-engine (Rust, OpenMLS)                                       +-- Oxy: sessions, profiles, files
@@ -74,8 +73,7 @@ serves its pages. A private channel is an MLS group: followers ask, an admin app
 
 ### Not built yet
 
-A backup, group chats, secret chats, calls and status updates in the app, push previews and
-the iOS app. The [encryption page](./encryption) lists them with their ADR sections.
+Backup, secret chats, calls and status updates in the app, push previews and the iOS app.
 
 ## Threat model in short
 
@@ -102,8 +100,7 @@ bun install
 - Bun (the version in `package.json`'s `packageManager`) and Node 20.19+.
 - PostgreSQL: `packages/backend/docker-compose.postgres.yml` brings up a local one. The connection string goes in
   `packages/backend/.env` as `DATABASE_URL`; the server refuses to boot without it.
-- For the app: the `bloom` compiler, with the OxyHQ/Bloom and OxyHQ/oxy checkouts beside this one, and the engine's
-  wasm (`packages/engine/scripts/build-wasm.sh`, which needs Rust).
+- For the app, Rust and the production engine build from `packages/engine/scripts/build-wasm.sh`.
 - For the Key Transparency directory and its backend tests: `allo-kt` built from `packages/engine/kt`, on `PATH` or named
   by `ALLO_KT_BIN`.
 
@@ -126,7 +123,7 @@ another project cannot be migrated by accident.
 ```sh
 bun run dev:backend                                     # the backend, on 4140
 packages/engine/scripts/build-wasm.sh                   # the engine for the web, once
-cd packages/frontend && bloom dev web --port 8140       # the web app
+bun run dev:frontend                                    # Metro on port 8140
 ```
 
 ## Documentation map
@@ -136,9 +133,9 @@ The system as built:
 - [Architecture](./architecture): packages, the device, the backend's module map and data model, realtime, deploy
 - [Encryption](./encryption): what runs, and what is not built
 - [Threat model](./platform/threat-model)
-- [The app](./allo-bloom-app.md): routes, phases and deploy
+- [The app](./allo-bloom-app.md) covers routing and deployment.
 - [API v1](./platform/api-v1): the routes, payloads and socket events
-- [AlloSDK](./platform/sdk): the screens and the device's logic an app hosts, what it provides, and how the SDK changes
+- [SDK](./platform/sdk) covers server consumers and links into Allo.
 
 The decisions:
 

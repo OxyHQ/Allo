@@ -1,0 +1,67 @@
+import { expect, it } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+  chatPath,
+  directLinks,
+  draft,
+  notificationLink,
+  recipients,
+  shareLinks,
+} from '../lib/links';
+
+it('keeps each public, authenticated and notification route reachable', () => {
+  for (const name of [
+    'index',
+    'share',
+    'c/[id]/index',
+    'c/[id]/[messageId]',
+    'channels',
+    'ch/[handle]/index',
+    'ch/[handle]/[postId]',
+    'settings/index',
+    'settings/[page]',
+    'plus',
+    'team/[source]/[ref]',
+  ]) {
+    expect(existsSync(resolve(import.meta.dir, '../app', name + '.tsx'))).toBe(true);
+  }
+});
+it('routes a single account and preserves composed text while rejecting path injection', () => {
+  expect(directLinks('  user-id  ', ' Hi & you? +\n#2 ')).toEqual({
+    web: 'https://allo.you/c/user-id?text=Hi%20%26%20you%3F%20%2B%0A%232',
+    app: 'allo://c/user-id?text=Hi%20%26%20you%3F%20%2B%0A%232',
+  });
+  expect(directLinks('user_01')?.web).toBe('https://allo.you/c/user_01');
+  for (const id of ['', '../other', 'a/b', 'account?x', 'a@b', 'user%2Fadmin', 'me,other'])
+    expect(directLinks(id)).toBeNull();
+  expect(chatPath('pending:abc')).toEqual({ pathname: '/c/[id]', params: { id: 'abc' } });
+  expect(chatPath('pending:')).toBe('/');
+});
+it('opens only bounded, deduplicated draft selections and never silently sends', () => {
+  expect(shareLinks('Link 🔒', ['one', ' two ', 'one', '//x', 'bad,user'])).toEqual({
+    app: 'allo://share?text=Link%20%F0%9F%94%92&to=one,two',
+    web: 'https://allo.you/share?text=Link%20%F0%9F%94%92&to=one,two',
+  });
+  expect(shareLinks('    ')).toBeNull();
+  expect(shareLinks('a')?.app).toBe('allo://share?text=a');
+  expect(recipients(['unexpected'])).toEqual([]);
+  expect(recipients('a, b,a, c, invalid?')).toEqual(['a', 'b', 'c']);
+  expect(
+    recipients(Array.from({ length: 42 }, (_, index) => String(index)).join(',')),
+  ).toHaveLength(20);
+  expect(draft('🔒'.repeat(5000))).toEqual('🔒'.repeat(4096));
+  expect(draft(['a', 'b'])).toBe('');
+});
+it('accepts only app routes in push payloads', () => {
+  expect(notificationLink({ conversationId: 'chat', eventId: 'event' })).toEqual({
+    pathname: '/c/[id]/[messageId]',
+    params: { id: 'chat', messageId: 'event' },
+  });
+  expect(notificationLink({ kind: 'channel_post', handle: 'oasis', postId: 'post' })).toEqual({
+    pathname: '/ch/[handle]/[postId]',
+    params: { handle: 'oasis', postId: 'post' },
+  });
+  expect(notificationLink({ conversationId: '../oops' })).toBeNull();
+  expect(notificationLink({ url: 'https://evil.invalid/' })).toBeNull();
+});

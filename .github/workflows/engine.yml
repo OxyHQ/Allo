@@ -1,19 +1,11 @@
-# allo-engine (packages/engine, ADR 0003): the Rust engine on OpenMLS, its Bloom wrapper, and its
-# three platform builds held to the budgets of
-# ADR 0003 section 2.3 (wasm <= 1.2 MB gzip, Android .so <= 3 MB per ABI).
-#
-#   engine   cargo test + clippy, the wasm build and its bench (bun), the Bloom package's
-#            `bloom check` and `bloom test` (the compiler built from the pinned OxyHQ/Bloom commit), and AlloSDK's
-#            (`packages/sdk/bloom`: AlloChat over the engine's wasm)
-#   android  liballo_engine.so for arm64-v8a, armeabi-v7a, x86_64 with the runner's NDK
-#   ios      the xcframework (device + simulator) on macOS: iOS is compiled only here
+# The unmodified engine, its three platform builds and the ADR 0003 size budgets.
+# The Expo client and the API integration tests run in ci.yml.
 name: Engine
 
 on:
   pull_request:
     paths: &paths
       - 'packages/engine/**'
-      - 'packages/sdk/bloom/**'
       - 'bun.lock'
       - '.github/workflows/engine.yml'
   push:
@@ -34,19 +26,13 @@ env:
 
 jobs:
   engine:
-    name: Engine tests, wasm, Bloom wrapper
+    name: Engine tests and WASM
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
           path: Allo
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: OxyHQ/Bloom
-          ref: 6459cbb7cd2482bd95f67c55e42700c294c4889e # Last compiler tree before the Expo restoration
-          path: Bloom
           persist-credentials: false
       - name: Expose Allo's bun pin to setup-bun
         run: ln -s Allo/package.json package.json
@@ -81,38 +67,6 @@ jobs:
       - name: Web bench (bun)
         working-directory: Allo/packages/engine
         run: bun bench/wasm.ts | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Build the Bloom compiler
-        working-directory: Bloom
-        run: |
-          cargo build -p bloomc --bins --locked --release
-          echo "$PWD/target/release" >> "$GITHUB_PATH"
-      - name: Bloom wrapper (check and test)
-        working-directory: Allo/packages/engine/bloom
-        run: |
-          bloom check
-          bloom test
-      - name: The probe app packs the engine for the web and Android
-        working-directory: Allo/packages/engine/probe
-        run: |
-          bloom build web
-          # The engine (its glue and its bytes) runs in a worker of its own (`@worker extern module`): its script holds it, no
-          # script of the page does, and it loads at the first engine call.
-          grep -l -F '__wbg_alloengine_free' .bloom/dist/web/worker-*.js
-          ! grep -l -F '__wbg_alloengine_free' .bloom/dist/web/entry.js .bloom/dist/web/chunk-*.js
-          mkdir -p ../bloom/modules/AlloEngine/android/jniLibs/arm64-v8a
-          printf 'probe' > ../bloom/modules/AlloEngine/android/jniLibs/arm64-v8a/liballo_engine.so
-          bloom build android --generate
-          test -f .bloom/native/android/app/src/main/jniLibs/arm64-v8a/liballo_engine.so
-      # AlloSDK's tests run AlloChat against a real allo-kt's answers under test seeds (KtFixture.test.bloom), so they take
-      # the engine built with `test-log` (`ktUseLog`); every app's build refuses it. Last in this job, after the probe.
-      - name: The engine for the tests (test-log)
-        working-directory: Allo/packages/engine
-        run: ./scripts/build-wasm.sh --test-log
-      - name: AlloSDK (check and test)
-        working-directory: Allo/packages/sdk/bloom
-        run: |
-          bloom check
-          bloom test
 
   android:
     name: Android .so (three ABIs)
@@ -159,22 +113,3 @@ jobs:
       - name: Build
         working-directory: packages/engine
         run: ./scripts/build-ios.sh | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/checkout@v7
-        with:
-          repository: OxyHQ/Bloom
-          ref: 6459cbb7cd2482bd95f67c55e42700c294c4889e # Last compiler tree before the Expo restoration
-          path: Bloom
-          persist-credentials: false
-      - name: Build the Bloom compiler
-        working-directory: Bloom
-        run: |
-          cargo build -p bloomc --bin bloom --locked --release
-          echo "$PWD/target/release" >> "$GITHUB_PATH"
-      - name: The probe app links the engine on iOS (simulator build)
-        working-directory: packages/engine/probe
-        run: |
-          bloom build ios --generate
-          cd .bloom/native/ios
-          grep -q 'binaryTarget(name: "AlloEngineBinary"' Package.swift
-          xcodebuild -project EngineProbe.xcodeproj -scheme EngineProbe -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -n 20

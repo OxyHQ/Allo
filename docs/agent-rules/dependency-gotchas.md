@@ -5,10 +5,7 @@
 (`>=7.0.0 <8`) for the backends that use its `/server` entry. Move them together and inspect the installed resolution in
 `bun.lock`, not only the manifests. `packages/sdk/README.md` records the SDK's release boundary.
 
-**The app has no npm dependencies.** `packages/frontend` is Bloom: its dependencies are `bloom.json`'s (Bloom,
-BloomUI, oxy's `OxyCore` and `OxyServices`, and AlloSDK by path), read from the Bloom and oxy checkouts beside this one, at the
-commits `packages/frontend/pins/Bloom.pin` and `oxy.pin` name. AlloSDK reaches the engine through `packages/engine/bloom` by path; its wasm
-(`packages/engine/scripts/build-wasm.sh`) and Android `.so` (`build-android.sh`) are built, not committed.
+**App dependencies.** React, Expo, NativeWind, Bloom and Oxy Services resolve from `bun.lock`. Build the Rust engine locally with `packages/engine/scripts/build-wasm.sh` for web or `build-android.sh` for Android. Never commit generated binaries.
 
 **`bun.lock` regeneration.** Always run `bun install` from the **monorepo root**,
 never inside a package: a sub-package install can drop workspace resolution lines

@@ -1,23 +1,8 @@
-name: Deploy Web (Bloom)
+name: Deploy Web (Expo)
 
-# Releases the Allo web app, pure Bloom (`packages/frontend`, `bloom build web --renderer dom --release`), to https://allo.you: the
-# Worker `allo-frontend` of `deploy/web/wrangler.toml` (the Worker and custom domain the Expo app had; docs/allo-bloom-app.md).
-#
-# Admission: CI green on main for this exact commit (a `workflow_run` of CI after a push to main, or a manual run from main), and the
-# commit still main's head when the upload starts, so production never goes back to an older commit.
-#
-# What it builds with: the app at the released commit and the repositories `packages/frontend/bloom.json` reads by path, laid out as
-# the owner's tree (Allo, Bloom and oxy side by side): Bloom and oxy at the commits `packages/frontend/pins/<Repo>.pin` names
-# (.github/scripts/sdk-pins.sh), recorded in the job summary. Neither's branch head reaches allo.you but through the pull request
-# that moves its pin (bloom-pin.yml, OxyHQ/oxy bloom-pin.yml and dep-pin.yml): Bloom #2066 changed the existing bottom bar in place and, built against Bloom's
-# moving `main`, broke mention.org's mobile bottom bar with no change of Mention's. The compiler is built FROM SOURCE at
-# that Bloom commit (cached by it), the engine's wasm from this commit. Nothing is uploaded unless the app checks, passes its tests
-# and builds.
-#
-# Rollback: `wrangler rollback --name allo-frontend` to the Worker's previous version.
-#
-# `vars.BLOOM_WEB_DEPLOY` is the switch: nothing releases until that repository variable is `true` (the owner's call), so merging
-# this file cannot deploy by itself.
+# The existing Worker and custom domain, from main after CI and a head SHA check.
+# BLOOM_WEB_DEPLOY retains the existing repository deployment switch.
+# Roll back via Wrangler to the previous version of allo-frontend.
 
 on:
   workflow_run:
@@ -31,7 +16,6 @@ permissions:
 
 env:
   DEPLOY_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
-  BLOOM_RUST_TOOLCHAIN: 1.99.0
   ENGINE_RUST_TOOLCHAIN: 1.100.1
   WRANGLER_VERSION: '4.130.0'
 
@@ -85,65 +69,14 @@ jobs:
           ref: ${{ env.DEPLOY_SHA }}
           path: Allo
           persist-credentials: false
-      - name: The commits the app pins for the repositories it reads by path
-        id: pin
-        run: bash Allo/.github/scripts/sdk-pins.sh Allo >>"$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-        with:
-          repository: OxyHQ/Bloom
-          ref: ${{ steps.pin.outputs.Bloom }}
-          path: Bloom
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: OxyHQ/oxy
-          ref: ${{ steps.pin.outputs.oxy }}
-          path: oxy
-          persist-credentials: false
-      - name: Record what is built
-        id: sources
-        run: |
-          set -euo pipefail
-          bloom_sha="$(git -C Bloom rev-parse HEAD)"
-          echo "bloom=$bloom_sha" >>"$GITHUB_OUTPUT"
-          {
-            echo "### Allo web (allo.you)"
-            echo
-            echo "| repository | line | commit |"
-            echo "| --- | --- | --- |"
-            echo "| OxyHQ/Allo | main | \`$DEPLOY_SHA\` |"
-            echo "| OxyHQ/Bloom | packages/frontend/pins/Bloom.pin | \`$bloom_sha\` |"
-            echo "| OxyHQ/oxy | packages/frontend/pins/oxy.pin | \`$(git -C oxy rev-parse HEAD)\` |"
-          } >>"$GITHUB_STEP_SUMMARY"
-      # `bloom test` runs the compiled tests under Bun, at Allo's one pin.
       - name: Expose Allo's bun pin to setup-bun
         run: ln -s Allo/package.json package.json
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
-      - name: Restore the compiler of this Bloom commit
-        id: bloom-bin
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/bloom-bin
-          key: bloomc-bin-${{ runner.os }}-${{ env.BLOOM_RUST_TOOLCHAIN }}-${{ steps.sources.outputs.bloom }}
-      - name: Build the Bloom compiler from source
-        if: steps.bloom-bin.outputs.cache-hit != 'true'
-        working-directory: Bloom
-        run: |
-          set -euo pipefail
-          rustup toolchain install "$BLOOM_RUST_TOOLCHAIN" --profile minimal
-          RUSTUP_TOOLCHAIN="$BLOOM_RUST_TOOLCHAIN" cargo build -p bloomc --bins --locked --release
-          mkdir -p "$RUNNER_TEMP/bloom-bin"
-          install -m 755 target/release/bloom target/release/bloomc "$RUNNER_TEMP/bloom-bin/"
-      - name: Save the compiler of this Bloom commit
-        if: steps.bloom-bin.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/bloom-bin
-          key: bloomc-bin-${{ runner.os }}-${{ env.BLOOM_RUST_TOOLCHAIN }}-${{ steps.sources.outputs.bloom }}
-      - name: Put the compiler on PATH
-        run: echo "$RUNNER_TEMP/bloom-bin" >>"$GITHUB_PATH"
+      - name: Install the locked Expo and Bloom dependencies
+        working-directory: Allo
+        run: bun install --frozen-lockfile
       - name: Restore the engine's cargo cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -161,15 +94,17 @@ jobs:
           rustup toolchain install "$ENGINE_RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
           RUSTUP_TOOLCHAIN="$ENGINE_RUST_TOOLCHAIN" ./scripts/build-wasm.sh
       # The gate: nothing is uploaded unless the app checks, passes its tests and builds.
-      - name: Check the app for the web
-        working-directory: Allo/packages/frontend
-        run: bloom check --platform web
-      - name: Test the app
-        working-directory: Allo/packages/frontend
-        run: bloom test
+      - name: Typecheck and test the Expo app
+        working-directory: Allo
+        run: bun run typecheck:app && bun run test:app
       - name: Build the web app
         working-directory: Allo
         run: deploy/web/build.sh
+      - name: Test the release in Chromium without live accounts
+        working-directory: Allo/packages/frontend
+        run: |
+          bunx playwright install --with-deps chromium
+          node scripts/smoke-web.mjs
       - name: Still main's head
         id: current
         env:
@@ -205,12 +140,12 @@ jobs:
           host=allo.you
           for attempt in $(seq 1 12); do
             code="$(curl --silent --max-time 20 --output "$RUNNER_TEMP/page.html" --write-out '%{http_code}' "https://$host/c/smoke" || true)"
-            if [[ "$code" == 200 ]] && grep -q '/entry.js' "$RUNNER_TEMP/page.html"; then break; fi
-            if [[ "$attempt" -eq 12 ]]; then echo "::error::https://$host/c/smoke answered $code without the Bloom app"; exit 1; fi
+            if [[ "$code" == 200 ]] && grep -q '/_expo/static/js/web/entry-' "$RUNNER_TEMP/page.html"; then break; fi
+            if [[ "$attempt" -eq 12 ]]; then echo "::error::https://$host/c/smoke answered $code without the Expo app"; exit 1; fi
             sleep 10
           done
           curl --silent --fail --max-time 20 "https://$host/.well-known/assetlinks.json" | grep -q 'you.allo.app'
-          # The pages come from Allo's API (bloom.json's `web.documents`): the home's canonical, robots.txt and its sitemap, and a
+          # The pages come from Allo's API: the home's canonical, robots.txt and its sitemap, and a
           # channel that does not exist answers 404. Before the API serves them the Worker keeps the build's page: a warning, not
           # a failure, so the web never waits on the backend's release.
           curl --silent --max-time 20 "https://$host/" | grep -q 'rel="canonical" href="https://allo.you/"' ||
