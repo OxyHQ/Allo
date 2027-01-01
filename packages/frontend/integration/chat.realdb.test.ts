@@ -208,3 +208,260 @@ it('never replaces missing sealed history with an empty device or silent re-regi
   expect(await chat.devices()).toHaveLength(0);
   expect((await secretVaultGet('allo.' + account, 'sealed'))[0]).toBe(1);
 }, 30_000);
+
+import { setLiveKitConfig, clearLiveKitConfig } from '../../backend/src/config/sfuRuntime';
+import { CallRuntime } from '../lib/calls/runtime';
+import type { CallMediaAdapter } from '../lib/calls/media';
+
+// Only the microphone, camera and remote room are doubles. Call API, instance
+// signatures, membership, sockets, MLS delivery and SFU tickets are real.
+function fakeMedia() {
+  const marker = server.unique('fixture');
+  const keys = new Set<string>();
+  let opened = 0,
+    closed = 0,
+    rooms = 0;
+  const media: CallMediaAdapter = {
+    async prepare(plan) {
+      opened++;
+      if (plan.group) expect(plan.relayOnly).toBe(true);
+    },
+    async createOffer() {
+      return { sdp: 'a=fingerprint:sha-256 ' + marker };
+    },
+    async acceptOffer(offer) {
+      expect(offer.sdp).toContain('a=fingerprint:');
+      return { sdp: 'a=fingerprint:sha-256 ' + marker };
+    },
+    async acceptAnswer(answer) {
+      expect(answer.sdp).toContain('a=fingerprint:');
+    },
+    async addCandidates() {},
+    onCandidates() {
+      return () => {};
+    },
+    async setMuted() {},
+    async setCameraEnabled() {},
+    async joinRoom(ticket) {
+      expect(ticket.url).toBe('wss://fixture.invalid');
+      expect(ticket.room.startsWith('allo_call_')).toBe(true);
+      expect(ticket.token.length).toBeGreaterThan(16);
+      rooms++;
+    },
+    async setReceiveKey(id) {
+      keys.add(id);
+    },
+    async close() {
+      closed++;
+    },
+  };
+  return {
+    media,
+    marker,
+    keys,
+    get opened() {
+      return opened;
+    },
+    get rooms() {
+      return rooms;
+    },
+    get closed() {
+      return closed;
+    },
+  };
+}
+
+it('rings, answers and ends a private call through signed routes and sealed events', async () => {
+  const alice = await start(server.account('alice'));
+  const bob = await start(server.account('bob'));
+  const id = await alice.send(server.unique('hi'), bob.accountId);
+  await waitFor(() => bob.getSnapshot().messages.length === 1);
+  const first = fakeMedia(),
+    second = fakeMedia();
+  const caller = new CallRuntime(alice, first.media),
+    receiver = new CallRuntime(bob, second.media);
+  try {
+    await caller.start(id, 'video');
+    await waitFor(() => receiver.current()?.phase === 'ringing');
+    expect(second.opened).toBe(0);
+    await receiver.answer();
+    await waitFor(
+      () => caller.current()?.phase === 'active' && receiver.current()?.phase === 'active',
+    );
+    expect(second.opened).toBe(1);
+    await caller.service.setMuted(true);
+    expect(caller.current()?.muted).toBe(true);
+    await receiver.end();
+    await waitFor(() => caller.current()?.phase === 'ended');
+    await waitFor(() =>
+      alice.getSnapshot().messages.some((item) => item.call?.outcome === 'answered'),
+    );
+    expect(first.closed).toBe(1);
+    expect(second.closed).toBe(1);
+    expect(alice.getSnapshot().messages.some((item) => item.text.includes('fingerprint'))).toBe(
+      false,
+    );
+    for (const data of await server.allPayloads()) {
+      expect(data.includes(first.marker) || data.includes(second.marker)).toBe(false);
+    }
+  } finally {
+    caller.stop();
+    receiver.stop();
+  }
+}, 40_000);
+
+it('uses active group tickets for the origin and joined seats and closes on an epoch change', async () => {
+  const owner = await start(server.account('owner'));
+  const bob = await start(server.account('bob'));
+  const ana = await start(server.account('ana'));
+  const group = await owner.createGroup([bob.accountId, ana.accountId], 'Friends');
+  await waitFor(() =>
+    [bob, ana].every((chat) =>
+      chat.getSnapshot().conversations.some((item) => item.id === group.id),
+    ),
+  );
+  const origin = fakeMedia(),
+    first = fakeMedia(),
+    second = fakeMedia();
+  const caller = new CallRuntime(owner, origin.media),
+    receiver = new CallRuntime(bob, first.media),
+    other = new CallRuntime(ana, second.media);
+  setLiveKitConfig({
+    url: 'wss://fixture.invalid',
+    apiKey: crypto.randomUUID(),
+    apiSecret: crypto.randomUUID(),
+    ttlSeconds: 300,
+  });
+  try {
+    await caller.start(group.id, 'voice');
+    await waitFor(
+      () => receiver.current()?.phase === 'ringing' && other.current()?.phase === 'ringing',
+    );
+    expect(origin.rooms).toBe(0);
+    expect(first.rooms).toBe(0);
+    await receiver.answer();
+    await waitFor(
+      () => caller.current()?.phase === 'active' && receiver.current()?.phase === 'active',
+    );
+    expect(origin.rooms).toBe(1);
+    expect(first.rooms).toBe(1);
+    expect(second.rooms).toBe(0);
+    await other.answer();
+    await waitFor(() => other.current()?.phase === 'active');
+    await waitFor(() => first.keys.size === 2 && second.keys.size === 2 && origin.keys.size === 2);
+    expect(second.rooms).toBe(1);
+    await owner.setGroup(group.id, group.members, 'Updated');
+    await waitFor(() => caller.current()?.phase === 'ended');
+    expect(origin.closed).toBe(1);
+  } finally {
+    caller.stop();
+    receiver.stop();
+    other.stop();
+    clearLiveKitConfig();
+  }
+}, 45_000);
+
+it('does not activate or log a second call when another tab of the same installation answers', async () => {
+  const alice = await start(server.account('alice'));
+  const bob = await start(server.account('bob'));
+  const id = await alice.send(server.unique('chat'), bob.accountId);
+  await waitFor(() => bob.getSnapshot().messages.length === 1);
+  const other = await start(bob.accountId);
+  expect(bob.getSnapshot().deviceId).toBe(other.getSnapshot().deviceId);
+  const source = fakeMedia(),
+    accepted = fakeMedia(),
+    idle = fakeMedia();
+  const caller = new CallRuntime(alice, source.media),
+    winner = new CallRuntime(bob, accepted.media),
+    loser = new CallRuntime(other, idle.media);
+  try {
+    await caller.start(id, 'voice');
+    await waitFor(
+      () => winner.current()?.phase === 'ringing' || loser.current()?.phase === 'ringing',
+    );
+    const [owner, background] = winner.current() ? [winner, loser] : [loser, winner];
+    expect(background.current()).toBe(null);
+    await expect(background.start(id, 'voice')).rejects.toThrow('call_in_another_tab');
+    await owner.answer();
+    await waitFor(
+      () => owner.current()?.phase === 'active' && caller.current()?.phase === 'active',
+    );
+    expect(accepted.opened + idle.opened).toBe(1);
+    expect(background.current()).toBe(null);
+    expect(other.getSnapshot().messages.filter((item) => item.call)).toHaveLength(0);
+    const marker = metadata.get(bob.accountId + '.callTab') ?? '';
+    expect(marker).toMatch(/^[a-zA-Z0-9_-]{16}\.\d+$/);
+    await owner.end();
+    expect(metadata.has(bob.accountId + '.callTab')).toBe(false);
+  } finally {
+    caller.stop();
+    winner.stop();
+    loser.stop();
+  }
+}, 35_000);
+
+it('stops both sides on microphone denial and never persists an offer', async () => {
+  const alice = await start(server.account('alice'));
+  const bob = await start(server.account('bob'));
+  const id = await alice.send(server.unique('chat'), bob.accountId);
+  await waitFor(() => bob.getSnapshot().messages.length === 1);
+  const source = fakeMedia(),
+    recipient = fakeMedia();
+  recipient.media.prepare = async () => {
+    throw new Error('fixture_declined_permission');
+  };
+  const caller = new CallRuntime(alice, source.media),
+    receiver = new CallRuntime(bob, recipient.media);
+  try {
+    await caller.start(id, 'voice');
+    await waitFor(() => receiver.current()?.phase === 'ringing');
+    await receiver.answer().catch(() => undefined);
+    await waitFor(
+      () => caller.current()?.phase === 'ended' && receiver.current()?.phase === 'ended',
+    );
+    expect(source.closed).toBe(1);
+    expect(recipient.closed).toBe(1);
+    expect(caller.current()?.endReason).toBe('failed');
+    expect(JSON.stringify(bob.getSnapshot().messages)).not.toContain(source.marker);
+  } finally {
+    caller.stop();
+    receiver.stop();
+  }
+}, 35_000);
+
+it('declines without capture, restores the log and releases outgoing media immediately on account exit', async () => {
+  const alice = await start(server.account('alice'));
+  const bob = await start(server.account('bob'));
+  const id = await alice.send(server.unique('chat'), bob.accountId);
+  await waitFor(() => bob.getSnapshot().messages.length === 1);
+  const source = fakeMedia(),
+    recipient = fakeMedia();
+  const caller = new CallRuntime(alice, source.media),
+    receiver = new CallRuntime(bob, recipient.media);
+  try {
+    await caller.start(id, 'video');
+    await waitFor(() => receiver.current()?.phase === 'ringing');
+    await receiver.end();
+    await waitFor(() => caller.current()?.phase === 'ended');
+    expect(recipient.opened).toBe(0);
+    expect(recipient.closed).toBe(1);
+    expect(source.closed).toBe(1);
+    const log = bob.getSnapshot().messages.find((item) => item.call);
+    expect(log?.call?.outcome).toBe('declined');
+    await caller.start(id, 'voice');
+    await waitFor(() => receiver.current()?.phase === 'ringing');
+    const stop = alice.stop();
+    expect(source.closed).toBe(2);
+    await stop;
+    await receiver.end();
+    await bob.stop();
+    const restored = await start(bob.accountId);
+    expect(restored.getSnapshot().messages.find((item) => item.id === log?.id)?.call).toEqual(
+      log?.call,
+    );
+    expect(JSON.stringify(restored.getSnapshot().messages)).not.toContain('fingerprint');
+  } finally {
+    caller.stop();
+    receiver.stop();
+  }
+}, 40_000);

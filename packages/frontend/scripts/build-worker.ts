@@ -2,7 +2,7 @@
 // The worker has its own module graph. No Rust glue or storage implementation
 // belongs in the React bundle. Refuse a test engine even when the previous
 // command run in this checkout was the backend integration suite.
-import { readFile } from 'node:fs/promises';
+import { readFile, copyFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 const root = resolve(import.meta.dir, '..');
 const bytes = await readFile(resolve(root, '../engine/pkg/allo_engine_bg.wasm'));
@@ -41,3 +41,9 @@ const result = await Bun.build({
 });
 if (!result.success)
   throw new AggregateError(result.logs, 'The Allo engine worker failed to bundle');
+
+// Ship LiveKit's published worker unchanged and from this origin only.
+await copyFile(
+  require.resolve('livekit-client/e2ee-worker'),
+  resolve(root, 'public/call-encryption.worker.js'),
+);

@@ -445,5 +445,56 @@
     "hd": "HD",
     "original": "Original",
     "soon": "Próximamente"
+  },
+  "calls": {
+    "callBack": "Devolver la llamada a {{name}}",
+    "control": {
+      "accept": "Responder",
+      "add": "Añadir a alguien",
+      "decline": "Rechazar",
+      "end": "Colgar",
+      "mute": "Silenciar",
+      "unmute": "Activar micrófono",
+      "videoOff": "Desactivar la cámara",
+      "videoOn": "Activar la cámara"
+    },
+    "empty": "Todavía no hay llamadas.",
+    "expand": "Volver a la llamada",
+    "failed": "Algo ha fallado en la llamada.",
+    "incoming": {
+      "video": "Videollamada entrante",
+      "voice": "Llamada de voz entrante"
+    },
+    "log": {
+      "answered": "{{kind}}",
+      "cancelled": "{{kind}} cancelada",
+      "declined": "Rechazaste una {{kind}}",
+      "declinedByThem": "{{kind}} rechazada",
+      "failed": "{{kind}} fallida",
+      "missed": "Perdida: {{kind}}",
+      "noAnswer": "{{kind}} sin respuesta",
+      "video": "videollamada",
+      "voice": "llamada de voz"
+    },
+    "minimise": "Minimizar",
+    "more": "+{{count}} más",
+    "movePip": "Mover la ventana pequeña",
+    "someone": "Alguien",
+    "status": {
+      "active": "Conectada",
+      "connecting": "Conectando…",
+      "ended": "Llamada finalizada",
+      "ringing": "Sonando…"
+    },
+    "title": "Llamadas",
+    "video": "Videollamada",
+    "voice": "Llamada de voz",
+    "yourCamera": "Tu cámara",
+    "enableAudio": "Activar audio de la llamada",
+    "membershipChanged": "La llamada terminó porque cambió la seguridad del grupo. Inicia otra llamada para continuar.",
+    "cannotRingClosed": "Mantén Allo abierto para recibir llamadas. Puedes llamar desde un chat privado o un grupo.",
+    "relay": "Ocultar la IP en llamadas",
+    "relayHint": "Usa un servidor intermedio para ocultar tu dirección IP a los demás participantes. Puede afectar a la calidad de la llamada.",
+    "otherTab": "Tienes una llamada abierta en otra pestaña de Allo. Vuelve a esa pestaña para continuar."
   }
 }

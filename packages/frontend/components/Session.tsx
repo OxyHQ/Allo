@@ -21,6 +21,7 @@ import { createInstallation } from '@/lib/chat/installation';
 import { ALLO_PLATFORM_URL, OXY_CLIENT_ID } from '@/config';
 import { Mailbox } from './Mailbox';
 import { Effects } from './Effects';
+import { Calls } from './calls/Calls';
 import { Push } from './Push';
 import { oxyServices } from '@/lib/oxy';
 
@@ -86,7 +87,7 @@ export function Session({ children }: { children: ReactNode }) {
             <Push />
           </>
         ) : null}
-        {children}
+        <Calls chat={current}>{children}</Calls>
       </Context.Provider>
     </Mailbox>
   );

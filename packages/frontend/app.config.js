@@ -53,9 +53,20 @@ module.exports = () => {
         'expo-notifications',
         'expo-image-picker',
         'expo-video',
+        '@livekit/react-native-expo-plugin',
+        '@config-plugins/react-native-webrtc',
         ['expo-audio', { enableBackgroundPlayback: false, enableBackgroundRecording: false }],
         'expo-secure-store',
-        ['expo-build-properties', { android: { minSdkVersion: 26 } }],
+        [
+          'expo-build-properties',
+          {
+            android: {
+              minSdkVersion: 26,
+              // The 144.2.0 WebRTC AAR uses the prefixed JNI namespace.
+              extraProguardRules: '-keep class livekit.org.jni_zero.** { *; }',
+            },
+          },
+        ],
         'expo-web-browser',
         '@oxy.so/services/plugins/withOxySharedPermissions',
       ],

@@ -3,9 +3,9 @@ import { resolve } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 
 // Trusted Types runs before Metro. Permit only this build's own lazy chunks
-// and the isolated device worker. No dynamic source or markup is trusted.
+// and the device and LiveKit workers. No dynamic source or markup is trusted.
 const dist = resolve(import.meta.dir, '../dist');
-const allowed = ['/allo-engine.js'];
+const allowed = ['/allo-engine.js', '/call-encryption.worker.js'];
 for await (const name of new Bun.Glob('_expo/static/js/web/*.js').scan(dist))
   allowed.push('/' + name);
 const bootstrap = `(() => {

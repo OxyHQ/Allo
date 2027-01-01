@@ -12,7 +12,12 @@ import { RiPlayFill } from '@oxy.so/bloom/icons/RiPlayFill';
 import { type Medium, mediaTime } from '@/lib/files/media';
 import { Notice } from './State';
 
+import { useCalls } from './calls/Calls';
 function usePause(player: { pause(): void }) {
+  const { active } = useCalls();
+  useEffect(() => {
+    if (active) player.pause();
+  }, [active, player]);
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => {
       if (state !== 'active') player.pause();

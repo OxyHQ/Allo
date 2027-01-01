@@ -19,11 +19,12 @@ import { folded, groupMarks, inFolder, matchingRooms } from '@/lib/chat/mailbox'
 import { useChats } from './Session';
 import { Notice, home } from './State';
 import { Thread } from './Thread';
+import { callLabel } from '@/lib/calls/log';
 
 type Props = { id?: string; focus?: string; initial?: string };
 export function Workspace({ id, focus, initial }: Props) {
   const { t, i18n } = useTranslation();
-  const { state } = useChats();
+  const { chat, state } = useChats();
   const { folders, failed } = useMailbox();
   const [query, search] = useState('');
   const [folder, setFolder] = useState('all');
@@ -41,10 +42,13 @@ export function Workspace({ id, focus, initial }: Props) {
   const last = useMemo(() => {
     const result = new Map<string, string>();
     for (const message of state.messages) {
-      result.set(message.conversationId, message.text || message.attachment?.name || '');
+      result.set(
+        message.conversationId,
+        message.text || message.attachment?.name || callLabel(t, message, chat?.accountId ?? ''),
+      );
     }
     return result;
-  }, [state.messages]);
+  }, [state.messages, chat, t]);
   const title = (row: Conversation) =>
     row.group ? row.name || t('allo.group.untitled') : people.name(row.peer);
   const items: ListEntry[] = [];
@@ -121,6 +125,10 @@ export function Workspace({ id, focus, initial }: Props) {
         accessibilityLabel={t('tabs.chats')}
         value={folder}
         onValueChange={(key) => {
+          if (key === 'calls') {
+            router.push('/calls');
+            return;
+          }
           search('');
           setFolder(key);
         }}
@@ -128,6 +136,7 @@ export function Workspace({ id, focus, initial }: Props) {
           { key: 'all', label: t('allo.inbox.all') },
           { key: 'unread', label: t('allo.inbox.unread'), unreadCount: unread },
           { key: 'groups', label: t('allo.inbox.groups') },
+          { key: 'calls', label: t('calls.title') },
           { key: 'archived', label: t('allo.inbox.archived'), unreadCount: archived },
           { key: 'requests', label: t('allo.requests.title'), unreadCount: count },
         ]}

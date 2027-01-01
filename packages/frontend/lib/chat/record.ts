@@ -1,5 +1,6 @@
 // The device's existing sealed appData (ADR 0003). Preserve unknown fields
 // and the wire format read by earlier versions on web and Android.
+import type { CallLog } from '../calls/events';
 import type { SyncDelivery, ConversationSummary } from '@allo/shared-types';
 export interface Conversation {
   id: string;
@@ -38,6 +39,7 @@ export interface Message {
   at: number;
   pending: boolean;
   attachment?: Attachment | null;
+  call?: CallLog;
 }
 export interface Reaction {
   conversationId: string;

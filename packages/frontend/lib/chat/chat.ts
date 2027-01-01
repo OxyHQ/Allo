@@ -1,3 +1,9 @@
+import {
+  callIncomingEventSchema,
+  callLogMessageSchema,
+  callMessageSchema,
+} from '@allo/shared-types';
+import type { CallDeviceEvent, CallMessage, CallLog } from '../calls/events';
 import { randomBytes } from './random';
 import { sealFile, openFile, validFile, type FileSource } from './files';
 // One session on one installation. Allo's published Rust engine builds and
@@ -67,6 +73,10 @@ export const initialSnapshot: Snapshot = {
 };
 
 export class AlloChat {
+  private readonly callListeners = new Set<(event: CallDeviceEvent) => void>();
+  private watching?: { conversationId: string; epoch: number };
+  private readonly callTab = nonce();
+  private reread?: ReturnType<typeof setTimeout>;
   private readonly engine: Engine;
   private readonly api: ChatApi;
   private socket: Socket | null = null;
@@ -141,6 +151,10 @@ export class AlloChat {
     void this.exclusive(work).catch((error) => this.report(step, error));
   }
   async stop() {
+    clearTimeout(this.reread);
+    this.unwatchConversation();
+    this.broadcastCall({ kind: 'closed' });
+    this.callListeners.clear();
     this.stopped = true;
     this.socket?.disconnect();
     this.listeners.clear();
@@ -187,6 +201,7 @@ export class AlloChat {
     if (!reopened && known) throw new Error('state_missing');
     if (reopened && legacy) this.installation.write('', null);
     this.record = readRecord(await this.engine.call<string>('appData'));
+    await this.observeCallEpoch();
     this.deviceId = '';
     if (reopened) {
       try {
@@ -230,7 +245,107 @@ export class AlloChat {
     await this.save();
     this.installation.write('.device', this.deviceId);
   }
+  // One MLS cursor is shared by tabs of the same installation. Reserve
+  // delivery for the tab handling a call so an idle tab cannot consume its
+  // one-time offer. Only a random tab label and a short expiry live outside
+  // the vault. A crash leaves no permanent lock or signalling material.
+  private callElsewhere() {
+    if (this.host.platform !== 'web') return false;
+    const [owner, until] = this.installation.read('.callTab')?.split('.') ?? [];
+    const remaining = Number(until) - Date.now();
+    return owner !== this.callTab && remaining > 0 && remaining <= 30_000;
+  }
+  // Called only inside the installation's existing origin-wide lock.
+  private reserveCall() {
+    if (this.host.platform !== 'web') return true;
+    if (this.callElsewhere()) return false;
+    this.installation.write('.callTab', `${this.callTab}.${Date.now() + 30_000}`);
+    return true;
+  }
+  subscribeCalls(listener: (event: CallDeviceEvent) => void) {
+    this.callListeners.add(listener);
+    return () => {
+      this.callListeners.delete(listener);
+    };
+  }
+  private broadcastCall(event: CallDeviceEvent) {
+    if (this.stopped) return;
+    for (const listener of this.callListeners) listener(event);
+  }
+  private callRoom(id: string) {
+    const row = this.held(id);
+    if (!row?.groupId || row.channelId || row.request || row.peerLeft)
+      throw new Error('call_unavailable');
+    return row;
+  }
+  private async observeCallEpoch() {
+    const active = this.watching;
+    if (!active) return;
+    const row = this.held(active.conversationId);
+    const epoch = row?.groupId
+      ? await this.engine.call<number>('epoch', { groupId: row.groupId }).catch(() => null)
+      : null;
+    if (active === this.watching && active.epoch !== epoch) {
+      this.watching = undefined;
+      this.broadcastCall({ kind: 'membership', conversationId: active.conversationId });
+    }
+  }
+  watchConversation(id: string) {
+    return this.exclusive(async () => {
+      const room = this.callRoom(id);
+      if (!this.reserveCall()) throw new Error('call_in_another_tab');
+      const epoch = await this.engine.call<number>('epoch', { groupId: room.groupId });
+      this.watching = { conversationId: id, epoch };
+      return epoch;
+    });
+  }
+  unwatchConversation() {
+    this.watching = undefined;
+    if (
+      this.host.platform === 'web' &&
+      this.installation.read('.callTab')?.startsWith(this.callTab + '.')
+    )
+      this.installation.write('.callTab', null);
+  }
+  callEndpoint(method: 'GET' | 'POST', path: string, body?: unknown) {
+    if (
+      !/^\/v1\/calls(?:\/[a-zA-Z0-9_-]{8,64}(?:\/(?:answer|decline|end|ice|token))?)?$/.test(path)
+    )
+      throw new Error('invalid_call');
+    return this.exclusive(() => {
+      if (this.watching && !this.reserveCall()) throw new Error('call_in_another_tab');
+      return this.signed<unknown>(method, path, body);
+    });
+  }
+  postCall(id: string, message: CallMessage | CallLog) {
+    return this.exclusive(async () => {
+      const room = this.callRoom(id);
+      const body =
+        message.t === 'call'
+          ? callMessageSchema.parse(message)
+          : callLogMessageSchema.parse(message);
+      if (body.t === 'call' && this.watching?.conversationId !== id) throw new Error('call_closed');
+      const event = await this.postSealed(JSON.stringify(body), room);
+      if (body.t === 'call_log') {
+        remember(
+          this.record,
+          {
+            id: event,
+            sender: this.accountId,
+            at: Date.now(),
+            pending: false,
+            conversationId: id,
+            text: '',
+            call: body,
+          },
+          false,
+        );
+        await this.save();
+      }
+    });
+  }
   private async save() {
+    await this.observeCallEpoch();
     await this.engine.call('setAppData', { data: serializeRecord(this.record) });
     await this.engine.save();
     this.generation = nonce();
@@ -238,6 +353,9 @@ export class AlloChat {
     this.publish();
   }
   private async forget() {
+    clearTimeout(this.reread);
+    this.unwatchConversation();
+    this.broadcastCall({ kind: 'closed' });
     this.socket?.disconnect();
     await this.engine.forget();
     this.installation.write('.device', null);
@@ -851,6 +969,16 @@ export class AlloChat {
   }
 
   private async syncNow(): Promise<void> {
+    if (this.callElsewhere()) {
+      // The owner advances the cursor. Reopen its latest saved record under
+      // the normal lock and resume delivery if the tab closes unexpectedly.
+      if (!this.reread)
+        this.reread = setTimeout(() => {
+          this.reread = undefined;
+          if (!this.stopped) this.background('sync', () => this.syncNow());
+        }, 1600);
+      return;
+    }
     let pass = this.record.cursor;
     for (;;) {
       const page = await this.signed<{
@@ -966,6 +1094,33 @@ export class AlloChat {
       if (opened.kind === 'application' && opened.message && opened.sender) {
         const sender = opened.sender.accountId;
         const body = opened.message;
+        if (body.t === 'call' && !held.channelId && !held.request) {
+          const signal = callMessageSchema.safeParse(body);
+          if (signal.success && this.callListeners.size && this.reserveCall())
+            this.broadcastCall({
+              kind: 'signal',
+              conversationId,
+              message: signal.data,
+              sender: opened.sender,
+            });
+        }
+        if (body.t === 'call_log' && !held.channelId && !held.request) {
+          const log = callLogMessageSchema.safeParse(body);
+          if (log.success)
+            remember(
+              this.record,
+              {
+                id: event.id,
+                conversationId,
+                sender,
+                at: Date.parse(event.createdAt) || Date.now(),
+                pending: false,
+                text: '',
+                call: log.data,
+              },
+              sender !== this.accountId,
+            );
+        }
         if (body.t === 'reaction') rememberReaction(this.record, conversationId, body, sender);
         if (
           body.t === 'history' &&
@@ -1179,6 +1334,25 @@ export class AlloChat {
         this.socketAuth().then(done, () => done({}));
       },
     });
+    socket.on('call.incoming', (payload: unknown) => {
+      const incoming = callIncomingEventSchema.safeParse(payload);
+      if (!incoming.success) return;
+      this.background('incoming call', async () => {
+        const row = this.held(incoming.data.conversationId);
+        if (
+          row?.groupId &&
+          !row.request &&
+          !row.channelId &&
+          !row.peerLeft &&
+          this.callListeners.size &&
+          this.reserveCall()
+        )
+          this.broadcastCall({ kind: 'incoming', payload: incoming.data });
+      });
+    });
+    socket.on('call.updated', (payload: unknown) =>
+      this.broadcastCall({ kind: 'updated', payload }),
+    );
     socket.on('sync.nudge', ({ conversationId }: { conversationId?: string } = {}) =>
       this.background('sync', async () => {
         await this.syncNow();

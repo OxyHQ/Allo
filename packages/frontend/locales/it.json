@@ -445,5 +445,56 @@
     "hd": "HD",
     "original": "Originale",
     "soon": "Prossimamente"
+  },
+  "calls": {
+    "callBack": "Richiama {{name}}",
+    "control": {
+      "accept": "Rispondi",
+      "add": "Aggiungi qualcuno",
+      "decline": "Rifiuta",
+      "end": "Termina chiamata",
+      "mute": "Disattiva microfono",
+      "unmute": "Attiva microfono",
+      "videoOff": "Disattiva la fotocamera",
+      "videoOn": "Attiva la fotocamera"
+    },
+    "empty": "Ancora nessuna chiamata.",
+    "expand": "Torna alla chiamata",
+    "failed": "Qualcosa è andato storto con la chiamata.",
+    "incoming": {
+      "video": "Videochiamata in arrivo",
+      "voice": "Chiamata vocale in arrivo"
+    },
+    "log": {
+      "answered": "{{kind}}",
+      "cancelled": "{{kind}} annullata",
+      "declined": "Hai rifiutato una {{kind}}",
+      "declinedByThem": "{{kind}} rifiutata",
+      "failed": "{{kind}} non riuscita",
+      "missed": "Persa: {{kind}}",
+      "noAnswer": "{{kind}} senza risposta",
+      "video": "videochiamata",
+      "voice": "chiamata vocale"
+    },
+    "minimise": "Riduci a icona",
+    "more": "+{{count}} altri",
+    "movePip": "Sposta il riquadro piccolo",
+    "someone": "Qualcuno",
+    "status": {
+      "active": "Connessa",
+      "connecting": "Connessione…",
+      "ended": "Chiamata terminata",
+      "ringing": "Sta squillando…"
+    },
+    "title": "Chiamate",
+    "video": "Videochiamata",
+    "voice": "Chiamata vocale",
+    "yourCamera": "La tua fotocamera",
+    "enableAudio": "Attiva audio della chiamata",
+    "membershipChanged": "La chiamata è terminata perché la sicurezza del gruppo è cambiata. Avvia una nuova chiamata per continuare.",
+    "cannotRingClosed": "Tieni Allo aperto per ricevere chiamate. Puoi chiamare da una chat privata o un gruppo.",
+    "relay": "Nascondi IP nelle chiamate",
+    "relayHint": "Usa un server di inoltro per nascondere il tuo indirizzo IP agli altri partecipanti. La qualità della chiamata potrebbe diminuire.",
+    "otherTab": "Hai una chiamata aperta in un’altra scheda di Allo. Torna a quella scheda per continuare."
   }
 }

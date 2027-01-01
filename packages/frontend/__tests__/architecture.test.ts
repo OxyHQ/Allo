@@ -21,7 +21,13 @@ describe('One React session owns each device', () => {
     expect(sources.length).toBeGreaterThan(25);
     expect(callers(/from ['"]socket\.io-client['"]/)).toEqual(['lib/chat/chat.ts']);
     expect(callers(/new AlloChat\(/)).toEqual(['components/Session.tsx']);
-    expect(callers(/new Worker\(/)).toEqual(['lib/chat/installation.web.ts']);
+    expect(callers(/new Worker\(/)).toEqual([
+      'lib/calls/encryption.web.ts',
+      'lib/chat/installation.web.ts',
+    ]);
+    expect(readFileSync(resolve(root, 'lib/calls/encryption.web.ts'), 'utf8')).toContain(
+      "new Worker('/call-encryption.worker.js')",
+    );
   });
   it('keeps the Rust binding, vault and state-wrapping operations out of the page', () => {
     expect(
