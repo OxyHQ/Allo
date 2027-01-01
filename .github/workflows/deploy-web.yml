@@ -145,13 +145,23 @@ jobs:
             sleep 10
           done
           curl --silent --fail --max-time 20 "https://$host/.well-known/assetlinks.json" | grep -q 'you.allo.app'
-          # The pages come from Allo's API: the home's canonical, robots.txt and its sitemap, and a
-          # channel that does not exist answers 404. Before the API serves them the Worker keeps the build's page: a warning, not
-          # a failure, so the web never waits on the backend's release.
-          curl --silent --max-time 20 "https://$host/" | grep -q 'rel="canonical" href="https://allo.you/"' ||
-            echo "::warning::https://$host/ has no server head yet (is the API's document route deployed?)"
+          # The pages come from Allo's API through the Worker: the home must be the prerendered, indexable page with the ecosystem
+          # footer and robots.txt the API's. A Worker that cannot reach the API falls back to the noindex shell, so these fail the
+          # release instead of warning (2027-01-01: a `redirect: 'error'` fetch threw in Workers and every page fell back, unseen).
+          home="$RUNNER_TEMP/home.html"
+          for attempt in $(seq 1 6); do
+            curl --silent --max-time 20 --dump-header "$RUNNER_TEMP/home.headers" --output "$home" \
+              --user-agent 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36' "https://$host/" || true
+            grep -q 'rel="canonical" href="https://allo.you/"' "$home" && break
+            sleep 10
+          done
+          grep -q 'rel="canonical" href="https://allo.you/"' "$home" || { echo "::error::https://$host/ has no server head (the Worker did not get the API's document)"; exit 1; }
+          grep -q '<a href="https://mention.org/">Mention</a>' "$home" && grep -q '<a href="https://oxy.so/">Built by Oxy</a>' "$home" ||
+            { echo "::error::https://$host/ lacks the Mention and Oxy footer links"; exit 1; }
+          ! grep -qi 'nofollow' "$home" || { echo "::error::https://$host/ has a nofollow link"; exit 1; }
+          ! grep -qi '^x-robots-tag:.*noindex' "$RUNNER_TEMP/home.headers" || { echo "::error::https://$host/ answers noindex"; exit 1; }
           curl --silent --max-time 20 "https://$host/robots.txt" | grep -q 'Sitemap: https://allo.you/sitemap.xml' ||
-            echo "::warning::https://$host/robots.txt is not the API's yet"
+            { echo "::error::https://$host/robots.txt is not the API's"; exit 1; }
           code="$(curl --silent --max-time 20 --output /dev/null --write-out '%{http_code}' "https://$host/ch/no_such_channel_smoke")"
           [[ "$code" == 404 ]] || echo "::warning::a missing channel answered $code"
           missing="$(curl --silent --max-time 20 --output /dev/null --write-out '%{http_code}' "https://$host/chunk-notthere.js")"

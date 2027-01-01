@@ -46,7 +46,9 @@ async function documentParts(url) {
     target.searchParams.set('cursor', cursor);
   return fetch(target, {
     headers: { 'X-Bloom-Document': 'parts' },
-    redirect: 'error',
+    // Workers reject `redirect: 'error'` without the `fetch_redirect_error` flag, and the throw fell back to the noindex shell for
+    // every page. `manual` hands a redirect back as a 3xx, which no caller below accepts.
+    redirect: 'manual',
     signal: AbortSignal.timeout(6000),
   });
 }
