@@ -61,7 +61,7 @@ export function createCallRoutes(deps: { instanceAuth: RequestHandler }): Router
   );
 
   /**
-   * The SFU ticket, for a GROUP call and only once this device has answered.
+   * The SFU ticket, for a GROUP call and only for the originating and answering devices of an active call.
    * A 1:1 call never comes here: its media is peer to peer, or through the
    * TURN relay that `/ice` hands out.
    */

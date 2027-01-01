@@ -315,9 +315,9 @@ export async function callIceServers(
  *   deliberately kept out.
  * - **A call that is over has no ticket**, so a token cannot outlive the call
  *   it was minted for.
- * - **Only a device that has JOINED gets one.** A rung device that has not
- *   answered has not agreed to be in the room, and a ticket is how you get in.
- *   Answering first is the point of the state machine.
+ * - The originating device is on the call row. It joins once a remote
+ *   participant answers. Every other device needs its own joined seat.
+ *   In both cases the account must still be a member of this conversation.
  *
  * `identity` is the INSTANCE, not the account: two of somebody's devices in
  * one call are two participants, and the per-sender frame key of Decision 1 is
@@ -335,10 +335,21 @@ export async function callSfuToken(
   if (!call.group) throw validationFailed('a 1:1 call does not use the SFU', { callId });
   if (call.state === 'ended') throw validationFailed('the call has ended', { callId });
 
-  const participant = await findParticipant(callId, caller.instanceId, db);
-  if (!participant || participant.state !== 'joined') {
+  // Only rung devices have participant rows. Checking just the account here
+  // would also admit the caller's other devices, which never joined this room.
+  const origin =
+    call.initiatorAccountId === caller.accountId && call.initiatorInstanceId === caller.instanceId;
+  const joined = call.participants.some(
+    (seat) =>
+      seat.accountId === caller.accountId &&
+      seat.instanceId === caller.instanceId &&
+      seat.state === 'joined',
+  );
+  if (call.state !== 'active' || (!origin && !joined)) {
     throw forbidden('answer the call before asking for a place in the room');
   }
+  const member = await findMember(call.conversationId, caller.accountId, db);
+  if (member?.state !== 'joined') throw forbidden('no longer a member of this conversation');
 
   const config = deps.livekit !== undefined ? deps.livekit : getLiveKitConfig();
   if (!config)
