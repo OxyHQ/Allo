@@ -21,6 +21,12 @@ struct SignedOutInvitation: View {
         .onPress { Session.shared.signIn() },
       )
       .frame(width: .full, maxWidth: "440")
+      // The ecosystem footer: the same two links as the page's HTML (`edgeDocuments.ts`), plain anchors on the web.
+      HStack(alignment: .center, spacing: .lg) {
+        Text(String(localized: "footer.mention", defaultValue: "Mention")).font(.caption1).link("https://mention.org/")
+        Text(String(localized: "footer.builtByOxy", defaultValue: "Built by Oxy")).font(.caption1).link("https://oxy.so/")
+      }
+      .padding("lg")
     }
     .justify(.center)
     .padding("2xl")
