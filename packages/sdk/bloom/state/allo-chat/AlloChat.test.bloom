@@ -156,12 +156,17 @@ final class FakeAllo {
     )
   }
 
-  func deliver(_ to: String, _ conversation: FakeConversation, _ kind: String, _ sender: String, _ payload: String) {
+  func nextSequence() -> Int {
     self.seq += 1
+    return self.seq
+  }
+
+  func deliver(_ to: String, _ conversation: FakeConversation, _ kind: String, _ sender: String, _ payload: String, sequence: Int? = none) {
+    let number = sequence ?? self.nextSequence()
     let event = jsonObject([
-      "id": String.encode("e\(self.seq)"),
+      "id": String.encode("e\(number)"),
       "conversationId": String.encode(conversation.id),
-      "seq": Int.encode(self.seq),
+      "seq": Int.encode(number),
       "kind": String.encode(kind),
       "epoch": Int.encode(conversation.epoch),
       "senderAccountId": String.encode(self.accountOf[sender] ?? ""),
@@ -170,7 +175,7 @@ final class FakeAllo {
       "createdAt": String.encode("2026-12-11T10:00:00.000Z"),
     ])
     var list = self.deliveries[to] ?? []
-    list.append(jsonObject(["cursor": String.encode("c\(self.seq)"), "conversationId": String.encode(conversation.id), "event": event]))
+    list.append(jsonObject(["cursor": String.encode("c\(number)"), "conversationId": String.encode(conversation.id), "event": event]))
     self.deliveries[to] = list
   }
 
@@ -552,8 +557,11 @@ final class FakeAllo {
           self.deliver(target, conversation, kind, me, payload)
           self.targeted += 1
         } else {
+          // A single event fans out to every recipient. Reactions address
+          // this event id, not an individual device's delivery.
+          let sequence = self.nextSequence()
           for to in others {
-            self.deliver(to, conversation, kind, me, payload)
+            self.deliver(to, conversation, kind, me, payload, sequence: sequence)
           }
         }
         return reply(201, jsonObject(["event": jsonObject(["id": String.encode("e\(self.seq)"), "seq": Int.encode(self.seq), "createdAt": String.encode("2026-12-11T10:00:00.000Z")])]))
@@ -589,6 +597,63 @@ func cursorNumber(_ cursor: String) -> Int {
   Int(cursor.replacingOccurrences(of: "c", with: "")) ?? 0
 }
 
+@MainActor
+func galleryLifetime() async -> [Bool] {
+  let server = FakeAllo()
+  let oxy = FakeOxyFiles()
+  let reader = chat(server, "bob", "b-allo", store: "test.gallery.bob", attachments: oxy.host())
+  let sender = chat(server, "alice", "a-mention", store: "test.gallery.alice", attachments: oxy.host())
+  guard await reader.start(), await sender.start() else { return [] }
+  let _ = await sender.send("Gallery", to: "bob")
+  guard let room = sender.conversations.first else { return [] }
+  let closeA = reader.attachmentReader(in: room.id)
+  let closeB = reader.attachmentReader(in: "b")
+  let file = PickedDocument(url: URL.parse("data:text/plain;base64,QUJD")!, name: "test.txt", size: 3, mimeType: "text/plain")
+  let _ = await sender.sendAttachment(file, in: room.id)
+  await reader.sync()
+  guard let sample = reader.messages.last?.attachment else { return [] }
+  var ids: [String] = []
+  for index in 0..<ALLO_ATTACHMENTS_KEPT {
+    let id = String(index)
+    ids.append(id)
+    let turn = AlloMessage(id: id, conversationId: room.id, sender: "alice", text: "", at: 1.0, attachment: sample)
+    let _ = await reader.openAttachment(turn)
+  }
+  let dismiss = reader.holdGallery(ids)
+  let extra = AlloMessage(id: "extra", conversationId: room.id, sender: "alice", text: "", at: 2.0, attachment: sample)
+  let late = await reader.openAttachment(extra)
+  var out = [
+    late == none,
+    ids.allSatisfy { reader.attachmentState($0)?.phase == "opened" },
+    reader.attachmentState("extra") == none,
+  ]
+  closeA()
+  out.append(reader.attachmentState("0")?.phase == "opened")
+  dismiss()
+  out.append(reader.attachmentState("0") == none)
+  let next = AlloMessage(id: "next", conversationId: "b", sender: "alice", text: "", at: 3.0, attachment: sample)
+  oxy.beforeOpen = { closeB() }
+  let interrupted = await reader.openAttachment(next)
+  out.append(interrupted == none && reader.attachmentState("next") == none)
+  oxy.beforeOpen = none
+  let closeNew = reader.attachmentReader(in: "b")
+  let retry = await reader.openAttachment(next)
+  closeA()
+  closeB()
+  dismiss()
+  out.append(retry != none && reader.attachmentState("next")?.phase == "opened")
+  closeNew()
+  out.append(reader.attachmentState("next") == none)
+  oxy.beforeOpen = { reader.releaseAttachments() }
+  let retired = await reader.openAttachment(next)
+  out.append(retired == none && reader.attachmentState("next") == none)
+  return out
+}
+
+test("reader ownership protects the visible gallery at the cache limit and ignores late downloads after navigation") {
+  #expect(await galleryLifetime() == [true, true, true, true, true, true, true, true, true])
+}
+
 func chat(_ server: FakeAllo, _ account: String, _ device: String, store: String, assertion: Bool = true, clientId: String = "", platform: String = "android", attachments: AlloAttachmentsHost? = none) -> AlloChat {
   var host = AlloChatHost(
     accountId: account,
@@ -601,6 +666,62 @@ func chat(_ server: FakeAllo, _ account: String, _ device: String, store: String
   )
   host.attachments = attachments
   return fixedChat(AlloChat(host: host, transport: server.transport, store: KeyValueStore(name: store), vault: SecretVault(name: "vault." + store)), seed(device))
+}
+
+@MainActor
+func turnReactions() async -> [String] {
+  let server = FakeAllo()
+  let alice = chat(server, "alice", "a-mention", store: "test.react.alice")
+  let bob = chat(server, "bob", "b-allo", store: "test.react.bob")
+  let _ = await bob.start()
+  let _ = await alice.start()
+  let _ = await alice.send("el plan", to: "bob")
+  await bob.sync()
+  guard let turn = bob.messages.first else { return ["missing"] }
+  var out: [String] = []
+  for mark in ["👍", "❤️", "❤️"] {
+    let result = await bob.reactToMessage(mark, to: turn)
+    await alice.sync()
+    out.append("\(outcomeName(result)) \(alice.reaction(to: turn))|\(bob.reaction(to: turn)) [\(alice.myReaction(to: turn) ?? "-")|\(bob.myReaction(to: turn) ?? "-")]")
+  }
+  out.append("\(alice.messages.count) \(bob.messages.count) \(alice.inbox.first?.unread ?? -1)")
+  let pending = AlloMessage(id: turn.id, conversationId: turn.conversationId, sender: turn.sender, text: "", at: turn.at, pending: true)
+  out.append(outcomeName(await bob.reactToMessage("🥐", to: pending)))
+  let dana = chat(server, "dana", "d-allo", store: "test.react.dana")
+  let _ = await dana.start()
+  let made = try? await alice.createGroup(["bob", "dana"], name: "Viaje")
+  await bob.sync()
+  await dana.sync()
+  let _ = await alice.reply("nos vemos", in: made?.id ?? "")
+  await bob.sync()
+  await dana.sync()
+  guard let group = bob.thread(made?.id ?? "").first else { return ["missing group"] }
+  let _ = await bob.reactToMessage("☕️", to: group)
+  await dana.sync()
+  out.append(dana.reaction(to: group))
+  let _ = await dana.reactToMessage("🥐", to: group)
+  await bob.sync()
+  out.append("\(bob.reaction(to: group)) \(dana.reaction(to: group))")
+  let _ = await dana.reactToMessage("🥐", to: group)
+  out.append(dana.reaction(to: group))
+  out.append(alice.reaction(to: turn))
+  return out
+}
+
+test("only delivered events have an id other devices can reference") {
+  let file = AlloMessage(id: "sending:local", conversationId: "room", sender: "me", text: "", at: 1.0)
+  let waiting = AlloMessage(id: "draft", conversationId: "room", sender: "me", text: "Hi", at: 2.0, pending: true)
+  let sent = AlloMessage(id: "event", conversationId: "room", sender: "me", text: "Hi", at: 3.0)
+  #expect(!alloPublishedMessage(file))
+  #expect(!alloPublishedMessage(waiting))
+  #expect(alloPublishedMessage(sent))
+}
+
+test("chat reactions reach the other devices without a bubble or unread, replace, toggle and stay inside their room") {
+  let values = await turnReactions()
+  #expect(values == [
+    "sent 👍|👍 [-|👍]", "sent ❤️|❤️ [-|❤️]", "sent | [-|-]", "1 1 0", "failed not_found", "☕️", "☕️ 🥐", "☕️", "",
+  ])
 }
 
 @MainActor
@@ -664,11 +785,23 @@ func reopeningReader() async -> [String] {
   result.append(String(bob.inbox.first?.unread ?? -1))
   bob.markRead(id)
   result.append("\(bob.conversation(named: "alice")?.id == id) \(bob.thread(id).count) \(bob.inbox.first?.unread ?? -1)")
+  bob.markUnread(id)
+  await bob.sync()
+  bob.markUnread(id)
+  bob.markUnread("missing")
+  result.append(String(bob.inbox.first?.unread ?? -1))
+  let _ = await alice.send("three", to: "bob")
+  await bob.sync()
+  bob.markUnread(id)
+  result.append(String(bob.inbox.first?.unread ?? -1))
+  bob.markChatsRead([id, "missing", id])
+  await bob.sync()
+  result.append(String(bob.inbox.first?.unread ?? -1))
   return result
 }
 
 test("a reader publishes one read per incoming batch across repeated mounts") {
-  #expect(await reopeningReader() == ["1", "0", "true", "1", "true 2 0"])
+  #expect(await reopeningReader() == ["1", "0", "true", "1", "true 2 0", "1", "2", "0"])
 }
 
 @MainActor
@@ -1552,6 +1685,7 @@ final class FakeOxyFiles {
   var answer: String = ""
 
   var afterUpload: (() async -> Void)? = none
+  var beforeOpen: (() -> Void)? = none
 
   func host() -> AlloAttachmentsHost {
     AlloAttachmentsHost(
@@ -1567,7 +1701,10 @@ final class FakeOxyFiles {
         if let completed = self.afterUpload { await completed() }
         return id
       },
-      url: { id in self.files[id] },
+      url: { id in
+        self.beforeOpen?()
+        return self.files[id]
+      },
       delete: { id in
         self.deleted.append(id)
         self.files.removeValue(forKey: id)

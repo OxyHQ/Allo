@@ -19,35 +19,48 @@ import Sidebar
 
 struct RootLayout: View {
   private let session = Session.shared
-  /// The docked sidebar's fold, which the shell's column and the sidebar both read.
-  private let sidebarState = alloSidebarState
+  private func destinations() -> [SidebarNavItem] {
+    [
+      SidebarNavItem(
+        id: "channels",
+        label: String(localized: "tabs.channels", defaultValue: "Discover"),
+        icon: { selected, size in Icon(selected ? .broadcastFill : .broadcast).size(size) },
+        onPress: {
+          alloSidebarState.hide()
+          push(Route.channels)
+        },
+        href: "/channels",
+      ),
+      SidebarNavItem(
+        id: "settings",
+        label: String(localized: "settings.title", defaultValue: "Settings"),
+        icon: { _, size in Icon(.settings4).size(size) },
+        onPress: {
+          alloSidebarState.hide()
+          alloSettings.open()
+        },
+        secondary: true,
+      ),
+    ]
+  }
 
   var body: some View {
-    let rail = !Viewport.shared.fits(panelExpansionWidth())
+    let chat = session.signedIn ? AlloApp.shared.chat() : none
+    let mailbox = chat.map { device in AlloApp.shared.mailbox(device) }
     // Oxy's sign-in dialog, once for the whole app: every "Sign in" opens it (`Session.signIn()`).
     OxyAccountSheet(account: session.account) {
       ZStack {
-        AiChatShell(
-          AppStack(),
-          {
-            sidebar: AlloSidebar(form: rail ? .rail : .docked),
-            mobileSidebar: AlloSidebar(form: .drawer),
-            sidebarCollapsed: rail || sidebarState.collapsed,
-            collapsedSidebarWidth: alloSidebarWidth(true),
-            // The workspace already insets its panels beside the sidebar.
-            paneGap: 0.0,
-            labels: {
-              closeNavigation: String(localized: "navigation.close", defaultValue: "Close menu"),
-            },
+        AlloShell(
+          mailbox: mailbox,
+          destinations: destinations(),
+          footer: { collapsed in
+            ProfileButton(
+              account: session.account,
+              expanded: !collapsed,
+              onBeforeAddAccount: { alloSidebarState.hide() },
+            )
           },
-        )
-        .frame(maxHeight: .full)
-        .id("app-shell-bounded")
-        .navOpen(
-          Binding(
-            get: sidebarState.open,
-            set: { on in if on { sidebarState.show() } else { sidebarState.hide() } },
-          ),
+          content: AppStack(),
         )
         // The settings: a dialog over the page on the web, opened by `alloSettings`; nothing on Android, where they are the stack's screens.
         SettingsDialog(
@@ -59,7 +72,7 @@ struct RootLayout: View {
           labels: alloSettingsLabels(),
         )
         // Allo's socket, once for the session: the signed-in account's device listens from when it has started, on every screen.
-        AlloChatListener(chat: session.signedIn ? AlloApp.shared.chat() : none)
+        AlloChatListener(chat: chat)
       }
     }
     // The cold boot of the Oxy session: the app's own credential, else the device's. It never signs in by itself.
@@ -82,8 +95,6 @@ struct RootLayout: View {
       defer { stop() }
       await Task.cancellation
     }
-    // The folded sidebar is kept between launches.
-    .onChange(of: sidebarState.collapsed) { _, folded in alloKeepSidebarFold(folded) }
     // The account's own colour is the one every Oxy app wears; the theme is set here once and every screen inherits it.
     .environment(adaptiveControls, true)
     .environment(adaptiveGalleries, true)

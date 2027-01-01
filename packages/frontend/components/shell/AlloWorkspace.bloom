@@ -1,0 +1,76 @@
+import AlloChannels
+import AlloChat
+import AlloInbox
+import AlloShare
+import AppShell
+import Routes
+
+/// The shell gives both root and deep links the same chat layout.
+/// Keep a wide preview stable as the inbox reorders, without opening unread
+/// conversations, pushing a synthetic route or stealing a compact reader.
+public struct AlloWorkspace: View {
+  public let chat: AlloChat
+  public let people: AlloPeople
+  public let mailbox: AlloMailbox
+  public let conversation: String
+  public let draft: String
+  public let focus: String
+  public let sounds: AlloSoundOption
+  public var channels: AlloChannels? = none
+  public var onChannel: (String) -> Void = { _ in }
+  public var block: ((String) async -> Bool)? = none
+  @State private var preview = ""
+  @Environment(\.pathname) private var pathname
+
+  private func open(_ id: String) {
+    let route = Route.conversation(id: id, text: none)
+    if threadSplit() && !conversation.isEmpty { replace(route) } else { push(route) }
+  }
+
+  public var body: some View {
+    let split = threadSplit()
+    let canPreview = split && conversation.isEmpty && pathname == "/"
+    let candidate = canPreview ? mailbox.preview(in: chat.inbox, keeping: preview) : ""
+    let shown = canPreview ? candidate : conversation
+    let selected = shown.isEmpty ? "" : (chat.conversation(named: shown)?.id ?? shown)
+    AlloInboxScreen(
+      chat: chat,
+      people: people,
+      onOpen: { id in if selected != id || conversation.isEmpty { open(id) } },
+      root: true,
+      channels: channels,
+      onOpenChannel: onChannel,
+      title: "Allo",
+      mailbox: mailbox,
+      sounds: sounds,
+      onLeft: { id in
+        if preview == id { preview = "" }
+        if !conversation.isEmpty && selected == id { replace(Route.chats) }
+      },
+      selection: selected,
+      reader: shown.isEmpty ? none : {
+        AlloConversationScreen(
+          chat: chat,
+          people: people,
+          conversationId: shown,
+          block: block,
+          onClosed: {
+            if conversation.isEmpty {
+              preview = ""
+            } else if canDismiss() {
+              dismiss()
+            } else {
+              replace(Route.chats)
+            }
+          },
+          draft: draft,
+          focus: focus,
+          previewing: canPreview,
+        )
+      },
+    )
+    .task(id: candidate) {
+      if canPreview && !candidate.isEmpty && preview != candidate { preview = candidate }
+    }
+  }
+}

@@ -1,0 +1,82 @@
+import AppShell
+import Sidebar
+
+/// An embedded screen (e.g. inside Mention) can keep its own navigation.
+/// Standalone clients inherit this sidebar from their enclosing workspace.
+struct AlloNavigation {
+  let state: SidebarState
+  let label: String
+}
+
+private let noNavigation: AlloNavigation? = none
+let alloNavigation = EnvironmentKey("alloNavigation", default: noNavigation)
+
+/// One workspace for routed and embedded conversations. Automatic folding
+/// leaves the user's own choice untouched when the inspector opens.
+public struct AlloNavigationLayout: View {
+  public let state: SidebarState
+  public let title: String
+  public let glyph: Glyph
+  public let items: [SidebarNavItem]
+  public let selected: String?
+  public let onNavigate: (String) -> Void
+  public let inspecting: Bool
+  public let menuLabel: String
+  public var footer: ((Bool) -> View)? = none
+  public var labels: SidebarMessages = SidebarMessages()
+  public let content: View
+
+  private func sidebar(_ form: SidebarForm) -> View {
+    Sidebar(
+      state: state,
+      items: items,
+      selected: selected,
+      onNavigate: onNavigate,
+      footer: footer,
+      onClose: { state.hide() },
+      messages: labels,
+      columnToolbar: {
+        _ in
+        SidebarToolbar(
+          title: {
+            HStack(alignment: .center, spacing: .sm) {
+              Icon(glyph).size(.lg).foreground(.primary).accessibilityHidden(true)
+              Text(title).font(.headline).weight(.semibold).lines(1).shrink(.normal)
+            }
+            .padding(.leading, .md)
+            .padding(.trailing, .sm)
+          },
+          actions: { SidebarToggle(state: state, messages: labels) },
+        )
+      },
+      form: form,
+      railLabels: .visible,
+    )
+    .padding(.vertical, form == .drawer ? .none : .sm)
+    .frame(width: .full, height: .full)
+  }
+
+  public var body: some View {
+    let rail = !Viewport.shared.fits(panelExpansionWidth(inspecting: inspecting))
+    AiChatShell(
+      content,
+      {
+        sidebar: sidebar(rail ? .rail : .docked),
+        mobileSidebar: sidebar(.drawer),
+        sidebarCollapsed: rail || state.collapsed,
+        collapsedSidebarWidth: sidebarWidth(
+          .md,
+          collapsed: true,
+          hasAction: false,
+          railLabels: .visible,
+        ),
+        paneGap: 0.0,
+        labels: { closeNavigation: labels.close },
+      },
+    )
+    .environment(alloNavigation, AlloNavigation(state: state, label: menuLabel))
+    .frame(maxHeight: .full)
+    .id("app-shell-bounded")
+    .navOpen(Binding(get: state.open, set: { on in if on { state.show() } else { state.hide() } }))
+  }
+}

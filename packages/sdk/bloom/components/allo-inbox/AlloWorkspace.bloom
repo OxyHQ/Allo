@@ -1,0 +1,147 @@
+import AlloShare
+import AppShell
+import Sidebar
+
+public struct AlloSoundOption {
+  public let enabled: Bool
+  public let toggle: () -> Void
+}
+
+/// The host supplies real capabilities. An absent action does not reserve a
+/// place in a menu, a swipe or the toolbar for a command that cannot run.
+public struct AlloListActions {
+  public let open: (AlloInboxRow) -> Void
+  public let compose: () -> Void
+  public var matches: ((String, String) -> Bool)? = none
+  public var inspect: ((String) -> Void)? = none
+  public var markRead: (([String]) -> Void)? = none
+  public var markUnread: ((String) -> Void)? = none
+  public var mute: (([String]) -> Void)? = none
+  public var remove: (([String]) -> Void)? = none
+  public var onRetry: () -> Void = {}
+  public var sounds: AlloSoundOption? = none
+}
+
+/// The same three destinations drive the sidebar, the compact list and its
+/// selected row. App destinations and account controls can follow them.
+public func alloFolderItems() -> [SidebarNavItem] {
+  [
+    panelDestination(
+      "all",
+      String(localized: "allo.inbox.all", defaultValue: "All chats"),
+      .chat3,
+      railLabel: String(localized: "allo.inbox.chats", defaultValue: "Chats"),
+    ),
+    panelDestination(
+      "unread",
+      String(localized: "allo.inbox.unreadChats", defaultValue: "Unread"),
+      .mail,
+    ),
+    panelDestination(
+      "archive",
+      String(localized: "allo.inbox.archived", defaultValue: "Archived"),
+      .archive,
+    ),
+  ]
+}
+
+public enum AlloDetails: Equatable {
+  case person(AlloRecipient)
+  case group(String)
+}
+
+/// ThreadPanels owns both toolbars. The optional outer AlloNavigationLayout
+/// supplies any desktop sidebar, the labelled rail and the compact drawer.
+public struct AlloChatLayout: View {
+  @Environment(\.alloNavigation) private var navigation: AlloNavigation?
+  public let mailbox: AlloMailbox
+  public let rows: [AlloInboxRow]
+  public let title: String
+  public let actions: AlloListActions
+  public let selected: String
+  public let split: Bool
+  public let reading: Bool
+  public var view: AlloChatsView = .ready
+  public var docked: Bool = false
+  public var leading: View? = none
+  public var onExit: (() -> Void)? = none
+  public var onClose: (() -> Void)? = none
+  public var onShowReader: (() -> Void)? = none
+  public var portrait: ((String) -> View)? = none
+  public var favorite: ((String) -> View)? = none
+  public var requests: Int = 0
+  public var onRequests: () -> Void = {}
+  public var invitation: Bool = false
+  public var inspector: ThreadInspector? = none
+  public let detail: () -> View
+  public var bottomToolbar: (() -> View)? = none
+
+  private func listLeading(_ isDocked: Bool) -> View? {
+    if let leading { return leading }
+    guard !isDocked, let navigation else { return none }
+    return SidebarMenuButton(state: navigation.state, label: navigation.label)
+  }
+
+  public var body: some View {
+    let isDocked = docked || (navigation != none && Viewport.shared.fits(768.0))
+    ThreadPanels(
+      split: split,
+      reading: reading,
+      onClose: onClose,
+      onShowReader: onShowReader,
+      docked: isDocked,
+      hideList: (reading && mailbox.hideList) ||
+        (isDocked &&
+          inspector?.isPresented == true &&
+          !threadListFitsWithInspector(navigation: true)),
+      list: {
+        AlloChatList(
+          mailbox: mailbox,
+          title: title,
+          rows: rows,
+          view: view,
+          actions: actions,
+          leading: listLeading(isDocked),
+          onExit: onExit,
+          reading: !split && reading,
+          selected: split ? selected : "",
+          portrait: portrait,
+          favorite: favorite,
+          requests: requests,
+          onRequests: onRequests,
+          invitation: invitation,
+        )
+      },
+      detail: detail,
+      inspector: inspector,
+      listBottomToolbar: {
+        AlloChatListBar(mailbox: mailbox, rows: rows, ready: view == .ready, actions: actions)
+      },
+      bottomToolbar: bottomToolbar,
+    )
+    .when("android") { v in v.onBack(mailbox.details == none ? none : { mailbox.inspect(none) }) }
+  }
+}
+
+/// A confirmed outgoing event has a time, but no read receipt. Pending,
+/// failed and encrypted uploads use their own progress or retry affordance.
+public struct AlloSentFooter: View {
+  public let time: String
+  public var body: some View {
+    HStack {
+      Spacer()
+      Text(String(localized: "allo.inbox.sent", defaultValue: "Sent") + " " + time)
+      .font(.caption1)
+      .foreground(.muted)
+    }
+    .frame(width: .full)
+  }
+}
+
+public func alloMessagePlaceholder() -> String {
+  String(localized: "allo.inbox.message", defaultValue: "Message")
+}
+
+public func alloPreview(_ text: String, mine: Bool) -> String {
+  mine ? String(localized: "allo.inbox.you", defaultValue: "You") + " · " + text : text
+}

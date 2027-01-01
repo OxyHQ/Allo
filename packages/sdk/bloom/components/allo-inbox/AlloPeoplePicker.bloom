@@ -1,0 +1,299 @@
+import AlloShare
+import AppShell
+import SettingsDialog
+
+public struct AlloComposePanel: View {
+  public let title: String
+  public let content: View
+
+  public var body: some View {
+    VStack(alignment: .center, spacing: .lg) { content }
+    .padding(.lg)
+    .frame(width: .full)
+    .topToolbar(TopToolbar(title).scrollEdge(.none))
+  }
+}
+
+/// A destination for a new message can be a person or an existing group.
+/// A directory search never confuses a group id with an Oxy account id.
+public struct AlloChoice: Identifiable {
+  public let id: String
+  public let name: String
+  public var handle: String = ""
+  public var picture: String = ""
+  public var group: AlloGroupArtwork? = none
+  public var person: AlloRecipient? = none
+}
+
+func alloChoice(_ person: AlloRecipient, _ people: AlloPeople) -> AlloChoice {
+  AlloChoice(
+    id: person.id,
+    name: person.name,
+    handle: person.handle,
+    picture: people.picture(person.avatar),
+    person: person,
+  )
+}
+
+/// One search and row geometry for composing, forwarding and choosing members.
+/// Results belong to the host. A remote directory can keep its own debounce.
+public struct AlloPeoplePicker: View {
+  @Binding public var query: String
+  public let options: [AlloChoice]
+  public var chosen: [String]? = none
+  public var forwarding: Bool = false
+  public var createGroup: (() -> Void)? = none
+  public var loading: Bool = false
+  public var retry: (() -> Void)? = none
+  public let choose: (AlloChoice) -> Void
+
+  private func label(_ choice: AlloChoice, _ picked: Bool) -> String {
+    if chosen != none {
+      return picked ? String(
+        localized: "allo.group.removePicked",
+        args: ["name": choice.name],
+        defaultValue: "Remove {name}",
+      ) : String(
+        localized: "allo.inbox.addPerson",
+        args: ["name": choice.name],
+        defaultValue: "Add {name}",
+      )
+    }
+    return forwarding ? String(
+      localized: "allo.inbox.forwardTo",
+      args: ["name": choice.name],
+      defaultValue: "Forward to {name}",
+    ) : String(
+      localized: "allo.inbox.writeTo",
+      args: ["name": choice.name],
+      defaultValue: "Message {name}",
+    )
+  }
+
+  public var body: some View {
+    VStack(alignment: .center, spacing: .lg) {
+      Search($query)
+      .label(String(localized: "allo.inbox.findContact", defaultValue: "Find a contact"))
+      .placeholder(
+        chosen == none ? String(
+          localized: "allo.inbox.nameOrGroup",
+          defaultValue: "Name or group",
+        ) : String.common(.search),
+      )
+      .autocapitalize(.none)
+      .autocorrect(false)
+      .onClearText { query = "" }
+      .frame(width: .full)
+      ListRows(inset: .none) {
+        if let createGroup, query.trimmed().isEmpty {
+          ListItem(String(localized: "allo.group.new", defaultValue: "New group"))
+          .density(.spacious)
+          .prefix(
+            Icon(.group)
+              .size(.xxl)
+              .foreground(.primary)
+              .frame(width: THREAD_PORTRAIT_EDGE, height: THREAD_PORTRAIT_EDGE),
+          )
+          .trailing(Icon(.arrowRightS).foreground(.muted))
+          .frame(width: .full)
+          .label(String(localized: "allo.inbox.createGroup", defaultValue: "Create a group"))
+          .testID("allo-new-group")
+          .onPress { createGroup() }
+        }
+        if loading && options.isEmpty {
+          ListSkeleton()
+        } else if let retry, !loading {
+          EmptyState(String(localized: "allo.send.failed", defaultValue: "Couldn't load people"))
+          .style(.compact)
+          .action(Button(String.common(.retry)).onPress { retry() })
+        } else if options.isEmpty {
+          EmptyState(
+            query.trimmed().isEmpty ? String(
+              localized: "allo.new.nobody",
+              defaultValue: "Search for someone to write to",
+            ) : String.common(.noResults),
+          )
+          .style(.compact)
+        }
+        for item in options {
+          let picked = chosen?.contains(item.id) ?? false
+          ListItem(item.name)
+          .density(.spacious)
+          .supporting(item.handle.isEmpty ? "" : "@" + item.handle)
+          .prefix(
+            AlloPortrait(
+              name: item.name,
+              picture: item.picture,
+              group: item.group,
+              size: THREAD_PORTRAIT_EDGE,
+            ),
+          )
+          .trailing(
+            Group {
+              if chosen == none {
+                Icon(.arrowRightS).foreground(.muted)
+              } else {
+                Icon(picked ? .checkboxCircleFill : .checkboxBlankCircle)
+                .size(.xxl)
+                .foreground(picked ? .primary : .muted)
+              }
+            },
+          )
+          .label(label(item, picked))
+          .onPress { choose(item) }
+          .testID((chosen == none ? "allo-new-person-" : "allo-group-person-") + item.id)
+          .id(item.id)
+        }
+      }
+      .frame(width: .full)
+    }
+    .frame(width: .full)
+  }
+}
+
+struct AlloGroupNameField: View {
+  @Binding var title: String
+  var fieldId: String = "allo-group-name"
+
+  var body: some View {
+    let label = String(localized: "allo.group.name", defaultValue: "Group name")
+    TextField($title, label)
+    .maxLength(ALLO_GROUP_NAME_MAX)
+    .size(.xl)
+    .textAlign(.center)
+    .font(.title2)
+    .weight(.bold)
+    .label(label)
+    .testID(fieldId)
+    .frame(width: .full)
+  }
+}
+
+/// Choosing people is a staged edit. Back discards that step, Done commits
+/// it to the draft, and only the final Save asks the host to change a group.
+public struct AlloGroupForm: View {
+  @Binding public var query: String
+  public let options: [AlloChoice]
+  public var initial: [AlloChoice] = []
+  public var initialTitle: String = ""
+  public var initialMark: String = "🎉"
+  public var creating: Bool = true
+  public var minimum: Int = 2
+  public var requiresName: Bool = true
+  public var busy: Bool = false
+  public var failed: Bool = false
+  public var loading: Bool = false
+  public var retry: (() -> Void)? = none
+  public let cancel: () -> Void
+  public let save: (String, String, [AlloChoice]) -> Void
+  @State private var members = initial
+  @State private var title = initialTitle
+  @State private var mark = initialMark
+  @State private var staged: [AlloChoice] = []
+  @State private var choosing = false
+
+  private func finish(_ commit: Bool) {
+    if commit { members = staged }
+    query = ""
+    choosing = false
+  }
+
+  public var body: some View {
+    VStack(alignment: .center, spacing: .lg) {
+      if choosing {
+        HStack(alignment: .center, spacing: .sm) {
+          Button(String.common(.back)).style(.glass).onPress { finish(false) }
+          Spacer()
+          Text(
+            String(
+              localized: "allo.group.count",
+              args: ["count": String(staged.count)],
+              defaultValue: "{count} members",
+            ),
+          )
+          .font(.body)
+          .weight(.semibold)
+          .lines(1)
+          .shrink(.normal)
+          Spacer()
+          Button(String.common(.done))
+          .style(.solid)
+          .disabled(staged.count < minimum)
+          .onPress { finish(true) }
+        }
+        .frame(width: .full)
+        AlloPeoplePicker(
+          query: $query,
+          options: options,
+          chosen: staged.map { $0.id },
+          loading: loading,
+          retry: retry,
+          choose: {
+            person in
+            staged = staged.contains(where: { $0.id == person.id }) ? staged.filter {
+              $0.id != person.id
+            } : staged + [person]
+          },
+        )
+      } else {
+        AlloGroupMark(mark: mark, size: 96.0)
+        AlloGroupNameField(title: $title)
+        AlloGroupMarks(mark: mark, choose: { symbol in mark = symbol })
+        GroupedSection {
+          GroupedSectionItem(
+            members.isEmpty ? String(
+              localized: "allo.group.addMembers",
+              defaultValue: "Add members",
+            ) : members.map { $0.name }.joined(separator: ", "),
+          )
+          .leadingView(Icon(.userAdd).size(.xl).foreground(.primary))
+          .chevron(true)
+          .label(String(localized: "allo.inbox.choosePeople", defaultValue: "Choose people"))
+          .onPress {
+            staged = members
+            choosing = true
+          }
+        }
+        if members.count < minimum {
+          Text(
+            minimum == 1 ? String(
+              localized: "allo.inbox.oneMember",
+              defaultValue: "Choose at least one person.",
+            ) : String(
+              localized: "allo.inbox.groupMinimum",
+              defaultValue: "Choose at least two people.",
+            ),
+          )
+          .font(.body2)
+          .foreground(.muted)
+        }
+        if failed {
+          Text(
+            String(
+              localized: "allo.group.createFailed",
+              defaultValue: "Couldn't make the group. Try again.",
+            ),
+          )
+          .font(.caption1)
+          .foreground(.destructive)
+        }
+        Button(
+          creating ? String(localized: "allo.group.create", defaultValue: "Create group") : String(
+            localized: "allo.inbox.saveChanges",
+            defaultValue: "Save changes",
+          ),
+        )
+        .style(.solid)
+        .disabled(busy || (requiresName && title.trimmed().isEmpty) || members.count < minimum)
+        .loading(busy)
+        .testID("allo-group-submit")
+        .frame(width: .full)
+        .onPress { save(title.trimmed(), mark, members) }
+        Button(String.common(.cancel)).style(.plain).disabled(busy).onPress { cancel() }
+      }
+    }
+    .frame(width: .full)
+    .animation(.fade, choosing)
+    .when("android") { v in v.onBack(choosing ? { finish(false) } : none) }
+  }
+}

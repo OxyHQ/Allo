@@ -14,6 +14,7 @@ public final class AlloDraft {
   public private(set) var documents: [PickedDocument] = []
   public private(set) var sending = false
   @ObservationIgnored private var left = false
+  @ObservationIgnored private var readers = 0
   @ObservationIgnored private var discarded = false
   @ObservationIgnored private var seeded = false
   @ObservationIgnored private let release: (PickedDocument) -> Void
@@ -26,12 +27,37 @@ public final class AlloDraft {
     10 - documents.count
   }
 
+  var composing: Bool {
+    readers > 0 && !discarded && (sending || !documents.isEmpty || !text.isEmpty || !quote.isEmpty)
+  }
+
+  /// A preview and a routed reader can share this draft during a transition.
+  /// The first one disappearing must not release the second one's picker.
+  public func mount() -> () -> Void {
+    readers += 1
+    var closed = false
+    return {
+      if closed { return }
+      closed = true
+      self.readers -= 1
+      if self.readers == 0 { self.leave() }
+    }
+  }
+
   public func start(_ initial: String) {
     if discarded { return }
     left = false
     if seeded { return }
     seeded = true
     if text.isEmpty { text = alloLinkDraft(initial) }
+  }
+
+  /// Choosing a destination stages text for review. It never submits the
+  /// draft, overwrites existing words or copies an attachment handle.
+  public func appendForward(_ words: String) -> Bool {
+    if discarded || sending || words.trimmed().isEmpty { return false }
+    text = text.isEmpty ? words : text + "\n\n" + words
+    return true
   }
 
   public func add(_ files: [PickedDocument]) {

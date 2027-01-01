@@ -17,32 +17,6 @@ struct AlloMessageBar: View {
   @Environment(\.alloReadingList) private var mailbox: AlloMailbox?
   @State private var picking = false
 
-  private func labels() -> ConversationInputLabels {
-    return ConversationInputLabels(
-      dismissNotice: String.common(.close),
-      cancelReply: String.common(.cancel),
-      attach: String(
-        localized: "allo.attachment.add",
-        defaultValue: "Attach a photo, video or file",
-      ),
-      camera: String(localized: "allo.attachment.camera", defaultValue: "Camera"),
-      photos: String(localized: "allo.attachment.photos", defaultValue: "Photos and videos"),
-      files: String(localized: "allo.attachment.files", defaultValue: "Files"),
-      record: String(localized: "allo.voice.record", defaultValue: "Record voice message"),
-      discard: String(localized: "allo.voice.discard", defaultValue: "Discard audio"),
-      pause: String(localized: "allo.voice.pause", defaultValue: "Pause audio"),
-      preview: String(localized: "allo.voice.preview", defaultValue: "Listen before sending"),
-      opening: String(localized: "allo.voice.opening", defaultValue: "Opening microphone…"),
-      preparing: String(localized: "allo.voice.preparing", defaultValue: "Preparing audio…"),
-      sendVoice: String(localized: "allo.voice.send", defaultValue: "Send voice message"),
-      stopRecording: String(localized: "allo.voice.stop", defaultValue: "Stop recording"),
-      recordingError: String(
-        localized: "allo.voice.error",
-        defaultValue: "Couldn't record. Check microphone access and try again.",
-      ),
-    )
-  }
-
   private func submit() {
     if editor.sending { return }
     // Capture the destination before a navigation changes the reader.
@@ -137,17 +111,11 @@ struct AlloMessageBar: View {
 
   var body: some View {
     let dialog = panelAccessoryPlacement() == .dialog
-    let words = labels()
+    let pickerTitle = String(localized: "allo.attachment.add", defaultValue: "Attach a photo, video or file")
     VStack(spacing: .none) {
-      ConversationInput(
+      AlloComposer(
         conversationId: conversationId,
         draft: Binding(get: editor.text, set: { text in editor.text = text }),
-        placeholder: editor.documents.isEmpty ? String(
-          localized: "allo.send.message",
-          defaultValue: "Write a message…",
-        ) : String(localized: "allo.attachment.caption", defaultValue: "Add a caption"),
-        sendLabel: String(localized: "allo.send.send", defaultValue: "Send"),
-        labels: words,
         onSend: { text in
           editor.text = text
           submit()
@@ -156,10 +124,7 @@ struct AlloMessageBar: View {
         media: media(),
         hasAttachments: !editor.documents.isEmpty,
         previews: AlloAttachmentPreviews(editor: editor),
-        reply: editor.quote.isEmpty ? none : ConversationReply(
-          title: String(localized: "allo.thread.reply", defaultValue: "Reply"),
-          text: editor.quote,
-        ),
+        quote: editor.quote,
         onCancelReply: { editor.quote = "" },
         notice: editor.notice,
         onDismissNotice: { editor.notice = none },
@@ -171,18 +136,80 @@ struct AlloMessageBar: View {
           BottomSheet { files() }
           .presentationDetents([.large])
           .scrollable(false)
-          .label(words.attach)
+          .label(pickerTitle)
         },
         { onDismiss: { if !dialog { picking = false } } },
       )
       PanelAccessoryDialog(
         presented: picking && dialog,
-        label: words.attach,
+        label: pickerTitle,
         maxWidth: 560.0,
         onDismiss: { if dialog { picking = false } },
         scrollable: false,
       ) { files().frame(width: .full, height: .window(0.76)) }
     }
     .task(id: initialDraft) { editor.start(initialDraft) }
+  }
+}
+
+/// The SDK chooses the caption, reply and media controls. Hosts supply a
+/// draft and deliver their own files, including the local library in Studio.
+public struct AlloComposer: View {
+  public let conversationId: String
+  @Binding public var draft: String
+  public let onSend: (String) -> Void
+  public var onEditorFocus: (Bool) -> Void = { _ in }
+  public var busy: Bool = false
+  public var media: ConversationInputMedia? = none
+  public let hasAttachments: Bool
+  public let previews: View
+  public let quote: String
+  public let onCancelReply: () -> Void
+  public var notice: String? = none
+  public var onDismissNotice: () -> Void = {}
+  public var closeToolLabel: String? = none
+  public var onCloseTool: () -> Void = {}
+  public var toolPresented: Bool = false
+  public var libraryLabel: String? = none
+  public var filesLabel: String? = none
+  public var sendAttachmentLabel: String? = none
+
+  private func labels() -> ConversationInputLabels {
+    return ConversationInputLabels(
+      dismissNotice: String.common(.close),
+      cancelReply: String(localized: "allo.inbox.cancelReply", defaultValue: "Cancel reply"),
+      attach: String(localized: "allo.inbox.attach", defaultValue: "Attach"),
+      camera: String(localized: "allo.attachment.camera", defaultValue: "Camera"),
+      photos: libraryLabel ?? String(localized: "allo.attachment.photos", defaultValue: "Photos and videos"),
+      files: filesLabel ?? String(localized: "allo.attachment.files", defaultValue: "Files"),
+      record: String(localized: "allo.voice.record", defaultValue: "Record voice message"),
+      discard: String(localized: "allo.voice.discard", defaultValue: "Discard audio"),
+      pause: String(localized: "allo.voice.pause", defaultValue: "Pause audio"),
+      preview: String(localized: "allo.voice.preview", defaultValue: "Listen before sending"),
+      opening: String(localized: "allo.voice.opening", defaultValue: "Opening microphone…"),
+      preparing: String(localized: "allo.voice.preparing", defaultValue: "Preparing audio…"),
+      sendVoice: String(localized: "allo.voice.send", defaultValue: "Send voice message"),
+      stopRecording: String(localized: "allo.voice.stop", defaultValue: "Stop recording"),
+      recordingError: String(
+        localized: "allo.voice.error",
+        defaultValue: "Couldn't record. Check microphone access and try again.",
+      ),
+    )
+  }
+
+  public var body: some View {
+    let send = String(localized: "allo.send.send", defaultValue: "Send")
+    ConversationInput(
+      conversationId: conversationId, draft: $draft,
+      placeholder: hasAttachments ? String(localized: "allo.attachment.caption", defaultValue: "Add a caption") : alloMessagePlaceholder(),
+      sendLabel: hasAttachments ? (sendAttachmentLabel ?? send) : send,
+      labels: labels(), onSend: onSend, onEditorFocus: onEditorFocus,
+      busy: busy, media: media, hasAttachments: hasAttachments, previews: previews,
+      reply: quote.isEmpty ? none : ConversationReply(
+        title: String(localized: "allo.inbox.replyHeading", defaultValue: "Reply"), text: quote,
+      ),
+      onCancelReply: onCancelReply, notice: notice, onDismissNotice: onDismissNotice,
+      closeToolLabel: closeToolLabel, onCloseTool: onCloseTool, toolPresented: toolPresented,
+    )
   }
 }

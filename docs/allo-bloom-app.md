@@ -29,22 +29,45 @@ Revisión local del 31 de diciembre de 2026. Sustituyó a la app Expo de `packag
 
 ## Conversaciones
 
-`ChatsInbox` conecta las rutas normales, los enlaces de notificaciones y los equipos gestionados con `AlloInboxScreen`.
-`ThreadPanels` calcula el espacio de la lista y del lector en cada tamaño. La primera conversación se añade al historial.
-Al cambiar de hilo en dos columnas, el lector ocupa la entrada actual del historial. En el teléfono se vuelve a la lista.
-En ventanas anchas también se puede ocultar la lista durante la lectura.
+### Dónde se construye cada pantalla
 
-- `AlloApp` mantiene una `AlloMailbox` por cuenta. La búsqueda local, el filtro de pendientes de leer y la selección
-  continúan al volver del lector. Solo se guardan las preferencias de fijado y archivo por identificador. Al cambiar de
-  cuenta o cerrar sesión se limpian esas preferencias y los borradores en memoria.
+La app y Bloom Studio importan `AlloInbox` desde [AlloSDK](../packages/sdk/bloom/components/allo-inbox/).
+Para cambiar una pantalla compartida, empieza por la fila correspondiente de la tabla y verifica los dos anfitriones.
+
+| Pantalla o gesto | Componente de AlloSDK | Qué le pasa el anfitrión |
+| --- | --- | --- |
+| Navegación, barra lateral y cajón en móvil | `AlloNavigationLayout` | Cuenta, destinos adicionales y acción de navegación |
+| Lista, favoritos, búsqueda, selección y panel de lectura | `AlloChatLayout`, `AlloChatList`, `AlloSelectionBar` | Filas, buzón, selección y operaciones disponibles en `AlloListActions` |
+| Nuevo mensaje, participantes e identidad del grupo | `AlloPeoplePicker`, `AlloGroupForm` y `AlloPortrait` | Personas disponibles y operaciones de creación |
+| Cabecera, conversación y desplazamiento | `AlloTimeline` y `alloThreadToolbar` | Identidad, mensajes, resultados de búsqueda y acciones |
+| Mensajes, citas, imágenes y pie de envío | `AlloBubble`, `AlloPhotoViewer` y `AlloSentFooter` | Estado de entrega, selección, medios y reacciones |
+| Texto, adjuntos y cámara | `AlloComposer` | Borrador, permisos y acciones de envío |
+| Información de la conversación | `AlloContactHeader` y `AlloSharedPhotos` | Datos de la persona o el grupo, operaciones disponibles y fotos abiertas |
+
+En la [app](../packages/frontend/components/shell/), `AlloShell` y `AlloWorkspace` conectan la sesión, las rutas,
+los equipos y los servicios con estas vistas. `ChatsInbox` entrega el lector de la ruta a `AlloInboxScreen`.
+Studio pasa su directorio y sus hilos locales. Así se puede probar la composición en una cuenta vacía sin
+añadir las personas ni las conversaciones de ejemplo a la aplicación. Los botones de llamada del ejemplo
+dependen de las acciones disponibles en el anfitrión. La app muestra las acciones que el servicio ya admite.
+
+### Comportamiento que hay que conservar
+
+- `ThreadPanels` calcula el espacio de la lista y el lector. En una ventana ancha se puede ocultar la lista.
+  La vista previa automática solo usa una conversación ya leída. En teléfono, volver recupera la lista.
+  En dos columnas, cambiar de hilo sustituye la entrada del lector en el historial.
+- `AlloApp` mantiene una `AlloMailbox` por cuenta. La búsqueda local, el filtro y la selección se conservan al volver.
+  Guardamos los identificadores de chats archivados y fijados, el distintivo local de los grupos y el identificador
+  del mensaje fijado por conversación. El texto y los archivos del mensaje no se duplican en esas preferencias.
+- Para reenviar texto se elige un destino y se inserta en su borrador. El destinatario solo lo recibe al enviar.
+  En el menú de reacciones se marca la elección de quien ha iniciado sesión. La insignia del mensaje también
+  puede mostrar la reacción de otra persona. Al cambiar una reacción no se añade una burbuja ni un aviso de lectura.
+- El visor pertenece al lector, de modo que reciclar una fila al desplazarse conserva la foto abierta.
+  La ficha solo usa las imágenes que el dispositivo ya ha abierto.
 - Elegir una persona en **Nuevo mensaje** abre el mismo lector que un enlace `/c/<id>`. Se puede entrar sin haber enviado
   el primer mensaje. La entrada `?text=` solo propone un borrador. El texto y la cita se conservan al salir del lector.
   Los adjuntos locales se liberan al abandonarlo, una vez termine cualquier envío que ya esté en curso.
-- `AlloConversationFrame` conecta los mensajes directos y de grupo con `ConversationScreen`, `conversationPageToolbar`,
-  `ConversationMessage`, `ConversationPhoto` y `ConversationInput`. Studio importa esas mismas vistas de Bloom.
-  `ConversationFavorites` organiza los fijados en ambas listas. Cada app proporciona sus datos, acciones y traducciones.
-  Los canales conservan las acciones de publicación y moderación con `ThreadBubble`.
-  Al buscar en el hilo se puede saltar entre coincidencias. El menú de una burbuja permite copiar, seleccionar y citar.
+- En el lector se puede saltar entre coincidencias, seleccionar, copiar, fijar y citar. Los canales conservan
+  sus propias operaciones de publicación y moderación.
   En una solicitud pendiente se muestran sus acciones de privacidad. Al aceptarla comienza el seguimiento de lectura.
   La vista comprueba el identificador del último mensaje aunque la lista ya contenga el máximo de 200 mensajes.
   Los enlaces a mensajes y publicaciones esperan a que lleguen los datos. `ConversationReveal` sitúa y resalta
@@ -57,9 +80,15 @@ En ventanas anchas también se puede ocultar la lista durante la lectura.
 - En **Ajustes → Chats** se pueden silenciar los efectos de la conversación. La app usa `SoundPlayer` en primer plano.
   Volver a leer el historial mantiene el silencio.
 
-Esta revisión usa `Conversation`, `ThreadPanels`, `CameraSheet` y `SearchIsland` de la versión de Bloom probada localmente.
-Antes de publicar hay que fijar una revisión publicada de Bloom que reúna esos componentes y comprobar también los
-anfitriones de AlloSDK.
+### Verificación de una actualización
+
+1. Usa la revisión de `packages/frontend/pins/Bloom.pin` y ejecuta `bloom check --platform web,android` y
+   `bloom test` tanto en `packages/sdk/bloom` como en `packages/frontend`. Comprueba también el Kotlin con
+   `bloom build android --check-only` en el anfitrión. Las pruebas de cuenta simulan los dispositivos en memoria.
+2. Prueba la lista y el lector a 390, 768 y 1320 puntos. Cambia de ancho conservando una selección y un borrador.
+   Alterna dos conversaciones, abre una foto y vuelve desde la información del grupo.
+3. Comprueba un enlace de notificación en frío, solicitudes pendientes y cierre de sesión. Verifica los anfitriones
+   que integran solo la conversación de AlloSDK. Tienen que poder navegar y cerrar el lector sin el menú de Allo.
 
 ## Rutas
 
@@ -113,8 +142,8 @@ y los límites: por allo.you no se llega a ninguna ruta de la API.
 ## Despliegue
 
 - **Web**: `deploy-web.yml` construye `packages/frontend` con `bloom build web --renderer dom --release` contra los commits de Bloom
-  y oxy que fijan `packages/frontend/pins/Bloom.pin` y `oxy.pin`, y el motor en wasm de este mismo commit, y sube el Worker `allo-frontend` (allo.you). No despliega nada hasta que el
-  dueño confirme y se ponga `vars.BLOOM_WEB_DEPLOY=true`.
+  y oxy fijados en `packages/frontend/pins/` y el motor en wasm de este mismo commit. Con `vars.BLOOM_WEB_DEPLOY=true`,
+  el flujo publica el Worker `allo-frontend` de [allo.you](https://allo.you) tras la validación del commit.
 - **Android**: `android-release.yml` con el builder `bloom-native` de oxy, `you.allo.app`, firmado con `OXY_UPLOAD_*` en la
   máquina de compilación de Oxy, en la pista `beta` de Play, con Bloom y oxy en los commits de `pins/`. Sale sola tras un push que toca
   la app o con el cron diario si el pin de Bloom u oxy se movieron; la versión la calcula el workflow (la última etiqueta `android-native-v*` más un parche). La primera

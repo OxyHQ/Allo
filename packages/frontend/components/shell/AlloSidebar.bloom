@@ -1,32 +1,11 @@
-// The menu: BloomUI's one `Sidebar` given what is Allo's own, as Gemies' and Mention's are. Its header is Allo's mark and name (the
-// chats) with the close control (the drawer's) or the collapse control (docked); its destinations Chats and Discover; its secondary
-// row Settings; its foot Oxy's `ProfileButton` ("Sign in" signed out, the person and the shared account menu signed in). Calls
-// come when Allo's engine carries them (docs/allo-bloom-app.md), so there is no row for them yet.
-
-import Navigation
-import OxyAccountSheet
+import AlloInbox
+import AppShell
 import Routes
-import Session
-import SettingsDialog
 import Sidebar
 
-/// Allo's mark in the logo's box.
-let SIDEBAR_MARK = 26.0
-
-/// What the shell keeps between launches: whether the docked sidebar is folded to its rail.
-let shellStore = KeyValueStore(name: "allo.shell")
-
-/// The menu's one state (BloomUI's `SidebarState`), which the shell, the sidebar and the root screens' menu button read: whether the
-/// docked sidebar is folded to its rail (kept between launches, `alloKeepSidebarFold`) and whether the narrow window's drawer is open.
+private let shellStore = KeyValueStore(name: "allo.shell")
 public let alloSidebarState = SidebarState(collapsed: shellStore.bool("sidebar.collapsed") ?? false)
 
-/// Keeps the docked sidebar's fold for the next launch.
-public func alloKeepSidebarFold(_ folded: Bool) {
-  shellStore.setBool(folded, for: "sidebar.collapsed")
-}
-
-/// The round button that leads a root screen's top toolbar and opens the menu's drawer: BloomUI's `SidebarMenuButton`, not drawn where
-/// the sidebar is docked beside the page.
 public func alloMenuButton() -> View {
   SidebarMenuButton(
     state: alloSidebarState,
@@ -34,92 +13,59 @@ public func alloMenuButton() -> View {
   )
 }
 
-/// The column the shell gives the docked sidebar: 260 open, what its rail needs folded.
-public func alloSidebarWidth(_ collapsed: Bool) -> Double {
-  sidebarWidth(.md, collapsed: collapsed, hasAction: false, railLabels: .visible)
-}
-
-/// Which destination an address is: the chats (and a conversation), the channels (and a channel), or none.
 public func alloDestination(_ pathname: String) -> String? {
   if pathname == "/" || pathname.hasPrefix("/c/") { return "chats" }
   if pathname == "/channels" || pathname.hasPrefix("/ch/") { return "channels" }
   return none
 }
 
-/// The menu, in the form the shell asks for: docked (beside the page from 768, folding to its rail) or the reveal drawer's.
-public struct AlloSidebar: View {
-  public let form: SidebarForm
-  private let session = Session.shared
+/// The same shell hosts routed conversations regardless of their data source.
+/// Account actions and destinations belong to the signed-in host.
+public struct AlloShell: View {
+  public let mailbox: AlloMailbox?
+  public var destinations: [SidebarNavItem] = []
+  public var footer: ((Bool) -> View)? = none
+  public let content: View
+  private let state = alloSidebarState
   @Environment(\.pathname) private var pathname
 
-  func go(_ route: Route) {
-    alloSidebarState.hide()
-    push(route)
-  }
-
-  func settings() {
-    alloSidebarState.hide()
-    alloSettings.open()
-  }
-
-  func items() -> [SidebarNavItem] {
-    [
+  private func items() -> [SidebarNavItem] {
+    if mailbox != none { return alloFolderItems() + destinations }
+    return [
       SidebarNavItem(
         id: "chats",
         label: String(localized: "tabs.chats", defaultValue: "Chats"),
-        icon: { selected, size in Icon(selected ? .chat3Fill : .chat3).size(size) },
-        onPress: { go(Route.chats) },
+        icon: { _, size in Icon(.chat3).size(size) },
         href: "/",
       ),
-      SidebarNavItem(
-        id: "channels",
-        label: String(localized: "tabs.channels", defaultValue: "Discover"),
-        icon: { selected, size in Icon(selected ? .broadcastFill : .broadcast).size(size) },
-        onPress: { go(Route.channels) },
-        href: "/channels",
-      ),
-      SidebarNavItem(
-        id: "settings",
-        label: String(localized: "settings.title", defaultValue: "Settings"),
-        icon: { _, size in Icon(.settings4).size(size) },
-        onPress: { settings() },
-        secondary: true,
-      ),
-    ]
+    ] + destinations
+  }
+
+  private func navigate(_ key: String) {
+    state.hide()
+    if let mailbox { mailbox.showFolder(key) }
+    if pathname == "/" || (threadSplit() && alloDestination(pathname) == "chats") { return }
+    push(Route.chats)
   }
 
   public var body: some View {
-    Sidebar(
-      state: alloSidebarState,
-      items: items(),
-      selected: alloDestination(pathname),
-      size: .md,
-      logo: SidebarLogo(
-        icon: {
-          Image("allo-mark", "").frame(width: SIDEBAR_MARK, height: SIDEBAR_MARK).corner(.md)
-        },
-        label: String(localized: "navigation.home", defaultValue: "Allo home"),
-        onPress: { go(Route.chats) },
-        href: "/",
-        wordmark: "Allo",
-      ),
-      footer: {
-        collapsed in
-        ProfileButton(
-          account: session.account,
-          expanded: !collapsed,
-          onBeforeAddAccount: { alloSidebarState.hide() },
-        )
-      },
-      onClose: { alloSidebarState.hide() },
-      messages: SidebarMessages(
-        sidebar: "Allo",
-        collapse: String(localized: "navigation.collapse", defaultValue: "Collapse menu"),
-        expand: String(localized: "navigation.expand", defaultValue: "Open menu"),
-        close: String(localized: "navigation.close", defaultValue: "Close menu"),
-      ),
-      form: form,
-      railLabels: .visible,
+    let destination = alloDestination(pathname)
+    let selected: String? = destination == "chats" ? (mailbox?.folder ?? "chats") : destination
+    let labels = SidebarMessages(
+      sidebar: "Allo",
+      collapse: String(localized: "navigation.collapse", defaultValue: "Collapse menu"),
+      expand: String(localized: "navigation.expand", defaultValue: "Open menu"),
+      close: String(localized: "navigation.close", defaultValue: "Close menu"),
     )
+    AlloNavigationLayout(
+      state: state, title: "Allo", glyph: .chat3,
+      items: items(), selected: selected, onNavigate: { key in navigate(key) },
+      inspecting: mailbox?.details != none,
+      menuLabel: String(localized: "navigation.menu", defaultValue: "Navigation menu"),
+      footer: footer, labels: labels,
+      content: content,
+    )
+    .onChange(of: state.collapsed) { _, folded in shellStore.setBool(folded, for: "sidebar.collapsed") }
+    .onChange(of: pathname) { _, _ in mailbox?.inspect(none) }
   }
 }

@@ -1,0 +1,186 @@
+import ActionTiles
+import AlloChat
+import AvatarParts
+import MediaParts
+
+/// The same portrait and name geometry in a contact profile and its call details.
+public struct AlloContactIdentity: View {
+  public let name: String
+  public var subtitle: String = ""
+  public var members: Int = 0
+  public let portrait: (Int, Double) -> View
+  public var portraitSize: Double = 130.0
+  public var editLabel: String? = none
+  public var edit: (() -> Void)? = none
+
+  public var body: some View {
+    VStack(alignment: .center, spacing: .lg) {
+      if members > 1 {
+        AvatarRow(count: members, size: members >= 5 ? 60.0 : 72.0, portrait: portrait)
+      } else {
+        portrait(0, portraitSize)
+      }
+      VStack(alignment: .center, spacing: .xs) {
+        Text(name).font(.title1).weight(.bold).textAlign(.center).lineLimit(2)
+        if let change = edit {
+          Button(editLabel ?? String(localized: "allo.inbox.editGroup", defaultValue: "Edit group"))
+          .style(.plain)
+          .tint(.accent)
+          .onPress { change() }
+        } else if !subtitle.isEmpty {
+          Text(subtitle).font(.body).foreground(.muted).textAlign(.center)
+        }
+      }
+    }
+    .frame(width: .full)
+  }
+}
+
+/// A host provides commands, not its own grid of differently sized buttons.
+public struct AlloContactAction: Identifiable {
+  public let id: String
+  public let icon: Glyph
+  public let title: String
+  public let label: String
+  public let run: () -> Void
+}
+
+public struct AlloContactHeader: View {
+  public let name: String
+  public var subtitle: String = ""
+  public var members: Int = 0
+  public let portrait: (Int, Double) -> View
+  public let messageLabel: String
+  public let message: () -> Void
+  public var actions: [AlloContactAction] = []
+  public var favorite: Bool = false
+  public var toggleFavorite: (() -> Void)? = none
+  public var editLabel: String? = none
+  public var edit: (() -> Void)? = none
+
+  public var body: some View {
+    let count = 1 + actions.count + (toggleFavorite == none ? 0 : 1)
+    VStack(alignment: .center, spacing: .lg) {
+      AlloContactIdentity(
+        name: name,
+        subtitle: subtitle,
+        members: members,
+        portrait: portrait,
+        editLabel: editLabel,
+        edit: edit,
+      )
+      Grid {
+        ActionTile(
+          icon: .comment,
+          label: alloMessagePlaceholder(),
+          onPress: message,
+          accessibilityLabel: messageLabel,
+          fillsColumn: true,
+        )
+        for action in actions {
+          ActionTile(
+            icon: action.icon,
+            label: action.title,
+            onPress: action.run,
+            accessibilityLabel: action.label,
+            fillsColumn: true,
+          )
+          .id(action.id)
+        }
+        if let toggle = toggleFavorite {
+          ActionTile(
+            icon: favorite ? .starFill : .star,
+            label: String(localized: "allo.inbox.favorite", defaultValue: "Favorite"),
+            onPress: toggle,
+            accessibilityLabel: favorite ? String(
+              localized: "allo.inbox.unpin",
+              defaultValue: "Unpin",
+            ) : String(localized: "allo.inbox.pin", defaultValue: "Pin"),
+            fillsColumn: true,
+          )
+        }
+      }
+      .fixedColumns(count)
+      .spacing(.xs)
+      .frame(width: .full, maxWidth: "420")
+    }
+    .frame(width: .full)
+  }
+}
+
+public struct AlloPhoto: Identifiable {
+  public let id: String
+  public let uri: String
+  public let label: String
+  public let media: GalleryMedia
+}
+
+/// Every shared photo opens the same thumbnail strip as a chat photo.
+public struct AlloSharedPhotos: View {
+  public let photos: [AlloPhoto]
+  public var room: String = ""
+  public var chat: AlloChat? = none
+  public var body: some View {
+    if !photos.isEmpty {
+      AlloPhotoViewer(room: room, album: { id in alloAlbum(photos, selecting: id, chat: chat) }) {
+        show in
+        VStack(alignment: .leading, spacing: .sm) {
+          Text(String(localized: "allo.inbox.photos", defaultValue: "Shared photos"))
+          .font(.headline)
+          .weight(.semibold)
+          Grid {
+            for i in 0..<photos.count {
+              let photo = photos[i]
+              MediaCard(label: photo.label, onPress: { show(photo.id) }, corner: .lg) {
+                Image(photo.uri).contentFit(.cover).frame(width: .full).aspectRatio(1.0)
+              }
+              .id(photo.id)
+            }
+          }
+          .fixedColumns(3)
+          .spacing(.xs)
+          .frame(width: .full)
+        }
+        .frame(width: .full)
+      }
+    }
+  }
+}
+
+/// Contacts and groups use the same inset rows and only expose a link
+/// when the profile behind it is available.
+public struct AlloContactLinks: View {
+  public let contacts: [AlloChoice]
+  public var members: Bool = false
+  public var available: (String) -> Bool = { _ in true }
+  public let open: (String) -> Void
+
+  public var body: some View {
+    if !contacts.isEmpty {
+      GroupedSection {
+        for contact in contacts {
+          let enabled = available(contact.id)
+          GroupedSectionItem(contact.name)
+          .leadingView(
+            AlloPortrait(
+              name: contact.name,
+              picture: contact.picture,
+              group: contact.group,
+              size: 40.0,
+            ),
+          )
+          .chevron(enabled)
+          .disabled(!enabled)
+          .onPress { if enabled { open(contact.id) } }
+          .id(contact.id)
+        }
+      }
+      .title(
+        members ? String(
+          localized: "allo.inbox.groupWithYou",
+          defaultValue: "In this group with you",
+        ) : String(localized: "allo.inbox.sharedGroups", defaultValue: "Groups in common"),
+      )
+    }
+  }
+}
