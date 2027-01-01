@@ -1,6 +1,8 @@
 import { expect, it } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { getStateFromPath } from 'expo-router/build/fork/getStateFromPath';
+import { redirectSystemPath } from '../app/+native-intent';
 import {
   channelLinks,
   chatPath,
@@ -117,4 +119,54 @@ it('accepts missing external IDs and preserves Unicode drafts at the code point 
   const params = new URL(share!.web).searchParams;
   expect(params.get('text')).toBe('🎥'.repeat(4096));
   expect(recipients(params.get('to'))).toEqual(ids.slice(0, 20));
+});
+
+it('routes drafts once on initial launch and subsequent native opens', () => {
+  const screens = { share: 'share', 'c/[id]/index': 'c/:id' };
+  for (const initial of [true, false]) {
+    for (const text of [
+      'Hi & you? +\n#2',
+      'https://mention.org/p/p1?a=1&b=2#details',
+      'Keep %20 and %26 literal 🎥',
+      'Hello&to=other',
+      '🔒'.repeat(4096),
+    ]) {
+      const share = shareLinks(text, ['ada_1', 'luz-2'])!;
+      const chat = directLinks('ada_1', text)!;
+      for (const pair of [share, chat]) {
+        const path = redirectSystemPath({ path: pair.app, initial });
+        expect(path).toBe(pair.web.slice('https://allo.you'.length));
+        const route = getStateFromPath(path, { screens })?.routes.at(-1);
+        expect(route?.params).toEqual(
+          pair === share ? { text, to: 'ada_1,luz-2' } : { id: 'ada_1', text },
+        );
+      }
+    }
+  }
+});
+
+it('preserves recipient boundaries and leaves unrelated links to Expo', () => {
+  const path = redirectSystemPath({
+    path: 'allo:///share?to=ada&text=%26to%3Dbob',
+    initial: false,
+  });
+  expect(path).toBe('/share?to=ada&text=%26to%3Dbob');
+  const route = getStateFromPath(path, { screens: { share: 'share' } })?.routes.at(-1);
+  expect(route?.params).toEqual({ to: 'ada', text: '&to=bob' });
+  for (const input of [
+    'allo://',
+    'allo://c/ada',
+    'allo://c/foo/event?text=hello',
+    'allo://ch/lago/test-post',
+    'allo://settings',
+    'allo://share@example.invalid?text=hello',
+    'allo://c/../settings?text=hello',
+    'allo://c/a%2Fb?text=hello',
+    'https://allo.you/share?text=one%26two',
+    'example://share?text=hi',
+    '/share?text=one%26two',
+    '',
+  ]) {
+    expect(redirectSystemPath({ path: input, initial: true })).toBe(input);
+  }
 });
