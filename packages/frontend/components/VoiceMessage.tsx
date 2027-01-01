@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { AppState, Platform, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import {
@@ -20,7 +20,7 @@ import { InlineAudio } from './Media';
 import { Notice } from './State';
 
 const restorePlayback = () => setAudioModeAsync({ allowsRecording: false }).catch(() => {});
-export function useVoiceMessage(chat: AlloChat | null, target?: string) {
+export function useVoiceMessage(chat: AlloChat | null, target?: string, interrupted = false) {
   const { t } = useTranslation();
   const { busy, run, error, setError } = useTask();
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
@@ -67,7 +67,7 @@ export function useVoiceMessage(chat: AlloChat | null, target?: string) {
     };
   }, [recorder, target, chat]);
   function start() {
-    if (!chat || !target || busy || uri || recording) return;
+    if (!chat || !target || interrupted || busy || uri || recording) return;
     const ticket = ++generation.current;
     void run(async () => {
       assertCurrent(chat.accountId);
@@ -116,6 +116,11 @@ export function useVoiceMessage(chat: AlloChat | null, target?: string) {
       }
     }, 'allo.voice.error');
   }
+  // Preserve a voice-note draft if an incoming call interrupts recording.
+  const preserveDraft = useEffectEvent(() => finish(true));
+  useEffect(() => {
+    if (interrupted && recording && !busy) preserveDraft();
+  }, [interrupted, recording, busy]);
   function send() {
     if (!chat || !target || !uri || busy) return;
     const ticket = generation.current;

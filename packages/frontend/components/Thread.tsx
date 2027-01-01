@@ -21,6 +21,8 @@ import { Notice, home } from './State';
 import { AttachmentLink, useAttachments } from './Attachments';
 import { useVoiceMessage } from './VoiceMessage';
 import { NewChat } from './NewChat';
+import { useCalls } from './calls/Calls';
+import { callLabel } from '@/lib/calls/log';
 
 function reactions(marks: Reaction[], message: Message, account: string) {
   const grouped = new Map<string, MessageReaction>();
@@ -48,6 +50,7 @@ const emoji = ['❤️', '👍', '😂', '😮', '😢', '🙏'];
 export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
   const { t, i18n } = useTranslation();
   const { chat, state } = useChats();
+  const calls = useCalls();
   const { folders, update, drafts } = useMailbox();
   const draftKey = row?.group ? row.id : peer;
   const [text, edit] = useState(() => {
@@ -66,14 +69,14 @@ export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
   const [selected, select] = useState<Message>();
   const [forward, showForward] = useState(false);
   const { busy, error, run, setError } = useTask();
-  const voice = useVoiceMessage(chat, row?.groupId ? row.id : undefined);
+  const voice = useVoiceMessage(chat, row?.groupId ? row.id : undefined, calls.active);
   const files = useAttachments(chat, row?.groupId ? row.id : undefined);
   const messages = state.messages
     .filter(
       (item) =>
         item.conversationId === row?.id &&
         (!query ||
-          folded(item.text).includes(folded(query)) ||
+          folded(item.text || callLabel(t, item, chat?.accountId ?? '')).includes(folded(query)) ||
           folded(item.attachment?.name ?? '').includes(folded(query))),
     )
     .reverse();
@@ -100,6 +103,15 @@ export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
   if (info && row) return <ThreadDetails row={row} title={title} close={() => details(false)} />;
   if (forward && selected?.text) return <NewChat share initial={selected.text} />;
 
+  const callable =
+    state.connected &&
+    !voice.active &&
+    row?.groupId &&
+    !row.request &&
+    !row.channelId &&
+    !row.peerLeft &&
+    row.peer !== chat.accountId &&
+    calls.start;
   const canReply = !row?.request && !row?.channelId;
   const pinned =
     row && !row.request
@@ -145,6 +157,10 @@ export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
         status={status}
         showBack
         onPressBack={home}
+        onPressCall={callable && row ? () => callable(row.id, 'voice') : undefined}
+        onPressVideoCall={callable && row ? () => callable(row.id, 'video') : undefined}
+        callLabel={t('calls.voice')}
+        videoCallLabel={t('calls.video')}
         onPressHeader={row && !voice.active ? () => details(true) : undefined}
         onPressMore={row && !voice.active ? () => details(true) : undefined}
         connecting={!state.connected}
@@ -158,7 +174,11 @@ export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
           pins={[
             {
               id: pinned.id,
-              preview: pinned.text || pinned.attachment?.name || t('allo.inbox.pinnedMessage'),
+              preview:
+                pinned.text ||
+                callLabel(t, pinned, chat.accountId) ||
+                pinned.attachment?.name ||
+                t('allo.inbox.pinnedMessage'),
             },
           ]}
           onPressPin={() =>
@@ -218,7 +238,7 @@ export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
                 ) : null}
                 <MessageBubble
                   direction={mine ? 'outgoing' : 'incoming'}
-                  text={item.text}
+                  text={item.text || callLabel(t, item, chat.accountId)}
                   pending={item.pending}
                   selected={item.id === focus || item.id === selected?.id}
                   senderName={!mine && row?.group ? people.name(item.sender) : undefined}
@@ -322,7 +342,9 @@ export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
           placeholder={t('allo.send.message')}
           onSend={send}
           recorder={voice.controls}
-          onMicPress={row?.groupId && !files.items.length ? voice.start : undefined}
+          onMicPress={
+            !calls.active && row?.groupId && !files.items.length ? voice.start : undefined
+          }
           onAttachPress={row?.groupId ? files.pick : undefined}
           attachments={files.items}
           onRemoveAttachment={files.remove}

@@ -445,5 +445,56 @@
     "hd": "HD",
     "original": "Original",
     "soon": "Coming soon"
+  },
+  "calls": {
+    "callBack": "Call {{name}} back",
+    "control": {
+      "accept": "Accept",
+      "add": "Add someone",
+      "decline": "Decline",
+      "end": "End call",
+      "mute": "Mute",
+      "unmute": "Unmute",
+      "videoOff": "Turn camera off",
+      "videoOn": "Turn camera on"
+    },
+    "empty": "No calls yet.",
+    "expand": "Back to the call",
+    "failed": "Something went wrong with the call.",
+    "incoming": {
+      "video": "Incoming video call",
+      "voice": "Incoming voice call"
+    },
+    "log": {
+      "answered": "{{kind}}",
+      "cancelled": "{{kind}}, cancelled",
+      "declined": "You declined a {{kind}}",
+      "declinedByThem": "{{kind}} declined",
+      "failed": "{{kind}} failed",
+      "missed": "Missed {{kind}}",
+      "noAnswer": "{{kind}}, no answer",
+      "video": "video call",
+      "voice": "voice call"
+    },
+    "minimise": "Minimise",
+    "more": "+{{count}} more",
+    "movePip": "Move the small frame",
+    "someone": "Someone",
+    "status": {
+      "active": "Connected",
+      "connecting": "Connecting…",
+      "ended": "Call ended",
+      "ringing": "Ringing…"
+    },
+    "title": "Calls",
+    "video": "Video call",
+    "voice": "Voice call",
+    "yourCamera": "Your camera",
+    "enableAudio": "Enable call audio",
+    "membershipChanged": "The call ended because group security changed. Start a new call to continue.",
+    "cannotRingClosed": "Keep Allo open to receive calls. Start one from a private chat or a group.",
+    "relay": "Relay calls",
+    "relayHint": "Route calls through a relay to keep your IP address private from other callers. This can affect call quality.",
+    "otherTab": "A call is open in another Allo tab. Return to that tab to continue."
   }
 }

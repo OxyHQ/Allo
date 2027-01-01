@@ -7,7 +7,7 @@ export CI=1 EXPO_NO_TELEMETRY=1
 bun run worker
 bunx expo export --platform web --max-workers "${EXPO_WORKERS:-2}" --output-dir dist
 bun scripts/prepare-web.ts
-for file in index.html trusted.js allo-engine.js .well-known/assetlinks.json manifest.json; do
+for file in index.html trusted.js allo-engine.js call-encryption.worker.js .well-known/assetlinks.json manifest.json; do
   test -s "dist/$file" || { echo "Missing web output: $file" >&2; exit 1; }
 done
 test ! -f dist/robots.txt && test ! -f dist/sitemap.xml

@@ -1,3 +1,4 @@
+import '../lib/configureSchemas';
 import '@oxy.so/core';
 import 'react-native-url-polyfill/auto';
 import 'react-native-reanimated';

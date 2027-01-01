@@ -46,3 +46,4 @@ app-example
 
 /ios/
 /public/allo-engine.js
+/public/call-encryption.worker.js

@@ -1,7 +1,7 @@
 const origin = 'https://api.allo.you';
 const publicChannel = /^\/ch\/[a-z0-9_]{3,32}(?:\/[a-z0-9_-]{8,64})?\/?$/i;
 const privatePage =
-  /^\/(?:new|channels|share|plus|settings(?:\/[a-z]+)?|team\/homiio\/[a-zA-Z0-9_-]+|c\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)?)\/?$/;
+  /^\/(?:new|channels|calls|share|plus|settings(?:\/[a-z]+)?|team\/homiio\/[a-zA-Z0-9_-]+|c\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)?)\/?$/;
 const staticFile = /^\/(?:_expo\/|assets\/|\.well-known\/|[^/]+\.[a-z0-9]+$)/i;
 const csp = [
   "default-src 'none'",

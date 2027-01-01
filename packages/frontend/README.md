@@ -89,3 +89,38 @@ IDs, pinned event IDs, icon indices and sound preferences in the existing format
 Per-chat mute controls app sounds. Channel push remains a separate setting.
 Message text, search queries and unsent drafts stay out of that record. Drafts
 are held in memory for the current session.
+
+## Voice and video calls
+
+Open an established private chat or group and use its phone or camera button.
+Keep Allo open to receive calls. Accept or decline from the incoming screen.
+Minimise an active call to keep chatting. The Calls tab opens `/calls`, which
+reads encrypted call summaries from the device's available chat history.
+Redial requires a tap. Opening a chat or a share link never starts a call.
+
+The Expo host uses the existing signed `/v1/calls` routes, device socket and
+Rust engine. Offers, answers, relay candidates and room keys travel as sealed
+`call` events. The React client holds signalling in memory. A completed call
+can leave a `call_log` message in its conversation. Closing the call releases
+local tracks immediately. The client also closes media when the account
+changes, access is withdrawn or group membership changes.
+
+On web, one tab handles an installation's call and consumes its inbox under
+the existing device lock. Other tabs reload the owner's saved chat records.
+The account-scoped `.callTab` slot contains a random tab label and expiry.
+It clears on exit and expires after 30 seconds if the owner disappears.
+
+Direct calls use WebRTC. The relay setting under Privacy applies to calls
+that need to hide the caller's IP. A call requiring a relay needs working
+TURN credentials. Groups additionally need the deployment's configured
+LiveKit service and encrypted media support. The client joins only with a
+current room ticket. Browser playback uses the bundled LiveKit worker from
+Allo's own origin. The web CSP and Trusted Types checks remain in force.
+
+The Chromium smoke test pairs two browser contexts using synthetic camera
+and microphone streams. It checks remote tracks in both directions, video
+playback, mute, camera, teardown and the encryption worker. The integration
+suite uses a temporary database and identities to check call permissions,
+the encrypted signalling path, group tickets and membership changes. Its
+media adapter is a test double. Verify microphone routing and camera
+permissions separately on an authorized Android development build.

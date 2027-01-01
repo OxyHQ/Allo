@@ -132,6 +132,7 @@ export function Devices() {
 interface Choices {
   whoCanMessage: 'everyone' | 'following' | 'nobody';
   showOnlineStatus: boolean;
+  relayCalls: boolean;
 }
 export function Privacy() {
   const { user } = useOxy();
@@ -184,6 +185,19 @@ export function Privacy() {
                     accessibilityLabel={status}
                     disabled={busy}
                     onCheckedChange={(on) => set({ showOnlineStatus: on })}
+                  />
+                ),
+              },
+              {
+                id: 'relay-calls',
+                title: t('calls.relay'),
+                supporting: t('calls.relayHint'),
+                trailing: (
+                  <Switch
+                    checked={answer.value?.relayCalls}
+                    accessibilityLabel={t('calls.relay')}
+                    disabled={busy}
+                    onCheckedChange={(relayCalls) => set({ relayCalls })}
                   />
                 ),
               },

@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { smokeCalls } from './smoke-calls.mjs';
 import worker from '../../../deploy/web/worker.mjs';
 
 const channel = {
@@ -259,6 +260,7 @@ try {
   );
   await shot('invitation');
   assert.deepEqual(errors, []);
+  await smokeCalls(browser, root);
   console.log(
     'Chrome passed signed-out, Commons QR, CSP, worker storage, discovery, channel playback, deep link and draft checks',
   );
