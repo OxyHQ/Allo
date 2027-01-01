@@ -4,6 +4,10 @@
     "signIn": "Accedi con Oxy",
     "title": "Chat che solo tu puoi leggere"
   },
+  "footer": {
+    "builtByOxy": "Creato da Oxy",
+    "mention": "Mention"
+  },
   "navigation": {
     "close": "Chiudi menu",
     "collapse": "Comprimi menu",

@@ -270,6 +270,9 @@ const HOME_TITLE = 'Allo - Chat';
 const HOME_DESCRIPTION =
   'Chat on Allo with friends and family. Fast, private, and simple messaging.';
 const REPOSITORY = 'https://github.com/OxyHQ/Allo';
+/** The ecosystem footer's two links: plain, crawlable anchors with no `rel` (the app's footer, `SignedOutInvitation`, links the same two). */
+export const MENTION_URL = 'https://mention.org/';
+export const OXY_URL = 'https://oxy.so/';
 const HOME_SECTIONS: [string, string][] = [
   [
     'Encrypted conversations',
@@ -292,7 +295,8 @@ export function homeDocument(): EdgeDocument {
   const content = `<h1>Welcome to Allo</h1>
 <p>Private, end-to-end encrypted messaging. Sign in with your Oxy account to start.</p>
 ${HOME_SECTIONS.map(([heading, text]) => `<h2>${html(heading)}</h2>\n<p>${html(text)}</p>`).join('\n')}
-<p><a href="${REPOSITORY}">Source code</a> · <a href="${REPOSITORY}/blob/main/docs/platform/threat-model.md">Threat model</a></p>`;
+<p><a href="${REPOSITORY}">Source code</a> · <a href="${REPOSITORY}/blob/main/docs/platform/threat-model.md">Threat model</a></p>
+<footer><a href="${MENTION_URL}">Mention</a> <a href="${OXY_URL}">Built by Oxy</a></footer>`;
   return {
     document: 'page',
     lang: 'en',
