@@ -142,6 +142,7 @@ try {
           headers,
           json: {
             authorizeCode: 'fixture',
+            userCode: 'B2D4-K8ML',
             qrPayload: 'https://example.invalid/local',
             approvalUrl: 'https://example.invalid/local',
             status: 'pending',
@@ -187,7 +188,9 @@ try {
     }),
   );
   await page.getByText('Sign in with Oxy', { exact: true }).click({ timeout: 5000 });
-  await page.getByText('Scan with Commons to sign in', { exact: true }).waitFor({ timeout: 8000 });
+  await page.getByTestId('inline-commons-qr').waitFor({ timeout: 8000 });
+  await page.getByTestId('signin-qr-code').waitFor({ timeout: 8000 });
+  assert.equal(await page.getByTestId('signin-qr-code').textContent(), 'B2D4-K8ML');
   await shot('qr');
   await page.goto(root);
   await page.getByText('Sign in with Oxy', { exact: true }).waitFor({ timeout: 12000 });
