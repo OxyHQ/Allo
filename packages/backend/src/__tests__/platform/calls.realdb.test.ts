@@ -16,6 +16,7 @@ import {
 } from '@allo/shared-types';
 import { eq, sql } from 'drizzle-orm';
 import { getDb } from '../../db';
+import { setMemberState } from '../../db/platform/conversationRepository';
 import { calls, callParticipants } from '../../db/schema/calls';
 import { clientInstances } from '../../db/schema/instances';
 import { runCallPushTick } from '../../workers/callPushWorker';
@@ -324,6 +325,38 @@ describe('GET /v1/calls/:id/token', () => {
     const response = await a.signed('get', `/v1/calls/${call.id}/token`);
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe('validation_failed');
+  });
+
+  it('admits the originating device only once another participant has answered', async () => {
+    const { a, b, conversationId } = await groupOfThree(h.app);
+    const { call } = expectParses(callResponseSchema, (await ring(a, conversationId)).body);
+    const path = `/v1/calls/${call.id}`;
+    const sibling = await TestInstance.register(h.app, a.accountId);
+    await a.signed('get', `${path}/token`).expect(403);
+    await b.signed('post', `${path}/answer`).expect(200);
+    await sibling.signed('get', `${path}/token`).expect(404);
+    const issued = await a.signed('get', `${path}/token`);
+    expect(issued.status).toBe(200);
+    const ticket = expectParses(callTokenResponseSchema, issued.body);
+    const claims = JSON.parse(Buffer.from(ticket.token.split('.')[1], 'base64url').toString());
+    expect(claims.sub).toBe(a.id);
+    expect(claims.video.room).toBe(callRoomName(call.id));
+    expect(claims.video.canPublishData).toBe(false);
+    await a.signed('post', `${path}/end`, { reason: 'hangup' }).expect(200);
+    await a.signed('get', `${path}/token`).expect(400);
+  });
+
+  it('requires current membership for both the originator and a joined device', async () => {
+    const { a, b, conversationId } = await groupOfThree(h.app);
+    const { call } = expectParses(callResponseSchema, (await ring(a, conversationId)).body);
+    const path = `/v1/calls/${call.id}`;
+    await b.signed('post', `${path}/answer`).expect(200);
+    for (const device of [b, a]) {
+      await getDb().transaction((tx) =>
+        setMemberState(conversationId, device.accountId, 'left', tx),
+      );
+      await device.signed('get', `${path}/token`).expect(403);
+    }
   });
 
   it('is refused until this device has answered, and then issued', async () => {
