@@ -22,7 +22,7 @@
     "@crowdsource.you/contracts": "1.1.1",
     "@crowdsource.you/core": "3.1.0",
     "@oxy.so/contracts": "7.31.0",
-    "@oxy.so/core": "7.94.0",
+    "@oxy.so/core": "7.95.3",
     "@oxy.so/db": "^1.9.1",
     "@socket.io/redis-adapter": "^8.3.0",
     "drizzle-orm": "0.45.4",
