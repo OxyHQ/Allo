@@ -21,6 +21,8 @@ import { pickPublic, uploadPublic } from '@/lib/files/public';
 import { validId } from '@/lib/links';
 import { useChats } from './Session';
 import { Notice, Page, Failure } from './State';
+import { ChannelVideo } from './Media';
+import { publicVideo } from '@/lib/files/media';
 import { ChannelForm } from './ChannelForm';
 
 interface Props {
@@ -270,6 +272,12 @@ export function ChannelView({ channel, postId, refresh }: Props) {
                             source={medium.url}
                             alt={medium.alt ?? ''}
                             style={{ width: 230, height: 180 }}
+                          />
+                        ) : medium.kind === 'video' && publicVideo(medium.url) ? (
+                          <ChannelVideo
+                            key={medium.url}
+                            uri={medium.url}
+                            label={t('allo.attachment.play')}
                           />
                         ) : (
                           <Button key={medium.url} href={medium.url} appearance="plain">

@@ -96,7 +96,8 @@
       "sendSeparately": "Send separately",
       "notSent": "Couldn't send. Try again.",
       "someoneMissing": "Some of the people in the link couldn't be found. Choose them here.",
-      "notAccepted": "They don't take chats from you."
+      "notAccepted": "They don't take chats from you.",
+      "tooLong": "Shorten your message to 65,536 characters or fewer."
     },
     "profile": {
       "audio": "Audio",
@@ -209,7 +210,8 @@
       "replyHeading": "Reply",
       "chatInfo": "Chat information",
       "conversations": "Conversations",
-      "openPhoto": "Open image"
+      "openPhoto": "Open image",
+      "groups": "Groups"
     },
     "channels": {
       "search": "Search channels",
@@ -358,7 +360,9 @@
       "files": "Files",
       "limit": "Attach up to 10 files at once.",
       "photos": "Photos and videos",
-      "remove": "Remove {name}"
+      "remove": "Remove {name}",
+      "close": "Close preview",
+      "preview": "Preview {name}"
     },
     "requests": {
       "title": "Requests",

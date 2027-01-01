@@ -9,12 +9,14 @@ import { confirm } from '@oxy.so/bloom/surfaces';
 import { usePeople } from '@/lib/people/usePeople';
 import { useRead, useTask, accountRequest } from '@/lib/requests';
 import { entitled, readQuality, writeQuality, type Quality } from '@/lib/files/quality';
+import { useMailbox } from './Mailbox';
 import { useChats } from './Session';
 import { Failure, Notice, home } from './State';
 import { useSounds, setSounds } from './Effects';
 
 export function General() {
   const { t } = useTranslation();
+  const { reset } = useMailbox();
   const { user, logout, openAccountDialog } = useOxy();
   const { chat } = useChats();
   const { busy, error, run } = useTask();
@@ -32,6 +34,7 @@ export function General() {
       if (chat?.getSnapshot().phase === 'ready')
         await chat.push().catch(() => console.warn('Allo could not clear the notification token'));
       await logout();
+      reset();
       home();
     }, 'actions.failed');
   }
