@@ -14,23 +14,30 @@ import { RiEditBoxLine } from '@oxy.so/bloom/icons/RiEditBoxLine';
 import { usePeople } from '@/lib/people/usePeople';
 import { chatPath, validId } from '@/lib/links';
 import type { Conversation } from '@/lib/chat/record';
+import { useMailbox } from './Mailbox';
+import { folded, groupMarks, inFolder, matchingRooms } from '@/lib/chat/mailbox';
 import { useChats } from './Session';
-import { home } from './State';
+import { Notice, home } from './State';
 import { Thread } from './Thread';
 
 type Props = { id?: string; focus?: string; initial?: string };
 export function Workspace({ id, focus, initial }: Props) {
   const { t, i18n } = useTranslation();
   const { state } = useChats();
+  const { folders, failed } = useMailbox();
   const [query, search] = useState('');
   const [folder, setFolder] = useState('all');
   const conversations = state.conversations.filter((row) => !row.channelId);
-  const people = usePeople([...conversations.map((c) => c.peer), id ?? '']);
+  const people = usePeople([
+    ...conversations.flatMap((c) => (c.group ? c.members : [c.peer])),
+    id ?? '',
+  ]);
   const selected =
     conversations.find((row) => row.id === id) ?? conversations.find((row) => row.peer === id);
   const count = conversations.filter((c) => c.request).length;
-  const unread = conversations.filter((c) => !c.request && c.unread).length;
-  const term = query.trim().toLocaleLowerCase();
+  const unread = inFolder(conversations, folders, 'unread').length;
+  const archived = inFolder(conversations, folders, 'archived').length;
+  const term = folded(query);
   const last = useMemo(() => {
     const result = new Map<string, string>();
     for (const message of state.messages) {
@@ -41,14 +48,14 @@ export function Workspace({ id, focus, initial }: Props) {
   const title = (row: Conversation) =>
     row.group ? row.name || t('allo.group.untitled') : people.name(row.peer);
   const items: ListEntry[] = [];
-  const found = new Set<string>();
-  if (term)
-    for (const message of state.messages)
-      if (message.text.toLocaleLowerCase().includes(term)) found.add(message.conversationId);
-  for (const row of conversations) {
-    if (row.request !== (folder === 'requests') || (folder === 'unread' && !row.unread)) continue;
-    const name = title(row);
-    if (term && !found.has(row.id) && !name.toLocaleLowerCase().includes(term)) continue;
+  const visible = inFolder(conversations, folders, folder);
+  const found = matchingRooms(visible, state.messages, term, (account) =>
+    [people.name(account), '@' + (people.person(account)?.handle ?? '')].join(' '),
+  );
+  for (const row of visible) {
+    const mark = row.group ? groupMarks[folders.marks[row.id]] : undefined;
+    const name = mark ? [mark, title(row)].join(' ') : title(row);
+    if (term && !found.has(row.id) && !folded(name).includes(term)) continue;
     const time = row.lastAt ? new Date(row.lastAt) : undefined;
     items.push({
       id: row.id,
@@ -64,6 +71,8 @@ export function Workspace({ id, focus, initial }: Props) {
             : time?.toLocaleDateString(i18n.language),
         preview: { text: last.get(row.id) },
         unreadCount: row.unread,
+        pinned: folders.pinned.includes(row.id),
+        muted: folders.quiet[row.id] === true,
       },
     });
   }
@@ -111,13 +120,19 @@ export function Workspace({ id, focus, initial }: Props) {
       <ChatFolderTabs
         accessibilityLabel={t('tabs.chats')}
         value={folder}
-        onValueChange={setFolder}
+        onValueChange={(key) => {
+          search('');
+          setFolder(key);
+        }}
         folders={[
           { key: 'all', label: t('allo.inbox.all') },
           { key: 'unread', label: t('allo.inbox.unread'), unreadCount: unread },
+          { key: 'groups', label: t('allo.inbox.groups') },
+          { key: 'archived', label: t('allo.inbox.archived'), unreadCount: archived },
           { key: 'requests', label: t('allo.requests.title'), unreadCount: count },
         ]}
       />
+      {failed ? <Notice message="actions.failed" /> : null}
       <List
         items={items}
         scrollable

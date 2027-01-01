@@ -65,7 +65,7 @@ jobs:
             echo "android=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           count=$(printf '%s\n' "$files" | grep -c . || true)
-          if [ "$count" -ge 300 ] || printf '%s\n' "$files" | grep -qE '^(packages/frontend/|packages/engine/|bun\.lock$|package\.json$||\.github/workflows/app-android\.yml$)'; then
+          if [ "$count" -ge 300 ] || printf '%s\n' "$files" | grep -qE '^(packages/frontend/|packages/engine/|bun\.lock$|package\.json$|\.github/workflows/app-android\.yml$)'; then
             echo "android=true" >> "$GITHUB_OUTPUT"
           else
             echo "android=false" >> "$GITHUB_OUTPUT"

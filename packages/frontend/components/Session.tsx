@@ -19,6 +19,7 @@ import { router } from 'expo-router';
 import { AlloChat, initialSnapshot } from '@/lib/chat/chat';
 import { createInstallation } from '@/lib/chat/installation';
 import { ALLO_PLATFORM_URL, OXY_CLIENT_ID } from '@/config';
+import { Mailbox } from './Mailbox';
 import { Effects } from './Effects';
 import { Push } from './Push';
 import { oxyServices } from '@/lib/oxy';
@@ -77,15 +78,17 @@ export function Session({ children }: { children: ReactNode }) {
   }, [account, getAppAssertion, key]);
   const current = session?.key === key ? session.chat : null;
   return (
-    <Context.Provider value={current}>
-      {current ? (
-        <>
-          <Effects />
-          <Push />
-        </>
-      ) : null}
-      {children}
-    </Context.Provider>
+    <Mailbox key={key} account={account}>
+      <Context.Provider value={current}>
+        {current ? (
+          <>
+            <Effects />
+            <Push />
+          </>
+        ) : null}
+        {children}
+      </Context.Provider>
+    </Mailbox>
   );
 }
 export function Invitation() {

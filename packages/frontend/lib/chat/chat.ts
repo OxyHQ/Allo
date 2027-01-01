@@ -1,3 +1,4 @@
+import { randomBytes } from './random';
 import { sealFile, openFile, validFile, type FileSource } from './files';
 // One session on one installation. Allo's published Rust engine builds and
 // verifies every signed request, proof, commit, message and history chunk.
@@ -33,10 +34,7 @@ const KEY_PACKAGE_TARGET = 20;
 const KEY_PACKAGE_LOW = 8;
 const WAITING_MAX = 200;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const nonce = () =>
-  fromByteArray(crypto.getRandomValues(new Uint8Array(12)))
-    .replaceAll('+', '-')
-    .replaceAll('/', '_');
+const nonce = () => fromByteArray(randomBytes(12)).replaceAll('+', '-').replaceAll('/', '_');
 type Leaf = { accountId: string; instanceId: string; leafIndex: number };
 interface Opened {
   kind: string;
@@ -643,7 +641,7 @@ export class AlloChat {
     }
     const answer = await this.signed<{ conversation: Summary }>('POST', '/v1/conversations', {
       kind: 'dm',
-      mlsGroupId: fromByteArray(crypto.getRandomValues(new Uint8Array(32))),
+      mlsGroupId: fromByteArray(randomBytes(32)),
       memberAccountIds: [conversation.peer],
       idempotencyKey: `back:${nonce()}`,
     });

@@ -27,7 +27,7 @@ const post = {
   url: channel.url + '/test-post',
   myReaction: null,
   reactions: [],
-  media: [],
+  media: [{ kind: 'video', url: 'https://cloud.oxy.so/local-fixture.webm', mime: 'video/webm' }],
 };
 const dist = resolve('dist');
 const mime = {
@@ -79,6 +79,8 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 840 } });
   const errors = [];
+  let video;
+
   page.on('pageerror', (err) => {
     errors.push(err.message);
     console.error(err.stack?.slice(0, 550));
@@ -92,6 +94,13 @@ try {
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
     if (url.origin === root) return route.continue();
+    if (url.href === post.media[0].url && video) {
+      return route.fulfill({
+        body: video,
+        contentType: 'video/webm',
+        headers: { 'access-control-allow-origin': root },
+      });
+    }
     if (url.origin === 'https://api.allo.you' && url.pathname.startsWith('/public/channels')) {
       const json = {
         '/public/channels': { items: [channel] },
@@ -147,6 +156,32 @@ try {
   await page.goto(root);
   await page.getByText('Sign in with Oxy', { exact: true }).waitFor({ timeout: 12000 });
   await shot('home');
+  // A short silent clip produced entirely inside the isolated browser.
+  video = Buffer.from(
+    await page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 64;
+      canvas.height = 48;
+      const context = canvas.getContext('2d');
+      const stream = canvas.captureStream(20);
+      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8' });
+      const parts = [];
+      recorder.ondataavailable = (event) => parts.push(event.data);
+      const done = new Promise((resolve) => {
+        recorder.onstop = resolve;
+      });
+      recorder.start();
+      for (let i = 0; i < 12; i++) {
+        context.fillStyle = i % 2 ? '#2394dd' : '#693fc9';
+        context.fillRect(0, 0, 64, 48);
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      }
+      recorder.stop();
+      await done;
+      for (const track of stream.getTracks()) track.stop();
+      return [...new Uint8Array(await new Blob(parts).arrayBuffer())];
+    }),
+  );
   await page.getByText('Sign in with Oxy', { exact: true }).click({ timeout: 5000 });
   await page.getByText('Scan with Commons to sign in', { exact: true }).waitFor({ timeout: 8000 });
   await shot('qr');
@@ -198,6 +233,17 @@ try {
   await page.getByRole('button', { name: /Lago/ }).first().click({ timeout: 5000 });
   await page.getByText(post.text).first().waitFor({ timeout: 6000 });
   await shot('channel');
+  await page.getByText('Play video', { exact: true }).first().click({ timeout: 5000 });
+  const player = page.locator('video').first();
+  await player.waitFor({ timeout: 5000 });
+  await player.evaluate(async (video) => {
+    video.muted = true;
+    await video.play();
+  });
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.05, undefined, {
+    timeout: 5000,
+  });
+  await shot('video');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(root + '/ch/lago/test-post');
   await page.getByText(post.text).first().waitFor({ timeout: 6000 });
@@ -214,7 +260,7 @@ try {
   await shot('invitation');
   assert.deepEqual(errors, []);
   console.log(
-    'Chrome passed signed-out, Commons QR, CSP, worker storage, discovery, channel, deep link and draft checks',
+    'Chrome passed signed-out, Commons QR, CSP, worker storage, discovery, channel playback, deep link and draft checks',
   );
 } finally {
   await browser.close();

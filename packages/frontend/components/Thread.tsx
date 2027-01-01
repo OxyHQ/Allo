@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from 'react';
 import { FlatList, View, KeyboardAvoidingView, Platform } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { setStringAsync } from 'expo-clipboard';
-import { ChatHeader, ChatBackground } from '@oxy.so/bloom/chat-screen';
+import { ChatHeader, ChatBackground, PinnedMessageBar } from '@oxy.so/bloom/chat-screen';
 import { ChatSearchField } from '@oxy.so/bloom/chat-list';
 import { ChatComposer } from '@oxy.so/bloom/chat-composer';
 import { MessageBubble, DateSeparator, type MessageReaction } from '@oxy.so/bloom/message-bubble';
@@ -11,12 +11,15 @@ import { Button } from '@oxy.so/bloom/button';
 import { usePeople } from '@/lib/people/usePeople';
 import { useTask } from '@/lib/requests';
 import type { Conversation, Message, Reaction } from '@/lib/chat/record';
-import { chatPath, draft } from '@/lib/links';
+import { chatPath } from '@/lib/links';
 import { router } from 'expo-router';
+import { useMailbox } from './Mailbox';
+import { folded } from '@/lib/chat/mailbox';
 import { useChats } from './Session';
 import { ThreadDetails } from './ThreadDetails';
 import { Notice, home } from './State';
 import { AttachmentLink, useAttachments } from './Attachments';
+import { useVoiceMessage } from './VoiceMessage';
 import { NewChat } from './NewChat';
 
 function reactions(marks: Reaction[], message: Message, account: string) {
@@ -45,19 +48,33 @@ const emoji = ['❤️', '👍', '😂', '😮', '😢', '🙏'];
 export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
   const { t, i18n } = useTranslation();
   const { chat, state } = useChats();
-  const [text, edit] = useState(initial ?? '');
+  const { folders, update, drafts } = useMailbox();
+  const draftKey = row?.group ? row.id : peer;
+  const [text, edit] = useState(() => {
+    const previous = drafts.get(draftKey) ?? '';
+    return initial && initial !== previous
+      ? [previous, initial].filter(Boolean).join('\n')
+      : previous;
+  });
+  useEffect(() => {
+    if (text) drafts.set(draftKey, text);
+    else drafts.delete(draftKey);
+  }, [drafts, draftKey, text]);
   const [query, search] = useState('');
   const [looking, showSearch] = useState(false);
   const [info, details] = useState(false);
   const [selected, select] = useState<Message>();
   const [forward, showForward] = useState(false);
   const { busy, error, run, setError } = useTask();
+  const voice = useVoiceMessage(chat, row?.groupId ? row.id : undefined);
   const files = useAttachments(chat, row?.groupId ? row.id : undefined);
   const messages = state.messages
     .filter(
       (item) =>
         item.conversationId === row?.id &&
-        (!query || item.text.toLocaleLowerCase().includes(query.toLocaleLowerCase())),
+        (!query ||
+          folded(item.text).includes(folded(query)) ||
+          folded(item.attachment?.name ?? '').includes(folded(query))),
     )
     .reverse();
   const people = usePeople(row?.group ? messages.map((m) => m.sender) : []);
@@ -84,15 +101,22 @@ export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
   if (forward && selected?.text) return <NewChat share initial={selected.text} />;
 
   const canReply = !row?.request && !row?.channelId;
+  const pinned =
+    row && !row.request
+      ? messages.find((item) => !item.pending && item.id === folders.messagePins[row.id])
+      : undefined;
   const send = (value: string) => {
+    if (voice.active) return;
     if ((!value.trim() && !files.items.length) || !canReply || busy) return;
+    if (value.trim().length > 65536) return setError('allo.send.tooLong');
     void run(async () => {
       if (files.items.length) await files.send(value);
-      else if (id && row?.groupId) await chat.reply(draft(value), id);
+      else if (id && row?.groupId) await chat.reply(value.trim(), id);
       else {
-        const sent = await chat.send(draft(value), peer);
+        const sent = await chat.send(value.trim(), peer);
         if (!sent.startsWith('pending:')) router.replace(chatPath(sent));
       }
+      drafts.delete(draftKey);
       edit('');
       select(undefined);
       timeline.current?.scrollToOffset({ offset: 0, animated: true });
@@ -121,14 +145,30 @@ export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
         status={status}
         showBack
         onPressBack={home}
-        onPressHeader={row ? () => details(true) : undefined}
-        onPressMore={row ? () => details(true) : undefined}
+        onPressHeader={row && !voice.active ? () => details(true) : undefined}
+        onPressMore={row && !voice.active ? () => details(true) : undefined}
         connecting={!state.connected}
         onPressSearch={() => {
           search('');
           showSearch(!looking);
         }}
       />
+      {pinned ? (
+        <PinnedMessageBar
+          pins={[
+            {
+              id: pinned.id,
+              preview: pinned.text || pinned.attachment?.name || t('allo.inbox.pinnedMessage'),
+            },
+          ]}
+          onPressPin={() =>
+            timeline.current?.scrollToIndex({ index: messages.indexOf(pinned), viewPosition: 0.5 })
+          }
+          dismissIcon="unpin"
+          dismissLabel={t('allo.inbox.unpinMessage')}
+          onDismiss={() => update({ type: 'message', id: pinned.conversationId, event: pinned.id })}
+        />
+      ) : null}
       {looking ? (
         <View className="px-4 pb-2">
           <ChatSearchField
@@ -190,7 +230,11 @@ export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
                   reactions={reactions(state.reactions, item, chat.accountId)}
                   onToggleReaction={canReply ? (key) => react(item, key) : undefined}
                   onAddReaction={canReply && !item.pending ? () => select(item) : undefined}
-                  onLongPress={() => select(item.id === selected?.id ? undefined : item)}
+                  onLongPress={
+                    voice.active
+                      ? undefined
+                      : () => select(item.id === selected?.id ? undefined : item)
+                  }
                   onDoublePress={() => react(item, '❤️')}
                   media={
                     item.attachment ? (
@@ -208,7 +252,7 @@ export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
           </View>
         ) : null}
       </ChatBackground>
-      <Notice message={error || files.error} />
+      <Notice message={error || files.error || voice.error} />
       {selected ? (
         <View className="flex-row flex-wrap items-center justify-center gap-1 p-2">
           {canReply && !selected.pending
@@ -218,6 +262,17 @@ export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
                 </Button>
               ))
             : null}
+          {!selected.pending && !request ? (
+            <Button
+              appearance="plain"
+              onPress={() => {
+                update({ type: 'message', id: selected.conversationId, event: selected.id });
+                select(undefined);
+              }}
+            >
+              {t(pinned?.id === selected.id ? 'allo.inbox.unpinMessage' : 'allo.inbox.pinMessage')}
+            </Button>
+          ) : null}
           {selected.text ? (
             <Button
               appearance="plain"
@@ -231,7 +286,7 @@ export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
               {t('allo.inbox.copySelection')}
             </Button>
           ) : null}
-          {selected.text && !request ? (
+          {selected.text && !request && !voice.active ? (
             <Button appearance="plain" onPress={() => showForward(true)}>
               {t('allo.inbox.forward')}
             </Button>
@@ -266,11 +321,17 @@ export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
           disabled={busy || files.busy}
           placeholder={t('allo.send.message')}
           onSend={send}
+          recorder={voice.controls}
+          onMicPress={row?.groupId && !files.items.length ? voice.start : undefined}
           onAttachPress={row?.groupId ? files.pick : undefined}
           attachments={files.items}
           onRemoveAttachment={files.remove}
           canSend={Boolean(text.trim() || files.items.length)}
-          labels={{ send: t('allo.send.send'), attach: t('allo.inbox.attach') }}
+          labels={{
+            mic: t('allo.voice.record'),
+            send: t('allo.send.send'),
+            attach: t('allo.inbox.attach'),
+          }}
         />
       ) : null}
     </KeyboardAvoidingView>

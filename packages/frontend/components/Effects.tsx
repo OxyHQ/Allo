@@ -1,11 +1,12 @@
 import { useRef, useEffect, useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { readEffects, writeEffects } from '@/lib/chat/preferences';
+import { useMailbox } from './Mailbox';
 import { useAudioPlayer } from 'expo-audio';
 import { useChats } from './Session';
 
 const subscribers = new Set<() => void>();
-const key = 'bloom.kv:allo.media:sounds';
+
 let enabled = true;
 let loaded = false;
 function subscribe(change: () => void) {
@@ -20,13 +21,11 @@ export function useSounds() {
   useEffect(() => {
     if (loaded) return;
     loaded = true;
-    const read =
-      Platform.OS === 'web'
-        ? Promise.resolve(localStorage.getItem(key))
-        : AsyncStorage.getItem(key);
-    void read
-      .then((value) => notify(value !== 'off'))
-      .catch(() => console.warn('Allo could not read sound settings'));
+    try {
+      notify(readEffects() !== 'off');
+    } catch {
+      console.warn('Allo could not read sound settings');
+    }
   }, []);
   return useSyncExternalStore(
     subscribe,
@@ -36,14 +35,17 @@ export function useSounds() {
 }
 export async function setSounds(on: boolean) {
   const value = on ? 'on' : 'off';
-  if (Platform.OS === 'web') localStorage.setItem(key, value);
-  else await AsyncStorage.setItem(key, value);
+  writeEffects(value);
   notify(on);
 }
 
 export function Effects() {
   const { chat, state } = useChats();
   const on = useSounds();
+  const { folders, reset } = useMailbox();
+  useEffect(() => {
+    if (state.phase === 'revoked') reset();
+  }, [state.phase, reset]);
   const incoming = useAudioPlayer(
     Platform.OS === 'web'
       ? require('../assets/bloom-receive.mp3')
@@ -65,6 +67,7 @@ export function Effects() {
       !on ||
       !message ||
       message.pending ||
+      folders.quiet[message.conversationId] ||
       before.has(message.id) ||
       AppState.currentState !== 'active'
     )
@@ -79,6 +82,6 @@ export function Effects() {
       .seekTo(0)
       .then(() => cue.play())
       .catch(() => console.warn('Allo could not play the cue'));
-  }, [state, chat, on, incoming, outgoing]);
+  }, [state, chat, on, incoming, outgoing, folders.quiet]);
   return null;
 }

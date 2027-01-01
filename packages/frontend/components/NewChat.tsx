@@ -10,7 +10,7 @@ import { TextField, TextFieldInput } from '@oxy.so/bloom/text-field';
 import { Button } from '@oxy.so/bloom/button';
 import { EmptyState } from '@oxy.so/bloom/empty-state';
 import { RiGroupLine } from '@oxy.so/bloom/icons/RiGroupLine';
-import { chatPath, draft } from '@/lib/links';
+import { chatPath } from '@/lib/links';
 import { usePeople, useSearchPeople } from '@/lib/people/usePeople';
 import type { SearchedUser } from '@/lib/people/directorySearch';
 import { useTask } from '@/lib/requests';
@@ -71,6 +71,7 @@ export function NewChat({ share, initial = '', to = none, add }: Props) {
   }
   function submit() {
     if (!chat || !picked.length || !loaded) return;
+    if (share && text.trim().length > 65536) return setError('allo.send.tooLong');
     void run(
       async () => {
         const ids = picked.map((row) => row.id);
@@ -82,7 +83,7 @@ export function NewChat({ share, initial = '', to = none, add }: Props) {
         }
         let id = '';
         for (const peer of ids) {
-          id = await chat.send(draft(text), peer);
+          id = await chat.send(text.trim(), peer);
           // A later recipient may decline. Retrying must never duplicate a delivery.
           remove(peer);
         }

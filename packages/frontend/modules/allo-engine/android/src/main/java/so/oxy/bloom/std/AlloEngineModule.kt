@@ -46,6 +46,22 @@ class AlloEngineModule : Module() {
       metadata.set("allo.chat", key(account, suffix), value)
     }
 
+    // Preferences use their own existing namespaces and hold only device-local
+    // settings. Do not expose a generic namespace or database accessor to JS.
+    Function("readFolders") { account: String ->
+      require(accountPattern.matches(account))
+      metadata.get("allo.inbox.folders", account)
+    }
+    Function("writeFolders") { account: String, value: String? ->
+      require(accountPattern.matches(account))
+      metadata.set("allo.inbox.folders", account, value)
+    }
+    Function("readEffects") { metadata.get("allo.media", "sounds") }
+    Function("writeEffects") { value: String ->
+      require(value == "on" || value == "off")
+      metadata.set("allo.media", "sounds", value)
+    }
+
     AsyncFunction("dispatch") Coroutine { session: String, account: String, raw: String ->
       withContext(Dispatchers.Default) {
         access.withLock {

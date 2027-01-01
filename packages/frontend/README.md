@@ -73,3 +73,19 @@ The web deploy requires a green main commit and the existing `BLOOM_WEB_DEPLOY`
 switch. Android CI checks compilation. Manual dispatch builds a development
 APK only. Verify the upgrade with test data on an authorized device before
 any store rollout.
+
+## Media and chat organization
+
+Use the attachment preview control to open a photo, video or audio message in
+place. The player receives the opened local file only after the existing Rust
+client authenticates it. Web previews use short-lived blob URLs. Android uses
+a private temporary file removed on close or backgrounding. The next app start
+cleans up interrupted previews. Unsupported formats retain an explicit save
+action. Voice messages use microphone access on demand. Stop to preview the
+recording, then send or discard.
+
+The account's local `allo.inbox.folders` record keeps archived and pinned chat
+IDs, pinned event IDs, icon indices and sound preferences in the existing format.
+Per-chat mute controls app sounds. Channel push remains a separate setting.
+Message text, search queries and unsent drafts stay out of that record. Drafts
+are held in memory for the current session.

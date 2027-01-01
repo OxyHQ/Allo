@@ -96,7 +96,8 @@
       "sendSeparately": "Enviar por separado",
       "notSent": "No se pudo enviar. Inténtalo de nuevo.",
       "someoneMissing": "No se encontró a algunas de las personas del enlace. Elígelas aquí.",
-      "notAccepted": "No acepta chats tuyos."
+      "notAccepted": "No acepta chats tuyos.",
+      "tooLong": "Acorta el mensaje a 65.536 caracteres o menos."
     },
     "profile": {
       "audio": "Audio",
@@ -209,7 +210,8 @@
       "replyHeading": "Respuesta",
       "chatInfo": "Información del chat",
       "conversations": "Conversaciones",
-      "openPhoto": "Abrir la imagen"
+      "openPhoto": "Abrir la imagen",
+      "groups": "Grupos"
     },
     "channels": {
       "search": "Buscar canales",
@@ -358,7 +360,9 @@
       "files": "Archivos",
       "limit": "Puedes adjuntar hasta 10 archivos a la vez.",
       "photos": "Fotos y vídeos",
-      "remove": "Quitar {name}"
+      "remove": "Quitar {name}",
+      "close": "Cerrar vista previa",
+      "preview": "Vista previa de {name}"
     },
     "requests": {
       "title": "Solicitudes",

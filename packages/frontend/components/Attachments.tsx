@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { AppState, View } from 'react-native';
+import { RiDownloadLine } from '@oxy.so/bloom/icons/RiDownloadLine';
+import { RiCloseLine } from '@oxy.so/bloom/icons/RiCloseLine';
+import { RiPlayFill } from '@oxy.so/bloom/icons/RiPlayFill';
+import { RiImageLine } from '@oxy.so/bloom/icons/RiImageLine';
+import { createPreview } from '@/lib/files/preview';
+import { medium, type Preview } from '@/lib/files/media';
+import { PreviewContent } from './Media';
 import { useTranslation } from 'react-i18next';
 import { getDocumentAsync, type DocumentPickerAsset } from 'expo-document-picker';
 import { randomUUID } from 'expo-crypto';
@@ -17,25 +24,87 @@ import { Notice } from './State';
 export function AttachmentLink({ file, chat }: { file: Attachment; chat: AlloChat }) {
   const { t } = useTranslation();
   const { busy, error, run } = useTask();
-  function open() {
+  const [preview, show] = useState<Preview>();
+  const held = useRef<Preview>(undefined);
+  const ticket = useRef(0);
+  const format = medium(file.mime);
+  const name = file.name || t('allo.attachment.file');
+  function close() {
+    ticket.current++;
+    held.current?.dispose();
+    held.current = undefined;
+    show(undefined);
+  }
+  useEffect(() => {
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') close();
+    });
+    return () => {
+      listener.remove();
+      ticket.current++;
+      held.current?.dispose();
+      held.current = undefined;
+    };
+  }, [chat, file.id]);
+  function open(save: boolean) {
     void run(async () => {
+      const attempt = ++ticket.current;
       const encrypted = await downloadEncrypted(chat.accountId, file);
+      if (attempt !== ticket.current) return;
       const bytes = await chat.openFile(file, encrypted);
-      assertCurrent(chat.accountId);
-      await saveLocal(bytes, file.name);
+      try {
+        if (attempt !== ticket.current) return;
+        assertCurrent(chat.accountId);
+        if (save || !format) return await saveLocal(bytes, name);
+        const next = await createPreview(format, bytes);
+        try {
+          if (attempt !== ticket.current) return;
+          assertCurrent(chat.accountId);
+          held.current = next;
+          show(next);
+        } finally {
+          if (held.current !== next) next.dispose();
+        }
+      } finally {
+        bytes.fill(0);
+      }
     }, 'allo.attachment.notOpened');
   }
   return (
-    <View>
-      <Button
-        appearance="subtle"
-        icon={RiAttachmentLine}
-        disabled={busy}
-        accessibilityLabel={t('allo.attachment.saveFile')}
-        onPress={open}
-      >
-        {file.name || t('allo.attachment.file')}
-      </Button>
+    <View className="gap-1 items-center">
+      {preview && format ? <PreviewContent uri={preview.uri} format={format} name={name} /> : null}
+      <View className="flex-row items-center">
+        {preview ? (
+          <Button
+            appearance="plain"
+            icon={RiCloseLine}
+            accessibilityLabel={t('allo.attachment.close')}
+            onPress={close}
+          />
+        ) : (
+          <Button
+            appearance="subtle"
+            style={{ flexShrink: 1 }}
+            icon={!format ? RiAttachmentLine : format.kind === 'image' ? RiImageLine : RiPlayFill}
+            disabled={busy}
+            accessibilityLabel={t(format ? 'allo.attachment.preview' : 'allo.attachment.saveFile', {
+              name,
+            })}
+            onPress={() => open(false)}
+          >
+            {name}
+          </Button>
+        )}
+        {format ? (
+          <Button
+            appearance="plain"
+            icon={RiDownloadLine}
+            disabled={busy}
+            accessibilityLabel={t('allo.attachment.saveFile', { name })}
+            onPress={() => open(true)}
+          />
+        ) : null}
+      </View>
       <Notice message={error} />
     </View>
   );

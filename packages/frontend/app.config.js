@@ -53,6 +53,7 @@ module.exports = () => {
         'expo-notifications',
         'expo-image-picker',
         'expo-video',
+        ['expo-audio', { enableBackgroundPlayback: false, enableBackgroundRecording: false }],
         'expo-secure-store',
         ['expo-build-properties', { android: { minSdkVersion: 26 } }],
         'expo-web-browser',

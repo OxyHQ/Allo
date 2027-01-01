@@ -8,6 +8,11 @@ import { confirm } from '@oxy.so/bloom/surfaces';
 import type { Conversation } from '@/lib/chat/record';
 import { usePeople } from '@/lib/people/usePeople';
 import { useTask, accountRequest } from '@/lib/requests';
+import { router } from 'expo-router';
+import { Text } from '@oxy.so/bloom/typography';
+import { useMailbox } from './Mailbox';
+import { groupMarks } from '@/lib/chat/mailbox';
+import { chatPath, validId } from '@/lib/links';
 import { useChats } from './Session';
 import { home, Notice, Page } from './State';
 import { NewChat } from './NewChat';
@@ -22,7 +27,9 @@ export function ThreadDetails({
   close: () => void;
 }) {
   const { t } = useTranslation();
-  const { chat } = useChats();
+  const { chat, state } = useChats();
+  const { folders, update, failed } = useMailbox();
+  const [section, open] = useState<'media' | 'files' | 'links' | 'rooms'>();
   const [name, rename] = useState(row.name);
   const [adding, openAdd] = useState(false);
   const { busy, error, run } = useTask();
@@ -53,6 +60,7 @@ export function ThreadDetails({
       });
       if (accepted) {
         await chat.leave(row.id);
+        update({ type: 'remove', id: row.id });
         home();
       }
     }, 'allo.requests.failed');
@@ -71,6 +79,91 @@ export function ThreadDetails({
       />
     );
   const items: ListEntry[] = [];
+  if (!row.request) {
+    const history = state.messages
+      .filter((m) => m.conversationId === row.id && !m.pending && validId(m.id))
+      .reverse();
+    const sections = {
+      media: {
+        title: t('allo.attachment.photos'),
+        rows: history.filter((m) => m.attachment && m.attachment.kind !== 'file'),
+      },
+      files: {
+        title: t('allo.profile.files'),
+        rows: history.filter((m) => m.attachment?.kind === 'file'),
+      },
+      links: {
+        title: t('allo.profile.links'),
+        rows: history.filter((m) => /\bhttps?:\/\/\S+/i.test(m.text)),
+      },
+    };
+    const rooms = row.group
+      ? []
+      : state.conversations.filter(
+          (other) =>
+            other.group && !other.channelId && !other.request && other.members.includes(row.peer),
+        );
+    if (section) {
+      const entries: ListEntry[] =
+        section === 'rooms'
+          ? rooms.map((room) => ({
+              id: room.id,
+              title: room.name || t('allo.group.untitled'),
+              onPress: () => router.push(chatPath(room.id)),
+            }))
+          : sections[section].rows.map((message) => ({
+              id: message.id,
+              title: message.attachment?.name || message.text,
+              supporting: new Date(message.at).toLocaleDateString(),
+              onPress: () =>
+                router.push({
+                  pathname: '/c/[id]/[messageId]',
+                  params: { id: row.id, messageId: message.id },
+                }),
+            }));
+      return (
+        <Page
+          title={section === 'rooms' ? t('allo.inbox.sharedGroups') : sections[section].title}
+          onBack={() => open(undefined)}
+        >
+          <List items={entries} scrollable />
+        </Page>
+      );
+    }
+    const pin = folders.pinned.includes(row.id);
+    const archived = folders.archived.includes(row.id);
+    items.push(
+      {
+        id: 'pin',
+        title: t(pin ? 'allo.inbox.unpin' : 'allo.inbox.pin'),
+        onPress: () => update({ type: 'pin', id: row.id }),
+      },
+      {
+        id: 'mute',
+        title: t(folders.quiet[row.id] ? 'allo.profile.soundOn' : 'allo.profile.soundOff'),
+        onPress: () => update({ type: 'quiet', id: row.id }),
+      },
+      {
+        id: 'archive',
+        title: t(archived ? 'allo.inbox.unarchive' : 'allo.inbox.archive'),
+        onPress: () => {
+          if (update({ type: 'archive', id: row.id })) home();
+        },
+      },
+    );
+    for (const key of ['media', 'files', 'links'] as const) {
+      const { title, rows } = sections[key];
+      if (rows.length)
+        items.push({ id: key, title, supporting: String(rows.length), onPress: () => open(key) });
+    }
+    if (rooms.length)
+      items.push({
+        id: 'rooms',
+        title: t('allo.inbox.sharedGroups'),
+        supporting: String(rooms.length),
+        onPress: () => open('rooms'),
+      });
+  }
   if (row.group) {
     if (admin)
       items.push({
@@ -131,7 +224,10 @@ export function ThreadDetails({
           await accountRequest(chat.accountId, '/api/profile/blocks', 'POST', {
             blockedId: row.peer,
           });
-          if (row.request) await chat.leave(row.id);
+          if (row.request) {
+            await chat.leave(row.id);
+            update({ type: 'remove', id: row.id });
+          }
           home();
         }
       }),
@@ -156,7 +252,24 @@ export function ThreadDetails({
     });
   return (
     <Page title={title} onBack={close}>
-      <Notice message={error} />
+      <Notice message={error || (failed ? 'actions.failed' : '')} />
+      {row.group && !row.request ? (
+        <View className="items-center gap-1 px-4 py-2">
+          <Text variant="body-regular">{t('allo.inbox.onDeviceIcon')}</Text>
+          <View className="flex-row flex-wrap justify-center gap-1">
+            {groupMarks.map((mark, index) => (
+              <Button
+                key={mark}
+                accessibilityLabel={t('allo.inbox.useMark', { icon: mark })}
+                appearance={folders.marks[row.id] === index ? 'subtle' : 'plain'}
+                onPress={() => update({ type: 'mark', id: row.id, index })}
+              >
+                {mark}
+              </Button>
+            ))}
+          </View>
+        </View>
+      ) : null}
       {admin ? (
         <View className="gap-2 px-4 py-3">
           <TextField>
