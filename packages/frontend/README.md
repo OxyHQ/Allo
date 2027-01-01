@@ -24,27 +24,40 @@ to an installed release.
 ## Links from Mention and other apps
 
 Use [the typed helpers](lib/links.ts) as the contract. The
-[fixtures](__tests__/links.test.ts) check both URL forms. The server SDK is
-independent of this module. Allo owns sign-in and opens a draft. Only an
-explicit user action sends it.
+[fixtures](__tests__/links.test.ts) check both URL forms. For another app see
+[the migration guide](../../docs/bloom-migration.md). These helpers are local
+to the Expo client. Allo owns sign-in and opens a draft. Only an explicit user
+action sends it.
 
 | Action | Web | App |
 | --- | --- | --- |
+| Open the inbox | `https://allo.you/` | `allo://` |
 | Open a chat by Oxy account or existing conversation ID | `https://allo.you/c/ada_1` | `allo://c/ada_1` |
 | Open a chat with a draft | `https://allo.you/c/ada_1?text=Hi%20Ada` | `allo://c/ada_1?text=Hi%20Ada` |
 | Pick recipients | `https://allo.you/share?text=Hi%20there` | `allo://share?text=Hi%20there` |
 | Suggest recipients | `https://allo.you/share?text=Hi&to=ada_1,luz-2` | `allo://share?text=Hi&to=ada_1,luz-2` |
 | Open a message | `https://allo.you/c/thread_1/event_2` | `allo://c/thread_1/event_2` |
-| Open a public channel or post | `https://allo.you/ch/lago/post_1` | `allo://ch/lago/post_1` |
+| Open a public channel or post | `https://allo.you/ch/lago/test-post` | `allo://ch/lago/test-post` |
 
-`directLinks(id, text?)` and `shareLinks(text, ids?)` return `{ web, app }`.
-IDs match `[A-Za-z0-9_-]+`. The helpers trim IDs, discard invalid recipient
-suggestions, remove duplicates in order and keep the first 20. The direct helper
-returns `null` for an invalid ID. Text is trimmed, limited to 4096 Unicode code
-points and encoded with `encodeURIComponent`. Empty text omits `?text` on a
-direct link and yields `null` for a share link. Supply only user-approved
-share text. URLs may remain in browser history. Never include credentials,
-session data or device state. Omit the final post ID to open a channel.
+`inboxLinks` is a `{ web, app }` pair. The following functions return a pair
+or `null` when the destination is invalid.
+
+- `directLinks(id, text?)` opens an account or conversation. Empty text omits
+  `?text`.
+- `shareLinks(text, ids?)` requires a nonempty draft. It trims recipient IDs,
+  discards invalid suggestions, removes duplicates in order and keeps the
+  first 20.
+- `messageLinks(conversationId, eventId)` opens an existing message.
+- `channelLinks(handle, postId?)` opens a channel or one of its posts. It
+  trims the handle, removes a leading `@` and lowercases it. The resulting
+  handle must match `[a-z0-9_]{3,32}`. Public channel post IDs must be
+  8–64 characters long.
+
+IDs are trimmed and must match `[A-Za-z0-9_-]+`. Draft text is trimmed and
+limited to 4,096 Unicode code points. Unpaired UTF-16 surrogates become `U+FFFD`.
+Pass raw text. The helpers apply `encodeURIComponent` once.
+Supply only user-approved share text. URLs may remain in browser history.
+Never include credentials, session data or device state.
 
 ## Runtime and checks
 

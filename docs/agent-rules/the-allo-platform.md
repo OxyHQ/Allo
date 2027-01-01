@@ -10,13 +10,12 @@ The pieces, from the bottom up:
 - **`allo-engine`** (`packages/engine`, Rust, OpenMLS 0.9.2): everything that touches a key. Sans-I/O: it opens no
   socket, file or URL; the host feeds it requests and performs what it returns. One JSON request/reply function
   (`src/api.rs`) reached through three bindings: wasm for the web (`scripts/build-wasm.sh`), a JNI `.so` per ABI for
-  Android (`scripts/build-android.sh`), a C ABI static library for iOS (`scripts/build-ios.sh`). `MlsEngine`
-  (`packages/engine/bloom`) is its Bloom wrapper.
-- **`AlloChat`** (`packages/sdk/bloom/state/allo-chat/AlloChat.bloom`): one app installation as a device of one
-  account's chats. It drives the engine through `MlsEngine`, talks to `/v1` and the `/v1` socket, and keeps the device's
-  state.
-- **AlloSDK's screens** (`packages/sdk/bloom/components`): the chats, the conversation, the channels, the devices list,
-  the send sheet. Allo's app (`packages/frontend`) and Mention host the same ones.
+  Android (`scripts/build-android.sh`), a C ABI static library for iOS (`scripts/build-ios.sh`).
+- **`AlloChat`** (`packages/frontend/lib/chat/chat.ts`) drives the existing Rust client through
+  the Expo app's web worker or Android module. It owns chat requests, the device socket and local state.
+- **The Expo screens** (`packages/frontend/app` and `packages/frontend/components`) handle the inbox,
+  conversations, calls, channels, devices and recipient picker. Mention and other clients open
+  [Allo links](../bloom-migration.md). They do not embed a second device.
 - **The backend** (`packages/backend`): stores and relays ciphertext, keeps the device registry, and runs the Key
   Transparency directory (`allo-kt`, `packages/engine/kt`) as a child process.
 
@@ -28,11 +27,11 @@ the device's state (`exportSealed`/`restoreSealed`) and the attachment cipher (`
 engine operations. Bloom code, a host and the backend never implement any of them. Why: one audited library (OpenMLS,
 ADR 0003 §2.1) and one implementation for every app and platform; a second crypto path is a second thing to get wrong.
 
-**`AlloChat` is the only thing that drives the engine.** A host makes one `AlloChat` per signed-in account
-(`AlloApp.chat()` in `packages/frontend/state/allo-app/AlloApp.bloom`) and hands it an `AlloChatHost`: the account, the
-platform, a device name, the Oxy session and the app's proof as functions (`authorization`, `appAssertion`,
-`clientId`), `notify`, `tellRecipient` and the attachments host. Screens read the `AlloChat`; nothing else calls `/v1`
-for chats. Why: the SDK never holds an Oxy token, and Allo and Mention behave the same because they run the same code.
+**`AlloChat` is the only thing that drives the engine.** `packages/frontend/components/Session.tsx`
+creates one `AlloChat` for the active account and session, with a `ChatHost` and the account's installation.
+The callbacks for the Oxy session token and app assertion check that the account is still current.
+Stop the client on a session change. Screens use that client for chats. The originating app passes only
+the destination and any draft the reader chose, so credentials never travel with the link.
 
 **One installation is one device, registered by itself and active at once.** The first `start()` makes the keys and
 registers with `POST /v1/devices`: the Oxy session plus an Oxy app assertion (`X-Oxy-App-Assertion`, the page's origin)
@@ -41,14 +40,16 @@ on the web, or the app's public Oxy client id (`clientId`) on Android, read in O
 no approval, no PIN and no recovery phrase. A retry of the same registration is answered with the same device (200).
 Why: sign in with Oxy and chat at once (ADR 0003, B1).
 
-**A device's state survives, or it is replaced, never duplicated.** The engine's state, the verified device lists and
-the device's record of its chats are one envelope kept in Bloom's `SecretVault` (`allo.<accountId>`): the state sealed under
-a fresh data key, the data key sealed under the device's `IsolatedKey` (`<vault>.state`: the Keystore or Keychain on a phone,
-a non-extractable `CryptoKey` in IndexedDB on the web). No key's bytes are ever kept in the vault.
-One tab of a web origin writes it at a time (`withExclusiveLock`). A state that no longer opens is logged, and the next
-registration names the device it was (`replaces`), which the server revokes in the same transaction. Never let an
-installation register a second device beside its first, and never keep keys in `localStorage` or a cookie. Why: in
-December 2026 lost web state silently became new devices, leaving ghosts beside them (ADR 0003, 2026-12-14).
+**Preserve the existing device and history.** Reopen the account's sealed state and its local record
+using the existing vault (`allo.<accountId>`) and platform storage identifiers. Keep the device state
+sealed under a fresh data key and that key wrapped by the device's isolated key. Never put key bytes in
+the vault. The web worker uses IndexedDB. The web host holds an exclusive per-account lock for writes.
+Android uses the existing Keystore and database. Keep all keys out of `localStorage` and cookies.
+Never duplicate an installation or silently register a replacement
+when the state cannot be opened. A known device with missing sealed history reports `state_missing`
+and becomes unavailable. Keep its identifier intact. See
+[the device restoration tests](../../packages/frontend/integration/chat.realdb.test.ts) and ADR 0003's decision
+of 2026-12-14 on lost web state and duplicate devices.
 
 **The Key Transparency log is the root of trust.** Every registration and revocation is appended to
 `device_directory_updates` in the transaction that makes it; `allo-kt` (Meta's `akd`) publishes the queued changes as
@@ -83,19 +84,19 @@ event alone. Until that Remove lands, the revoked device still holds the current
 events from the server.
 
 **Nothing about devices is said in the chats.** A person's devices are a list in Settings → Devices
-(`AlloDevicesList`, over `GET /v1/devices`; in Mention, Settings → Privacy → Chat), this one marked and each other one
+(`Devices` in `components/Preferences.tsx`, over `GET /v1/devices`), this one marked and each other one
 with Remove. There is no notice in the inbox or a conversation when a device of theirs or a contact's is added. Why:
 the owner's call of 2026-12-14, after repeated device notices made the chats unusable.
 
-**Signing out keeps the device; Remove ends it.** `AlloApp.signOut()` takes the device's push token back
+**Signing out keeps the device.** The Expo settings screen asks a ready device to unregister its push token
 (`DELETE /v1/devices/me/push`) while the session can still sign the request, then ends the Oxy session. The sealed state
 stays, so signing in again on the same installation reopens the same device. Removing a device (or the device removing
 itself) wipes its vault. Why: one installation is one device, for good.
 
 **A chat's push carries no content.** The delivery worker sends "New message" with `{ conversationId, eventId }` and
 nothing else. A standard channel's post is public, so its push carries the channel's name and the post's opening words
-(`services/channels/channelPush.ts`); a private channel's posts are MLS messages like a chat's. Only a device that takes the person's notifications (`notify`; an app
-beside an installed Allo does not) gives a token (`PUT /v1/devices/me/push`, signed by the device). Previews are not
+(`services/channels/channelPush.ts`). A private channel's posts are MLS messages like a chat's. Only an Allo device with
+notifications enabled gives a token (`PUT /v1/devices/me/push`, signed by the device). Previews are not
 built (ADR 0003 §8.4).
 
 **A message to someone with no device waits on the sender's device.** `AlloChat.send` to an account the log lists no
@@ -110,14 +111,13 @@ file of the sender's (at most 100 MiB). The key, a small JPEG thumbnail and a Bl
 message.
 
 **Channels are two different things** (ADR 0004). A standard channel is public and not end to end: the server stores
-its posts and allo.you serves them. A private channel is an MLS group (`AlloChat.createChannel`, `joinChannel`) whose
+its posts and allo.you serves them. A private channel is an MLS group (`AlloChat.newPrivateChannel`, `privateChannel`) whose
 admins publish and whose followers can only react; the engine refuses a follower's post.
 
-**Do not build UI for what is not built.** The optional backup (ADR 0003 §4.3), secret chats (§6), the calls and
-status clients, push previews and the iOS app are planned, not built. Group chats are built in `AlloChat` (#496) but no
-screen draws one yet ([`sdk.md`](../platform/sdk.md#what-is-not-built-yet)). A screen for any of them
-waits for the code under it. Why: a page that promises something the device does not do misleads the person who trusts
-it.
+**Do not build UI for what is not built.** The Expo client supports group conversations and foreground
+calls. The optional backup (ADR 0003 §4.3), secret chats (§6), status client, push previews and iOS app
+remain unavailable. Only expose features the device supports. See the
+[integration limits](../platform/sdk.md#what-is-not-built-yet).
 
 **What the retired app left on the backend is gone.** The legacy TypeScript stack (`@allo/core` on `ts-mls`,
 `@allo/react`) and its enrollment routes (`/v1/instances`) went in #475; the blob store (`/v1/blobs`, `blobs`,
@@ -130,9 +130,9 @@ switch. The backend's integration suites drive it with the real engine (`package
 `AlloChat`'s flows), never with a second client.
 
 **A web device is only as safe as its page.** On the web the state's `IsolatedKey` and the vault's wrapping key are
-non-extractable `CryptoKey`s, so a script cannot export them, and the engine runs in a worker of its own (`AlloEngineWeb`,
-Bloom's `@worker extern module`) that makes the data key, seals and opens the state there: never pass a storage key from the
+non-extractable `CryptoKey`s, so a script cannot export them, and the engine runs in a worker of its own
+(`packages/frontend/worker/device-state.ts`) that makes the data key, seals and opens the state there: never pass a storage key from the
 page (the worker refuses it), and never keep a key's bytes in the vault again. But a script
 running in the origin can still use the keys while it runs and read what the page shows. Every page of an origin that runs the engine needs a strict Content Security Policy (`script-src` with
 `'wasm-unsafe-eval'` for the engine and no `'unsafe-inline'`, `'unsafe-eval'` or third-party script) and Trusted Types
-(ADR 0003 §5.3). Allo's `bloom.json` declares no such policy for allo.you yet.
+(ADR 0003 §5.3). The response headers are set in `deploy/web/worker.mjs` and covered by `packages/frontend/scripts/smoke-web.mjs`.
