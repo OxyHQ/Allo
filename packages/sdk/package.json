@@ -31,9 +31,9 @@
   },
   "devDependencies": {
     "typescript": "^5.9.3",
-    "@oxy.so/core": "7.94.0",
+    "@oxy.so/core": "7.95.3",
     "@oxy.so/contracts": "7.31.0",
-    "@oxy.so/protocol": "1.11.1"
+    "@oxy.so/protocol": "1.11.2"
   },
   "peerDependencies": {
     "@oxy.so/core": ">=7.0.0 <8"
