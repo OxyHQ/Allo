@@ -135,9 +135,10 @@ describe('allo.you document origin', () => {
   it('the home page carries the ecosystem footer as plain anchors: Mention and Built by Oxy, once each, no nofollow', async () => {
     const home = JSON.parse((await parts('/')).text);
     const anchors = [...String(home.body).matchAll(/<a\b[^>]*>[^<]*<\/a>/g)].map((m) => m[0]);
-    const footer = anchors.filter(
-      (a) => a.includes('https://mention.org/') || a.includes('https://oxy.so/'),
-    );
+    const footer = anchors.filter((anchor) => {
+      const href = /href="([^"]*)"/.exec(anchor)?.[1];
+      return href === 'https://mention.org/' || href === 'https://oxy.so/';
+    });
     expect(footer).toEqual([
       '<a href="https://mention.org/">Mention</a>',
       '<a href="https://oxy.so/">Built by Oxy</a>',
