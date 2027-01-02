@@ -69,6 +69,7 @@ module.exports = () => {
         ],
         'expo-web-browser',
         '@oxy.so/services/plugins/withOxySharedPermissions',
+        './plugins/withAndroidBackupPolicy',
       ],
       extra: {
         eas: { projectId: '47bac898-ae20-479b-ab0f-2d8ab2770c83' },
