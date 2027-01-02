@@ -7,7 +7,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
-import { View, useWindowDimensions } from 'react-native';
+import { AppState, Platform, View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@oxy.so/bloom/theme';
@@ -25,6 +25,7 @@ import {
 import type { AlloChat } from '@/lib/chat/chat';
 import { groupTitle } from '@/lib/chat/mailbox';
 import { CallRuntime } from '@/lib/calls/runtime';
+import { watchCallCamera } from '@/lib/calls/backgroundCamera';
 import type { CallView } from '@/lib/calls/service';
 import { createCallMedia, type WebRtcCallMedia } from '@/lib/calls/webrtc';
 import { mediaTime } from '@/lib/files/media';
@@ -35,7 +36,12 @@ import { CallAudio } from './CallAudio';
 import { CallVideo } from './CallVideo';
 import { CallStage } from './CallStage';
 
-type Client = { chat: AlloChat; runtime: CallRuntime; media: WebRtcCallMedia };
+type Client = {
+  chat: AlloChat;
+  runtime: CallRuntime;
+  media: WebRtcCallMedia;
+  camera: ReturnType<typeof watchCallCamera>;
+};
 type Actions = { active: boolean; start?: (id: string, mode: CallMode) => void };
 const Context = createContext<Actions>({ active: false });
 export const useCalls = () => useContext(Context);
@@ -49,13 +55,26 @@ export function Calls({ chat, children }: { chat: AlloChat | null; children: Rea
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
   const theme = useTheme();
+  const fail = useCallback(
+    (error?: unknown) =>
+      setError(
+        error instanceof Error && error.message === 'call_in_another_tab'
+          ? 'calls.otherTab'
+          : 'calls.failed',
+      ),
+    [],
+  );
   useEffect(() => {
     if (!chat) return;
     const media = createCallMedia();
     const runtime = new CallRuntime(chat, media);
-    setClient({ chat, runtime, media });
-    return () => runtime.stop();
-  }, [chat]);
+    const camera = watchCallCamera(runtime, Platform.OS === 'web' ? undefined : AppState, fail);
+    setClient({ chat, runtime, media, camera });
+    return () => {
+      camera.stop();
+      runtime.stop();
+    };
+  }, [chat, fail]);
   const current = client?.chat === chat ? client : undefined;
   const runtime = current?.runtime;
   const view = useSyncExternalStore(runtime?.subscribe ?? noop, runtime?.current ?? empty, empty);
@@ -71,22 +90,13 @@ export function Calls({ chat, children }: { chat: AlloChat | null; children: Rea
     const timer = setTimeout(() => setError(''), 5500);
     return () => clearTimeout(timer);
   }, [error]);
-  const fail = useCallback(
-    (error?: unknown) =>
-      setError(
-        error instanceof Error && error.message === 'call_in_another_tab'
-          ? 'calls.otherTab'
-          : 'calls.failed',
-      ),
-    [],
-  );
   const start =
-    runtime && !active && !starting
+    current && !active && !starting
       ? (id: string, mode: CallMode) => {
           setStarting(true);
           setError('');
-          void runtime
-            .start(id, mode)
+          const dial = () => current.runtime.start(id, mode);
+          void (mode === 'video' ? current.camera.begin(dial) : dial())
             .catch(fail)
             .finally(() => setStarting(false));
         }
@@ -123,7 +133,7 @@ function useDuration(view: CallView) {
 }
 
 function Stage({ client, view, fail }: { client: Client; view: CallView; fail: () => void }) {
-  const { runtime, media, chat } = client;
+  const { runtime, media, chat, camera } = client;
   const { t } = useTranslation();
   const [small, minimise] = useState(false);
   const [corner, move] = useState<CallPipCorner>('top-right');
@@ -153,9 +163,10 @@ function Stage({ client, view, fail }: { client: Client; view: CallView; fail: (
   const answer = useCallback(() => {
     const current = runtime.current();
     if (current?.id === view.id && !current.outgoing && current.phase === 'ringing') {
-      void runtime.answer().catch(fail);
+      const accept = () => runtime.answer();
+      void (current.mode === 'video' ? camera.begin(accept) : accept()).catch(fail);
     }
-  }, [runtime, view.id, fail]);
+  }, [runtime, view.id, camera, fail]);
   const end = useCallback(() => {
     const current = runtime.current();
     if (current?.id === view.id && (!incoming || current.phase === 'ringing'))
@@ -302,7 +313,7 @@ function Stage({ client, view, fail }: { client: Client; view: CallView; fail: (
               muted: view.muted,
               onMutedChange: toggle,
               videoOn: view.cameraOn,
-              onVideoChange: (on) => void runtime.service.setCameraEnabled(on).catch(fail),
+              onVideoChange: (on) => camera.change(view.id, on),
               controls: video ? ['mute', 'video', 'end'] : ['mute', 'end'],
               onEndCall: end,
               labels,
