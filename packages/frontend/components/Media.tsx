@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useEvent } from 'expo';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useVideoPlayer } from 'expo-video';
 import { Image } from 'expo-image';
+import { createPlaybackSession } from '@oxy.so/bloom/audio-player';
+import { useScreenVisible } from '@oxy.so/bloom/screen';
 import { VideoView } from '@oxy.so/bloom/video-view';
 import { Button } from '@oxy.so/bloom/button';
 import { RiPauseFill } from '@oxy.so/bloom/icons/RiPauseFill';
@@ -13,23 +15,66 @@ import { type Medium, mediaTime } from '@/lib/files/media';
 import { Notice } from './State';
 
 import { useCalls } from './calls/Calls';
-function usePause(player: { pause(): void }) {
+
+// Voice drafts, received audio and videos use the same playback owner. A play
+// gesture supersedes the other clip without resuming it after a call or blur.
+const playback = createPlaybackSession();
+
+function usePlayback(player: { pause(): void }, playing: boolean) {
   const { active } = useCalls();
+  const enabled = useScreenVisible() && !active;
+  const held = useRef<(() => void) | undefined>(undefined);
+  const release = useCallback(() => {
+    held.current?.();
+    held.current = undefined;
+  }, []);
+  const claim = useCallback(() => {
+    if (!enabled || AppState.currentState === 'background') {
+      player.pause();
+      return;
+    }
+    held.current ??= playback.claim(player, () => {
+      held.current = undefined;
+      player.pause();
+    });
+    const current = held.current;
+    return () => held.current === current;
+  }, [enabled, player]);
   useEffect(() => {
-    if (active) player.pause();
-  }, [active, player]);
+    if (playing && enabled) claim();
+    else {
+      release();
+      if (!enabled && playing) player.pause();
+    }
+  }, [enabled, player, playing, claim, release]);
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') player.pause();
+      if (state !== 'active') {
+        release();
+        player.pause();
+      }
     });
-    return () => listener.remove();
-  }, [player]);
+    return () => {
+      listener.remove();
+      release();
+    };
+  }, [player, release]);
+  return { enabled, claim, release };
 }
 
-export function InlineVideo({ uri, label }: { uri: string; label: string }) {
+export function InlineVideo({
+  uri,
+  label,
+  width = 238,
+}: {
+  uri: string;
+  label: string;
+  width?: number;
+}) {
   const player = useVideoPlayer({ uri, useCaching: false, contentType: 'progressive' });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
-  usePause(player);
+  const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: false });
+  usePlayback(player, isPlaying);
   if (status === 'error') return <Notice message="allo.attachment.notOpened" />;
   return (
     <VideoView
@@ -37,7 +82,7 @@ export function InlineVideo({ uri, label }: { uri: string; label: string }) {
       nativeControls
       accessibilityLabel={label}
       contentFit="contain"
-      style={{ width: 238, height: 184 }}
+      style={{ width, aspectRatio: 238 / 184 }}
     />
   );
 }
@@ -59,21 +104,28 @@ export function InlineAudio({ uri }: { uri: string }) {
   const status = useAudioPlayerStatus(player);
   const [failed, fail] = useState(false);
   const position = `${mediaTime(status.currentTime)} / ${mediaTime(status.duration)}`;
-  usePause(player);
+  const { enabled, claim, release } = usePlayback(player, status.playing);
   async function toggle() {
     if (status.playing) return player.pause();
+    const current = claim();
+    if (!current) return;
     if (status.didJustFinish || (status.duration > 0 && status.currentTime >= status.duration))
       await player.seekTo(0);
-    player.play();
+    if (current()) player.play();
   }
   if (failed || status.error) return <Notice message="allo.voice.unplayable" />;
   return (
     <Button
       appearance="subtle"
-      disabled={!status.isLoaded}
+      disabled={!enabled || !status.isLoaded}
       accessibilityLabel={t(status.playing ? 'allo.voice.pause' : 'allo.voice.play')}
       icon={status.playing ? RiPauseFill : RiPlayFill}
-      onPress={() => void toggle().catch(() => fail(true))}
+      onPress={() =>
+        void toggle().catch(() => {
+          release();
+          fail(true);
+        })
+      }
     >
       {position}
     </Button>
@@ -84,14 +136,17 @@ export function PreviewContent({
   uri,
   format,
   name,
+  maxWidth,
 }: {
   uri: string;
   format: Medium;
   name: string;
+  maxWidth?: number;
 }) {
+  const width = maxWidth ? Math.max(80, Math.min(238, maxWidth - 28)) : 238;
   const [failed, fail] = useState(false);
   if (failed) return <Notice message="allo.attachment.notOpened" />;
-  if (format.kind === 'video') return <InlineVideo uri={uri} label={name} />;
+  if (format.kind === 'video') return <InlineVideo uri={uri} label={name} width={width} />;
   if (format.kind === 'audio') return <InlineAudio uri={uri} />;
   return (
     <View className="overflow-hidden rounded-xl">
@@ -100,7 +155,7 @@ export function PreviewContent({
         accessibilityLabel={name}
         cachePolicy="none"
         contentFit="contain"
-        style={{ width: 238, height: 216 }}
+        style={{ width, aspectRatio: 238 / 216 }}
         onError={() => fail(true)}
       />
     </View>

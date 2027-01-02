@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import { AppState, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Platform, View } from 'react-native';
 import { RiDownloadLine } from '@oxy.so/bloom/icons/RiDownloadLine';
 import { RiCloseLine } from '@oxy.so/bloom/icons/RiCloseLine';
 import { RiPlayFill } from '@oxy.so/bloom/icons/RiPlayFill';
+import { AttachmentMenu, ComposerIconButton } from '@oxy.so/bloom/chat-composer';
+import { RiCameraLine } from '@oxy.so/bloom/icons/RiCameraLine';
+import { RiFileLine } from '@oxy.so/bloom/icons/RiFileLine';
 import { RiImageLine } from '@oxy.so/bloom/icons/RiImageLine';
 import { createPreview } from '@/lib/files/preview';
 import { medium, type Preview } from '@/lib/files/media';
@@ -10,6 +13,7 @@ import { PreviewContent } from './Media';
 import { useTranslation } from 'react-i18next';
 import { getDocumentAsync, type DocumentPickerAsset } from 'expo-document-picker';
 import { randomUUID } from 'expo-crypto';
+import { useScreenVisible } from '@oxy.so/bloom/screen';
 import { Button } from '@oxy.so/bloom/button';
 import { RiAttachmentLine } from '@oxy.so/bloom/icons/RiAttachmentLine';
 import { useTask } from '@/lib/requests';
@@ -20,22 +24,65 @@ import { assertCurrent, entitled, encoding, readQuality } from '@/lib/files/qual
 import type { AlloChat } from '@/lib/chat/chat';
 import type { Attachment } from '@/lib/chat/record';
 import { Notice } from './State';
+import { PhotoTile } from './ConversationPhotos';
+import { attachmentLimit, type ChatDraft, type PendingAttachment } from '@/lib/chat/drafts';
+import { isPhoto } from '@/lib/files/photos';
+import { previewable, safeName } from '@/lib/files/safe';
+import {
+  launchCameraAsync,
+  launchImageLibraryAsync,
+  requestCameraPermissionsAsync,
+} from 'expo-image-picker';
 
-export function AttachmentLink({ file, chat }: { file: Attachment; chat: AlloChat }) {
+type AttachmentProps = {
+  file: Attachment;
+  chat: AlloChat;
+  compact?: boolean;
+  album?: readonly Attachment[];
+  auto?: boolean;
+  maxWidth?: number;
+};
+export function AttachmentLink({ chat, file, compact, album, auto, maxWidth }: AttachmentProps) {
+  if (isPhoto(file))
+    return (
+      <PhotoTile
+        file={file}
+        compact={compact}
+        auto={auto}
+        album={album}
+        maxWidth={maxWidth ?? (compact ? 92 : undefined)}
+      />
+    );
+  return (
+    <DocumentLink
+      key={JSON.stringify([chat.accountId, file.id])}
+      file={file}
+      chat={chat}
+      maxWidth={maxWidth}
+    />
+  );
+}
+
+function DocumentLink({ file, chat, maxWidth }: AttachmentProps) {
   const { t } = useTranslation();
   const { busy, error, run } = useTask();
   const [preview, show] = useState<Preview>();
   const held = useRef<Preview>(undefined);
   const ticket = useRef(0);
+  const visible = useScreenVisible();
   const format = medium(file.mime);
   const name = file.name || t('allo.attachment.file');
-  function close() {
+  const close = useCallback(() => {
     ticket.current++;
     held.current?.dispose();
     held.current = undefined;
     show(undefined);
-  }
+  }, []);
   useEffect(() => {
+    if (!visible) {
+      close();
+      return;
+    }
     const listener = AppState.addEventListener('change', (state) => {
       if (state !== 'active') close();
     });
@@ -45,7 +92,7 @@ export function AttachmentLink({ file, chat }: { file: Attachment; chat: AlloCha
       held.current?.dispose();
       held.current = undefined;
     };
-  }, [chat, file.id]);
+  }, [visible, close]);
   function open(save: boolean) {
     void run(async () => {
       const attempt = ++ticket.current;
@@ -72,7 +119,9 @@ export function AttachmentLink({ file, chat }: { file: Attachment; chat: AlloCha
   }
   return (
     <View className="gap-1 items-center">
-      {preview && format ? <PreviewContent uri={preview.uri} format={format} name={name} /> : null}
+      {preview && format ? (
+        <PreviewContent uri={preview.uri} format={format} name={name} maxWidth={maxWidth} />
+      ) : null}
       <View className="flex-row items-center">
         {preview ? (
           <Button
@@ -110,64 +159,200 @@ export function AttachmentLink({ file, chat }: { file: Attachment; chat: AlloCha
   );
 }
 
-type Pick = { id: string; name: string; asset: DocumentPickerAsset };
-export function useAttachments(chat: AlloChat | null, target?: string) {
-  const [items, set] = useState<Pick[]>([]);
-  const held = useRef<Pick[]>([]);
-  const live = useRef(true);
+export async function saveAttachment(chat: AlloChat, file: Attachment, live: () => boolean) {
+  const encrypted = await downloadEncrypted(chat.accountId, file);
+  if (!live()) return;
+  const bytes = await chat.openFile(file, encrypted);
+  try {
+    if (!live()) return;
+    assertCurrent(chat.accountId);
+    await saveLocal(bytes, file.name);
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+function pickedFile(asset: DocumentPickerAsset): PendingAttachment {
+  const source =
+    previewable(asset.mimeType ?? '') && /^(?:file|blob|data):/.test(asset.uri)
+      ? asset.uri
+      : undefined;
+  return { id: randomUUID(), asset, name: asset.name, source };
+}
+
+async function choose(
+  kind: string,
+  remaining: number,
+  live: () => boolean,
+): Promise<DocumentPickerAsset[]> {
+  if (kind === 'files' || (kind === 'photos' && Platform.OS === 'web')) {
+    const result = await getDocumentAsync({
+      multiple: true,
+      type: kind === 'photos' ? ['image/*', 'video/*'] : '*/*',
+      copyToCacheDirectory: true,
+      base64: false,
+    });
+    return result.assets ?? [];
+  }
+  if (
+    kind === 'camera' &&
+    Platform.OS !== 'web' &&
+    !(await requestCameraPermissionsAsync()).granted
+  ) {
+    throw new Error('camera_unavailable');
+  }
+  if (!live()) return [];
+  const result =
+    kind === 'camera'
+      ? await launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
+      : await launchImageLibraryAsync({
+          mediaTypes: ['images', 'videos'],
+          allowsMultipleSelection: remaining > 1,
+          selectionLimit: remaining,
+          quality: 1,
+        });
+  return (result.assets ?? []).map((asset) => ({
+    uri: asset.uri,
+    name: asset.fileName || (asset.type === 'video' ? 'video.mp4' : 'photo.jpg'),
+    size: asset.fileSize,
+    mimeType: asset.mimeType ?? (asset.type === 'video' ? 'video/mp4' : 'image/jpeg'),
+    lastModified: asset.file?.lastModified ?? Date.now(),
+    file: asset.file,
+  }));
+}
+
+export function AddAttachment({
+  disabled,
+  pick,
+}: {
+  disabled: boolean;
+  pick: (kind: string) => void;
+}) {
+  const { t } = useTranslation();
+  const camera =
+    Platform.OS !== 'web' ||
+    (typeof HTMLInputElement !== 'undefined' && 'capture' in HTMLInputElement.prototype);
+  return (
+    <AttachmentMenu
+      label={t('allo.attachment.add')}
+      layout="list"
+      items={[
+        { id: 'photos', label: t('allo.attachment.photos'), icon: RiImageLine },
+        ...(camera
+          ? [{ id: 'camera', label: t('allo.attachment.camera'), icon: RiCameraLine }]
+          : []),
+        { id: 'files', label: t('allo.attachment.files'), icon: RiFileLine },
+      ]}
+      onSelect={pick}
+    >
+      <ComposerIconButton
+        icon={RiAttachmentLine}
+        disabled={disabled}
+        accessibilityLabel={t('allo.inbox.attach')}
+      />
+    </AttachmentMenu>
+  );
+}
+
+export function useAttachments(chat: AlloChat | null, draft: ChatDraft, target?: string) {
+  const scope = useRef<{ chat: AlloChat | null; draft: ChatDraft; target?: string }>(undefined);
   const { busy, error, run, setError } = useTask();
   useEffect(() => {
-    live.current = true;
+    scope.current = { chat, draft, target };
     return () => {
-      live.current = false;
-      for (const item of held.current) releaseLocal(item.asset.uri);
+      scope.current = undefined;
     };
-  }, []);
-  function update(next: Pick[]) {
-    held.current = next;
-    set(next);
+  }, [chat, draft, target]);
+  function isCurrent() {
+    const held = scope.current;
+    return () =>
+      Boolean(
+        held &&
+          held === scope.current &&
+          held.chat === chat &&
+          held.draft === draft &&
+          held.target === target,
+      );
   }
-  function pick() {
+
+  function pick(kind: string) {
+    const live = isCurrent();
+    const remaining = attachmentLimit - draft.snapshot().items.length;
+    if (!chat || !target || !remaining || busy || draft.snapshot().sending) return;
     void run(async () => {
-      const result = await getDocumentAsync({
-        multiple: true,
-        copyToCacheDirectory: true,
-        base64: false,
-      });
-      if (result.canceled) return;
-      if (!live.current || items.length + result.assets.length > 10) {
-        for (const asset of result.assets) releaseLocal(asset.uri);
-        setError('allo.attachment.limit');
+      assertCurrent(chat.accountId);
+      const selected = await choose(kind, remaining, live);
+      if (!live()) {
+        for (const asset of selected) releaseLocal(asset.uri);
         return;
       }
-      update([
-        ...items,
-        ...result.assets.map((asset) => ({ id: randomUUID(), asset, name: asset.name })),
-      ]);
+      try {
+        assertCurrent(chat.accountId);
+      } catch (error) {
+        for (const asset of selected) releaseLocal(asset.uri);
+        throw error;
+      }
+      if (!draft.add(selected.map(pickedFile))) setError('allo.attachment.limit');
     }, 'allo.attachment.notOpened');
   }
-  function remove(id: string) {
-    const removed = held.current.find((item) => item.id === id);
-    if (removed) releaseLocal(removed.asset.uri);
-    update(held.current.filter((item) => item.id !== id));
+
+  function reattach(file: Attachment) {
+    const live = isCurrent();
+    if (!chat || !target || !isPhoto(file) || busy || draft.snapshot().sending) return;
+    void run(async () => {
+      const format = medium(file.mime);
+      if (format?.kind !== 'image') return;
+      const encrypted = await downloadEncrypted(chat.accountId, file);
+      if (!live()) return;
+      const bytes = await chat.openFile(file, encrypted);
+      try {
+        if (!live()) return;
+        const copy = await createPreview(format, bytes);
+        let handedOff = false;
+        try {
+          if (!live()) return;
+          assertCurrent(chat.accountId);
+          const item = pickedFile({
+            uri: copy.uri,
+            name: safeName(file.name),
+            size: bytes.length,
+            mimeType: format.mime,
+            lastModified: Date.now(),
+          });
+          handedOff = true;
+          if (!draft.add([item])) setError('allo.attachment.limit');
+        } finally {
+          if (!handedOff) copy.dispose();
+        }
+      } finally {
+        bytes.fill(0);
+      }
+    }, 'allo.attachment.notOpened');
   }
-  async function send(caption: string) {
-    if (!chat || !target) throw new Error('missing_device');
-    const account = chat.accountId;
-    const quality = await readQuality(account).catch(() => 'hd' as const);
-    const plus = quality === 'original' && (await entitled(account).catch(() => false));
-    let first = true;
-    for (const item of items) {
-      if (!live.current) throw new Error('chat_closed');
+
+  function upload() {
+    const live = isCurrent();
+    let settings: Promise<ReturnType<typeof encoding>> | undefined;
+    return async (item: PendingAttachment, caption: string) => {
+      if (!chat || !target || !live()) throw new Error('chat_closed');
+      const account = chat.accountId;
+      settings ??= readQuality(account)
+        .catch(() => 'hd' as const)
+        .then(async (quality) =>
+          encoding(quality, quality === 'original' && (await entitled(account).catch(() => false))),
+        );
+      const level = await settings;
       assertCurrent(account);
-      const file = await prepare(item.asset, encoding(quality, plus));
-      assertCurrent(account);
-      await chat.attachment(target, file, first ? caption : '', (bytes) =>
-        sendEncrypted(account, bytes),
-      );
-      first = false;
-      remove(item.id);
-    }
+      if (!live()) throw new Error('chat_closed');
+      const file = await prepare(item.asset, level);
+      try {
+        assertCurrent(account);
+        if (!live()) throw new Error('chat_closed');
+        await chat.attachment(target, file, caption, (bytes) => sendEncrypted(account, bytes));
+      } finally {
+        file.bytes.fill(0);
+      }
+    };
   }
-  return { items, pick, remove, send, busy, error };
+  return { pick, upload, reattach, busy, error, clearError: () => setError('') };
 }

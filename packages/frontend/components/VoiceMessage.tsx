@@ -9,6 +9,7 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import { VoiceRecorder } from '@oxy.so/bloom/chat-composer';
+import { useScreenVisible } from '@oxy.so/bloom/screen';
 import { Button } from '@oxy.so/bloom/button';
 import type { AlloChat } from '@/lib/chat/chat';
 import { readLocal, releaseLocal } from '@/lib/files/transfer';
@@ -17,12 +18,20 @@ import { assertCurrent } from '@/lib/files/quality';
 import { medium, matchesMedia } from '@/lib/files/media';
 import { useTask } from '@/lib/requests';
 import { InlineAudio } from './Media';
+import { replyText } from '@/lib/chat/timeline';
+import type { ChatDraft } from '@/lib/chat/drafts';
 import { Notice } from './State';
 
 const restorePlayback = () => setAudioModeAsync({ allowsRecording: false }).catch(() => {});
-export function useVoiceMessage(chat: AlloChat | null, target?: string, interrupted = false) {
+export function useVoiceMessage(
+  chat: AlloChat | null,
+  target?: string,
+  interrupted = false,
+  draft?: ChatDraft,
+) {
   const { t } = useTranslation();
   const { busy, run, error, setError } = useTask();
+  const visible = useScreenVisible();
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const progress = useAudioRecorderState(recorder, 250);
   const generation = useRef(0);
@@ -40,6 +49,11 @@ export function useVoiceMessage(chat: AlloChat | null, target?: string, interrup
     record(false);
   }
   useEffect(() => {
+    if (!chat || !target || !visible) {
+      preview(undefined);
+      record(false);
+      return;
+    }
     function release() {
       generation.current++;
       if (held.current) releaseLocal(held.current);
@@ -65,9 +79,9 @@ export function useVoiceMessage(chat: AlloChat | null, target?: string, interrup
       listener.remove();
       release();
     };
-  }, [recorder, target, chat]);
+  }, [recorder, target, chat, visible]);
   function start() {
-    if (!chat || !target || interrupted || busy || uri || recording) return;
+    if (!chat || !target || !visible || interrupted || busy || uri || recording) return;
     const ticket = ++generation.current;
     void run(async () => {
       assertCurrent(chat.accountId);
@@ -132,12 +146,14 @@ export function useVoiceMessage(chat: AlloChat | null, target?: string, interrup
         if (!format || !matchesMedia(format, bytes)) throw new Error('unsupported_recording');
         if (ticket !== generation.current) return;
         assertCurrent(chat.accountId);
+        const quote = draft?.snapshot().quote ?? '';
         await chat.attachment(
           target,
           { bytes, mime: format.mime, name: `voice.${format.extension}`, duration },
-          '',
+          replyText('', quote),
           (encrypted) => sendEncrypted(chat.accountId, encrypted),
         );
+        if (quote && draft?.snapshot().quote === quote) draft.edit({ quote: '' });
         discard();
       } finally {
         bytes.fill(0);
