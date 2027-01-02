@@ -17,7 +17,7 @@ import { Text } from '@oxy.so/bloom/typography';
 import { useTheme } from '@oxy.so/bloom/theme';
 import { callHistory, supportsCall, type CallEntry } from '@/lib/calls/history';
 import { callLabel } from '@/lib/calls/log';
-import { folded, groupTitle } from '@/lib/chat/mailbox';
+import { folded, groupTitle, mailboxAccounts } from '@/lib/chat/mailbox';
 import { directRoom, otherMembers } from '@/lib/chat/profile';
 import type { Conversation } from '@/lib/chat/record';
 import { chatPath } from '@/lib/links';
@@ -57,7 +57,8 @@ export function CallHistory() {
     () => callHistory(rooms, state.messages, account),
     [rooms, state.messages, account],
   );
-  const people = usePeople(rooms.flatMap((row) => (row.group ? row.members : [row.peer])));
+  const accounts = useMemo(() => mailboxAccounts(rooms), [rooms]);
+  const people = usePeople(accounts);
   const name = (room: Conversation) =>
     room.group
       ? groupTitle(room, account, people.name, t('allo.group.untitled'))

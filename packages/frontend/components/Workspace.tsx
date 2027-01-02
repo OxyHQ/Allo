@@ -16,7 +16,7 @@ import { EmptyState } from '@oxy.so/bloom/empty-state';
 import { usePeople } from '@/lib/people/usePeople';
 import { conversationTarget, validId } from '@/lib/links';
 import type { Conversation } from '@/lib/chat/record';
-import { previewRoom, groupTitle } from '@/lib/chat/mailbox';
+import { mailboxAccounts, previewRoom, groupTitle } from '@/lib/chat/mailbox';
 import { useMailbox } from './Mailbox';
 import { useChats } from './Session';
 import { Inbox } from './Inbox';
@@ -54,10 +54,8 @@ function WorkspaceContent({ id, focus, initial, width }: Props & { width: number
     () => state.conversations.filter((row) => !row.channelId),
     [state.conversations],
   );
-  const people = usePeople([
-    ...conversations.flatMap((c) => (c.group ? c.members : [c.peer])),
-    id ?? '',
-  ]);
+  const accounts = useMemo(() => mailboxAccounts(conversations, id), [conversations, id]);
+  const people = usePeople(accounts);
   const selected = id
     ? (conversations.find((row) => row.id === id) ??
       conversations.find((row) => !row.group && row.peer === id))
@@ -120,6 +118,7 @@ function WorkspaceContent({ id, focus, initial, width }: Props & { width: number
 
   const inspector = inspected && {
     row: inspected,
+    people,
     title: title(inspected),
     initialMember: info?.member,
     close: () => inspect(undefined),

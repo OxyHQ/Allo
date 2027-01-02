@@ -23,7 +23,7 @@ import {
 import type { Conversation } from '@/lib/chat/record';
 import { groupTitle as groupName } from '@/lib/chat/mailbox';
 import { conversationTarget } from '@/lib/links';
-import { usePeople } from '@/lib/people/usePeople';
+import type { usePeople } from '@/lib/people/usePeople';
 import { useTask } from '@/lib/requests';
 import { useMailbox } from './Mailbox';
 import { useChats } from './Session';
@@ -36,6 +36,7 @@ import { useChatBack } from './useChatBack';
 
 interface Props {
   row: Conversation;
+  people: ReturnType<typeof usePeople>;
   title: string;
   initialMember?: string;
   onMessage?: (id: string) => void;
@@ -56,6 +57,7 @@ export function ThreadDetails(props: Props) {
 
 function Inspector({
   row,
+  people,
   title,
   initialMember,
   close,
@@ -96,11 +98,6 @@ function Inspector({
   const request = !!room?.request;
   const groups = !group && !request ? groupsInCommon(state.conversations, peer) : [];
   const members = group && room && !request ? otherMembers(room, account) : [];
-  const people = usePeople([
-    ...trail.filter((item) => item.kind === 'person').map((item) => item.id),
-    ...(group && room && !request ? room.members : []),
-    ...groups.flatMap((item) => otherMembers(item, account).slice(0, 4)),
-  ]);
   const groupTitle = (entry?: Conversation) =>
     entry
       ? groupName(entry, account, people.name, t('allo.group.untitled'))
