@@ -196,6 +196,7 @@ export const ChatTurn = memo(function ChatTurn({
                   <View pointerEvents={selecting ? 'none' : 'auto'} aria-hidden={selecting}>
                     <AttachmentLink
                       file={file}
+                      outgoing={mine}
                       chat={chat}
                       album={album}
                       auto={replies && !message.pending ? visible : undefined}

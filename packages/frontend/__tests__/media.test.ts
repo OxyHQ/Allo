@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { matchesMedia, mediaTime, medium, publicVideo } from '../lib/files/media';
+import { fileDetails, matchesMedia, mediaTime, medium, publicVideo } from '../lib/files/media';
 import { createPreview } from '../lib/files/preview.web';
 import { randomBytes } from '../lib/chat/random';
 
@@ -53,4 +53,19 @@ it('builds a disposable local preview and releases its URL', async () => {
 it('uses the host random API for app identifiers', () => {
   expect(randomBytes(12)).toHaveLength(12);
   expect(randomBytes(32)).toHaveLength(32);
+});
+
+it('uses the plain file size, actual video duration and bounded frame dimensions', () => {
+  const movie = { plain: 317, size: 333, duration: 59.8, width: 720, height: 1280 };
+  expect(fileDetails(movie, true)).toEqual({ sizeBytes: 317, clock: '1:00', aspectRatio: 9 / 16 });
+  expect(fileDetails(movie, false).clock).toBeUndefined();
+  expect(fileDetails({ ...movie, width: 2 }, true).aspectRatio).toBe(0.5);
+  expect(fileDetails({ ...movie, height: 2 }, true).aspectRatio).toBe(2.4);
+  for (const value of [0, -3, Infinity, NaN]) {
+    expect(fileDetails({ plain: value, duration: value, width: value, height: 10 }, true)).toEqual({
+      sizeBytes: undefined,
+      clock: undefined,
+      aspectRatio: undefined,
+    });
+  }
 });

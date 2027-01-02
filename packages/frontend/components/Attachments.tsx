@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, View } from 'react-native';
 import { RiDownloadLine } from '@oxy.so/bloom/icons/RiDownloadLine';
 import { RiCloseLine } from '@oxy.so/bloom/icons/RiCloseLine';
-import { RiPlayFill } from '@oxy.so/bloom/icons/RiPlayFill';
+import { FileMessage } from '@oxy.so/bloom/message-media';
+import { formatBytes } from '@oxy.so/bloom/locale';
 import { AttachmentMenu, ComposerIconButton } from '@oxy.so/bloom/chat-composer';
 import { RiCameraLine } from '@oxy.so/bloom/icons/RiCameraLine';
 import { RiFileLine } from '@oxy.so/bloom/icons/RiFileLine';
 import { RiImageLine } from '@oxy.so/bloom/icons/RiImageLine';
 import { createPreview } from '@/lib/files/preview';
-import { medium, type Preview } from '@/lib/files/media';
+import { fileDetails, medium, type Preview } from '@/lib/files/media';
 import { PreviewContent } from './Media';
 import { useTranslation } from 'react-i18next';
 import { getDocumentAsync, type DocumentPickerAsset } from 'expo-document-picker';
@@ -37,12 +38,21 @@ import {
 type AttachmentProps = {
   file: Attachment;
   chat: AlloChat;
+  outgoing?: boolean;
   compact?: boolean;
   album?: readonly Attachment[];
   auto?: boolean;
   maxWidth?: number;
 };
-export function AttachmentLink({ chat, file, compact, album, auto, maxWidth }: AttachmentProps) {
+export function AttachmentLink({
+  chat,
+  file,
+  outgoing,
+  compact,
+  album,
+  auto,
+  maxWidth,
+}: AttachmentProps) {
   if (isPhoto(file))
     return (
       <PhotoTile
@@ -58,13 +68,14 @@ export function AttachmentLink({ chat, file, compact, album, auto, maxWidth }: A
       key={JSON.stringify([chat.accountId, file.id])}
       file={file}
       chat={chat}
+      outgoing={outgoing}
       maxWidth={maxWidth}
     />
   );
 }
 
-function DocumentLink({ file, chat, maxWidth }: AttachmentProps) {
-  const { t } = useTranslation();
+function DocumentLink({ file, chat, maxWidth, outgoing }: AttachmentProps) {
+  const { t, i18n } = useTranslation();
   const { busy, error, run } = useTask();
   const [preview, show] = useState<Preview>();
   const held = useRef<Preview>(undefined);
@@ -72,6 +83,13 @@ function DocumentLink({ file, chat, maxWidth }: AttachmentProps) {
   const visible = useScreenVisible();
   const format = medium(file.mime);
   const name = file.name || t('allo.attachment.file');
+  const { sizeBytes, clock, aspectRatio } = fileDetails(
+    file,
+    format?.kind === 'video' || format?.kind === 'audio',
+  );
+  const save = t('allo.attachment.saveFile', { name });
+  const label = format ? t('allo.attachment.preview', { name }) : save;
+  const size = sizeBytes ? formatBytes(sizeBytes, i18n.language) : undefined;
   const close = useCallback(() => {
     ticket.current++;
     held.current?.dispose();
@@ -118,42 +136,49 @@ function DocumentLink({ file, chat, maxWidth }: AttachmentProps) {
     }, 'allo.attachment.notOpened');
   }
   return (
-    <View className="gap-1 items-center">
+    <View className="gap-1">
       {preview && format ? (
-        <PreviewContent uri={preview.uri} format={format} name={name} maxWidth={maxWidth} />
-      ) : null}
-      <View className="flex-row items-center">
-        {preview ? (
-          <Button
-            appearance="plain"
-            icon={RiCloseLine}
-            accessibilityLabel={t('allo.attachment.close')}
-            onPress={close}
+        <View className="items-center">
+          <PreviewContent
+            uri={preview.uri}
+            format={format}
+            name={name}
+            maxWidth={maxWidth}
+            aspectRatio={aspectRatio}
           />
-        ) : (
-          <Button
-            appearance="subtle"
-            style={{ flexShrink: 1 }}
-            icon={!format ? RiAttachmentLine : format.kind === 'image' ? RiImageLine : RiPlayFill}
-            disabled={busy}
-            accessibilityLabel={t(format ? 'allo.attachment.preview' : 'allo.attachment.saveFile', {
-              name,
-            })}
-            onPress={() => open(false)}
-          >
-            {name}
-          </Button>
-        )}
-        {format ? (
-          <Button
-            appearance="plain"
-            icon={RiDownloadLine}
-            disabled={busy}
-            accessibilityLabel={t('allo.attachment.saveFile', { name })}
-            onPress={() => open(true)}
-          />
-        ) : null}
-      </View>
+          <View className="flex-row items-center">
+            <Button
+              appearance="plain"
+              icon={RiCloseLine}
+              accessibilityLabel={t('allo.attachment.close')}
+              onPress={close}
+            />
+            <Button
+              appearance="plain"
+              icon={RiDownloadLine}
+              disabled={busy}
+              accessibilityLabel={save}
+              onPress={() => open(true)}
+            />
+          </View>
+        </View>
+      ) : (
+        <FileMessage
+          name={name}
+          variant="compact"
+          width={maxWidth ? Math.max(80, maxWidth - 28) : undefined}
+          tone={outgoing ? 'outgoing' : 'incoming'}
+          mimeType={file.mime}
+          sizeLabel={size}
+          typeLabel={clock ? '' : undefined}
+          metaLabel={clock}
+          accessibilityLabel={[label, size, clock].filter(Boolean).join(' · ')}
+          onPress={busy ? undefined : () => open(false)}
+          onDownload={format && !busy ? () => open(true) : undefined}
+          downloadLabel={save}
+          transfer={busy ? 'downloading' : 'idle'}
+        />
+      )}
       <Notice message={error} />
     </View>
   );

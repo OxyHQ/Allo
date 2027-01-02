@@ -9,6 +9,7 @@ import {
 import { type TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { router } from 'expo-router';
+import { Text } from '@oxy.so/bloom/typography';
 import { ChatComposer, ComposerBanner } from '@oxy.so/bloom/chat-composer';
 import { attachmentLimit, type ChatDraft } from '@/lib/chat/drafts';
 import type { AlloChat } from '@/lib/chat/chat';
@@ -56,7 +57,7 @@ export function ThreadComposer({
   const { recent } = useMailbox();
   const { busy, run, error, setError } = useTask();
   const [emojis, show] = useState(false);
-  const { text, items, quote, sending } = useSyncExternalStore(
+  const { text, items, quote, sending, batchSize } = useSyncExternalStore(
     draft.subscribe,
     draft.snapshot,
     draft.snapshot,
@@ -118,6 +119,19 @@ export function ThreadComposer({
               onClose={editing ? undefined : cancelReply}
               closeLabel={t('allo.inbox.cancelReply')}
             />
+          ) : undefined
+        }
+        banner={
+          sending && batchSize && items.length > 0 ? (
+            <Text variant="caption-1-regular" numberOfLines={1} accessibilityLiveRegion="polite">
+              {[
+                t('allo.attachment.sending'),
+                batchSize > 1 ? `${batchSize - items.length + 1}/${batchSize}` : '',
+                items[0].name,
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            </Text>
           ) : undefined
         }
         recorder={voice.controls}

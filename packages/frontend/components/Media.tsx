@@ -66,10 +66,12 @@ export function InlineVideo({
   uri,
   label,
   width = 238,
+  aspectRatio = 238 / 184,
 }: {
   uri: string;
   label: string;
   width?: number;
+  aspectRatio?: number;
 }) {
   const player = useVideoPlayer({ uri, useCaching: false, contentType: 'progressive' });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
@@ -82,7 +84,7 @@ export function InlineVideo({
       nativeControls
       accessibilityLabel={label}
       contentFit="contain"
-      style={{ width, aspectRatio: 238 / 184 }}
+      style={{ width, aspectRatio }}
     />
   );
 }
@@ -136,17 +138,20 @@ export function PreviewContent({
   uri,
   format,
   name,
+  aspectRatio,
   maxWidth,
 }: {
   uri: string;
   format: Medium;
   name: string;
+  aspectRatio?: number;
   maxWidth?: number;
 }) {
   const width = maxWidth ? Math.max(80, Math.min(238, maxWidth - 28)) : 238;
   const [failed, fail] = useState(false);
   if (failed) return <Notice message="allo.attachment.notOpened" />;
-  if (format.kind === 'video') return <InlineVideo uri={uri} label={name} width={width} />;
+  if (format.kind === 'video')
+    return <InlineVideo uri={uri} label={name} width={width} aspectRatio={aspectRatio} />;
   if (format.kind === 'audio') return <InlineAudio uri={uri} />;
   return (
     <View className="overflow-hidden rounded-xl">

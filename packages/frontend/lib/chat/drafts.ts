@@ -13,6 +13,7 @@ export type Draft = {
   quote: string;
   items: readonly PendingAttachment[];
   sending: boolean;
+  batchSize?: number;
 };
 
 const empty: Draft = { text: '', quote: '', items: [], sending: false };
@@ -95,7 +96,7 @@ export class ChatDraft {
     const { text, quote, items, sending } = this.state;
     if (this.discarded || sending || (!text.trim() && !items.length)) return false;
     let caption = replyText(text, quote);
-    this.set({ sending: true });
+    this.set({ sending: true, batchSize: items.length });
     try {
       if (!items.length) await message(caption);
       for (const file of items) {
@@ -112,7 +113,7 @@ export class ChatDraft {
       this.set({ text: '', quote: '' });
       return true;
     } finally {
-      this.set({ sending: false });
+      this.set({ sending: false, batchSize: undefined });
     }
   }
 }

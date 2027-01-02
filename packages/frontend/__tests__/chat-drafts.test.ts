@@ -55,10 +55,14 @@ it('clears the caption after the first acknowledgement, and retries only remaini
   };
   await expect(
     draft.send(text, async (item, caption) => {
+      expect(draft.snapshot().sending).toBe(true);
+      expect(draft.snapshot().batchSize).toBe(2);
+      expect(draft.snapshot().items[0].id).toBe(item.id);
       if (item.id === 'two') throw new Error('offline');
       delivered.push([item.id, caption]);
     }),
   ).rejects.toThrow('offline');
+  expect(draft.snapshot().batchSize).toBeUndefined();
   expect(draft.snapshot()).toEqual({ text: '', quote: '', items: [asset('two')], sending: false });
   expect(released).toEqual(['blob:one']);
   expect(
