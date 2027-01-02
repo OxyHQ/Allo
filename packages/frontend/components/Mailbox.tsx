@@ -1,20 +1,20 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { readFoldersFor, writeFoldersFor, watchFolders } from '@/lib/chat/preferences';
 import { readFolders, editFolders, type FolderAction, type Folders } from '@/lib/chat/mailbox';
 
+import { Drafts } from '@/lib/chat/drafts';
+import { releaseLocal } from '@/lib/files/transfer';
+
 type Controls = {
   folders: Folders;
-  update: (action: FolderAction) => boolean;
+  update: (action: FolderAction | FolderAction[]) => boolean;
   reset: () => void;
-  drafts: Map<string, string>;
+  drafts: Drafts;
+  recent: string[];
+  folder: string;
+  setFolder: (folder: string) => void;
+  query: string;
+  search: (query: string) => void;
   failed: boolean;
 };
 const Context = createContext<Controls | null>(null);
@@ -24,7 +24,10 @@ export function useMailbox() {
   return value;
 }
 export function Mailbox({ account, children }: { account?: string; children: ReactNode }) {
-  const drafts = useRef(new Map<string, string>()).current;
+  const [drafts] = useState(() => new Drafts(releaseLocal));
+  const [recent] = useState<string[]>([]);
+  const [folder, setFolder] = useState('all');
+  const [query, search] = useState('');
   const [failed, fail] = useState(false);
   const [folders, replace] = useState(() => {
     try {
@@ -47,16 +50,18 @@ export function Mailbox({ account, children }: { account?: string; children: Rea
     const unwatch = watchFolders(account, read);
     return () => {
       unwatch();
+      recent.length = 0;
       drafts.clear();
     };
-  }, [account, drafts]);
+  }, [account, drafts, recent]);
   const update = useCallback(
-    (action: FolderAction) => {
+    (action: FolderAction | FolderAction[]) => {
       if (!account) return false;
       try {
-        const fresh = editFolders(readFolders(readFoldersFor(account)), action);
+        const changes = Array.isArray(action) ? action : [action];
+        const fresh = changes.reduce(editFolders, readFolders(readFoldersFor(account)));
         writeFoldersFor(account, JSON.stringify(fresh));
-        if (action.type === 'remove') drafts.delete(action.id);
+        for (const change of changes) if (change.type === 'remove') drafts.delete(change.id);
         replace(fresh);
         fail(false);
         return true;
@@ -69,6 +74,9 @@ export function Mailbox({ account, children }: { account?: string; children: Rea
   );
   const reset = useCallback(() => {
     drafts.clear();
+    recent.length = 0;
+    setFolder('all');
+    search('');
     replace(readFolders(null));
     if (account)
       try {
@@ -76,9 +84,11 @@ export function Mailbox({ account, children }: { account?: string; children: Rea
       } catch {
         fail(true);
       }
-  }, [account, drafts]);
+  }, [account, drafts, recent]);
   return (
-    <Context.Provider value={{ folders, update, reset, drafts, failed }}>
+    <Context.Provider
+      value={{ folders, update, reset, drafts, recent, failed, folder, setFolder, query, search }}
+    >
       {children}
     </Context.Provider>
   );

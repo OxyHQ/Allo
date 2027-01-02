@@ -13,7 +13,7 @@ export type Folders = {
 export type FolderAction =
   | { type: 'archive' | 'pin' | 'quiet' | 'remove'; id: string }
   | { type: 'mark'; id: string; index: number }
-  | { type: 'message'; id: string; event: string };
+  | { type: 'message'; id: string; event: string; expected?: string };
 
 export function readFolders(serialized: string | null): Folders {
   const value = serialized ? JSON.parse(serialized) : {};
@@ -69,6 +69,12 @@ export function editFolders(value: Folders, action: FolderAction): Folders {
     else delete next.marks[id];
   }
   if (action.type === 'message' || action.type === 'remove') {
+    if (
+      action.type === 'message' &&
+      'expected' in action &&
+      action.expected !== value.messagePins[id]
+    )
+      return value;
     next.messagePins = { ...value.messagePins };
     if (action.type === 'message' && action.event && action.event !== value.messagePins[id])
       next.messagePins[id] = action.event;
@@ -121,4 +127,53 @@ export function matchingRooms(
       matches.add(message.conversationId);
   }
   return matches;
+}
+
+// The wide root may display a previously read room. Never pick an unread
+// conversation or request, and don't switch composers if the inbox reorders.
+export function previewRoom(
+  rows: readonly Conversation[],
+  folders: Folders,
+  previous: string | undefined,
+  composing: (id: string) => boolean,
+) {
+  const eligible = (room: Conversation) =>
+    !room.request && !room.channelId && !folders.archived.includes(room.id);
+  const held = previous && rows.find((row) => row.id === previous);
+  if (held) return eligible(held) && (!held.unread || composing(held.id)) ? held : undefined;
+  return rows.find((room) => eligible(room) && !room.unread);
+}
+
+export function inboxSections(
+  rows: Conversation[],
+  folders: Folders,
+  folder: string,
+  query: string,
+) {
+  if (folder !== 'all' || folded(query)) return { favorites: [], rows };
+  const rooms = new Map(rows.map((row) => [row.id, row]));
+  const favorites: Conversation[] = [];
+  for (const id of folders.pinned) {
+    const room = rooms.get(id);
+    if (!room) continue;
+    favorites.push(room);
+    rooms.delete(id);
+  }
+  return { favorites, rows: [...rooms.values()] };
+}
+
+export function groupTitle(
+  room: Conversation,
+  account: string | undefined,
+  person: (id: string) => string,
+  fallback: string,
+) {
+  if (room.name.trim()) return room.name;
+  const others = room.members.filter((id) => id !== account);
+  if (!others.length) return fallback;
+  const names = others
+    .slice(0, 3)
+    .map((id) => person(id))
+    .join(', ');
+  return others.length > 3 ? `${names} +${others.length - 3}` : names;
 }

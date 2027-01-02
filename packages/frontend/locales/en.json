@@ -496,5 +496,15 @@
     "relay": "Relay calls",
     "relayHint": "Route calls through a relay to keep your IP address private from other callers. This can affect call quality.",
     "otherTab": "A call is open in another Allo tab. Return to that tab to continue."
+  },
+  "chatUI": {
+    "selectAll": "Select all chats",
+    "copy": "Copy",
+    "emoji": "Emoji",
+    "removePin": "Unpin this message?",
+    "replacePin": "Replace the pinned message?",
+    "previousPin": "The previous message will stay in the conversation.",
+    "toggleList": "Show or hide chats",
+    "match": "{index} of {total}"
   }
 }

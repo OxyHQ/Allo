@@ -496,5 +496,15 @@
     "relay": "Ocultar la IP en llamadas",
     "relayHint": "Usa un servidor intermedio para ocultar tu dirección IP a los demás participantes. Puede afectar a la calidad de la llamada.",
     "otherTab": "Tienes una llamada abierta en otra pestaña de Allo. Vuelve a esa pestaña para continuar."
+  },
+  "chatUI": {
+    "selectAll": "Seleccionar todos los chats",
+    "copy": "Copiar",
+    "emoji": "Emojis",
+    "removePin": "¿Desfijar este mensaje?",
+    "replacePin": "¿Cambiar el mensaje fijado?",
+    "previousPin": "El mensaje anterior seguirá en la conversación.",
+    "toggleList": "Mostrar u ocultar chats",
+    "match": "{index} de {total}"
   }
 }

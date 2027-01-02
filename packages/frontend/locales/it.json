@@ -496,5 +496,15 @@
     "relay": "Nascondi IP nelle chiamate",
     "relayHint": "Usa un server di inoltro per nascondere il tuo indirizzo IP agli altri partecipanti. La qualità della chiamata potrebbe diminuire.",
     "otherTab": "Hai una chiamata aperta in un’altra scheda di Allo. Torna a quella scheda per continuare."
+  },
+  "chatUI": {
+    "selectAll": "Seleziona tutte le chat",
+    "copy": "Copia",
+    "emoji": "Emoji",
+    "removePin": "Rimuovere il messaggio dai fissati?",
+    "replacePin": "Sostituire il messaggio fissato?",
+    "previousPin": "Il messaggio precedente resterà nella conversazione.",
+    "toggleList": "Mostra o nascondi le chat",
+    "match": "{index} di {total}"
   }
 }
