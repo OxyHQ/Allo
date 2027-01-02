@@ -117,9 +117,9 @@ jobs:
         run: |
           bunx expo export --platform android --max-workers 2 --output-dir "$RUNNER_TEMP/export"
           bunx expo prebuild --platform android --no-install --skip-dependency-update react,react-native
-      - name: Compile the Android app's Kotlin
+      - name: Merge the Android manifest and compile the app's Kotlin
         working-directory: Allo/packages/frontend/android
-        run: ./gradlew :app:compileDebugKotlin --max-workers=2 --build-cache
+        run: ./gradlew :app:processDebugMainManifest :app:compileDebugKotlin --max-workers=2 --build-cache
       - name: Assemble a development build on explicit dispatch
         if: inputs.build_debug == true
         working-directory: Allo/packages/frontend/android
