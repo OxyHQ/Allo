@@ -1,6 +1,6 @@
 import { build } from 'esbuild';
 import { copyFile, mkdir, readFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const app = fileURLToPath(new URL('../../frontend/', import.meta.url));
@@ -43,7 +43,21 @@ await build({
   target: 'es2022',
 });
 
-const ui = await readFile(resolve(output, 'components/index.mjs'), 'utf8');
+// Check the actual public entry before release, without importing the host's native modules.
+const entry = fileURLToPath(import.meta.resolve('@oxy.so/allo-sdk/react'));
+const names = metafile.outputs[relative(app, entry)]?.exports;
+if (!names) throw new Error('The React export must point to the generated Allo bundle');
+const required = [
+  'AlloChatProvider',
+  'AlloInboxScreen',
+  'AlloConversationScreen',
+  'AlloComposeScreen',
+  'AlloChannelScreen',
+];
+const missing = required.filter((name) => !names.includes(name));
+if (missing.length) throw new Error(`Missing Allo React exports: ${missing.join(', ')}`);
+
+const ui = await readFile(entry, 'utf8');
 // Check complete URL literals in the packed JS. A link to another domain
 // whose path happens to contain the API address must not satisfy this check.
 const urls = new Set(Array.from(ui.matchAll(/["'](https?:\/\/[^"'\s]+)["']/g), (m) => m[1]));

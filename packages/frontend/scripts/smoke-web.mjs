@@ -167,6 +167,27 @@ try {
   await page.goto(root);
   await page.getByText('Sign in with Oxy', { exact: true }).waitFor({ timeout: 12000 });
   await shot('home');
+  // The same guest view also sits inside Mention's narrow chat pane.
+  const initialSize = page.viewportSize();
+  await page.setViewportSize({ width: 280, height: 512 });
+  const checkSignIn = async () => {
+    const signIn = page.getByRole('button', { name: 'Sign in with Oxy' });
+    const box = await signIn.boundingBox({ timeout: 5000 });
+    assert.ok(
+      box && box.x > 0 && Math.abs(2 * box.x + box.width - page.viewportSize().width) < 2,
+      'Sign-in must fit and stay centered',
+    );
+  };
+  await checkSignIn();
+  await page.setViewportSize({ width: 640, height: 224 });
+  const footer = page.getByRole('link', { name: 'Built by Oxy' });
+  await footer.scrollIntoViewIfNeeded();
+  const link = await footer.boundingBox();
+  assert.ok(
+    link && link.y >= 0 && link.y + link.height <= 224,
+    'Guest links must be reachable in landscape',
+  );
+  await page.setViewportSize(initialSize);
   // A short silent clip produced entirely inside the isolated browser.
   video = Buffer.from(
     await page.evaluate(async () => {
@@ -261,6 +282,9 @@ try {
   await page.goto(root + '/ch/lago/test-post');
   await page.getByText(post.text).first().waitFor({ timeout: 6000 });
   await shot('post');
+  await page.setViewportSize({ width: 280, height: 512 });
+  await checkSignIn();
+  await page.setViewportSize({ width: 390, height: 844 });
   const publicRequests = requests.length;
   for (const path of [
     '/c/test-guest?text=PRIVATE_DRAFT%20%26%20%F0%9F%8E%A5',

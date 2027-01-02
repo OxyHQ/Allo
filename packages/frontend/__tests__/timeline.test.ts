@@ -3,6 +3,7 @@ import type { Attachment, Message, Reaction } from '../lib/chat/record';
 import {
   buildTimeline,
   incomingSince,
+  messageForSound,
   excerpt,
   matchingTurns,
   replyText,
@@ -140,6 +141,21 @@ describe('Replies, search and forwarding', () => {
     expect(searchResult([], undefined, 1)).toBeUndefined();
     expect(build(messages).map((row) => row.position)).toEqual(['single', 'single', 'single']);
   });
+});
+
+it('plays a cue only for a new delivery after the first ready snapshot', () => {
+  const sent = message('out', 'me', 0);
+  const received = message('in', 'alex', 1);
+  const now = start + 1000;
+  expect(messageForSound(undefined, [sent], now)).toBeUndefined();
+  expect(messageForSound([], [sent], now)).toBe(sent);
+  expect(messageForSound([sent], [sent, received], now)).toBe(received);
+  expect(messageForSound([sent], [{ ...sent, text: 'edit' }], now)).toBeUndefined();
+  expect(messageForSound([sent, received], [sent], now)).toBeUndefined();
+  expect(messageForSound([], [{ ...sent, pending: true }], now)).toBeUndefined();
+  expect(messageForSound([], [sent], start + 30001)).toBeUndefined();
+  expect(messageForSound([], [sent], start - 30001)).toBeUndefined();
+  expect(messageForSound([sent], [], now)).toBeUndefined();
 });
 
 it('announces only incoming turns since leaving the bottom, not a pending or edited row', () => {
