@@ -42,6 +42,9 @@ import { useChats } from './Session';
 import { useMailbox } from './Mailbox';
 import { ChatPortrait } from './ChatPortrait';
 import { Notice } from './State';
+import { channelLink } from '@/lib/channels';
+import { inboxOrder, matchingChannels, type InboxChannel } from '@/lib/chat/channelRows';
+import { useInboxChannels } from './useInboxChannels';
 import { useChatBack } from './useChatBack';
 
 type Props = {
@@ -50,6 +53,7 @@ type Props = {
   title: (row: Conversation) => string;
   selected?: string;
   active: boolean;
+  listVisible: boolean;
   inspect?: (id: string) => void;
   open: (id: string) => void;
   archived: (rows: Conversation[]) => void;
@@ -69,7 +73,17 @@ function attachmentPreview(message: Message, caption: string): ChatPreview['atta
   return { kind, label: caption || file.name };
 }
 
-export function Inbox({ rows, people, title, selected, active, inspect, open, archived }: Props) {
+export function Inbox({
+  rows,
+  people,
+  title,
+  selected,
+  active,
+  listVisible,
+  inspect,
+  open,
+  archived,
+}: Props) {
   const { t, i18n } = useTranslation();
   const { chat, state } = useChats();
   const { folders, folder, setFolder, update, failed, query, search } = useMailbox();
@@ -80,8 +94,17 @@ export function Inbox({ rows, people, title, selected, active, inspect, open, ar
   const [undo, setUndo] = useState<{ ids: string[]; pinned: string[]; archive: boolean }>();
   const [tile, setTile] = useState(76);
   const term = folded(query);
+  const last = useMemo(() => {
+    const result = new Map<string, Message>();
+    for (const message of state.messages) result.set(message.conversationId, message);
+    return result;
+  }, [state.messages]);
+
+  const channels = useInboxChannels(listVisible, chat, state, last);
+  const feeds = matchingChannels(channels.rows, folder, term);
   const count = rows.filter((c) => c.request).length;
-  const unread = inFolder(rows, folders, 'unread').length;
+  const unread =
+    inFolder(rows, folders, 'unread').length + channels.rows.filter((entry) => entry.unread).length;
   const archiveCount = inFolder(rows, folders, 'archived').length;
   const inArchive = folder === 'archived';
   const visible = inFolder(rows, folders, folder);
@@ -120,24 +143,19 @@ export function Inbox({ rows, people, title, selected, active, inspect, open, ar
           : undefined;
   useChatBack(active ? clear : undefined);
 
-  const last = useMemo(() => {
-    const result = new Map<string, Message>();
-    for (const message of state.messages) result.set(message.conversationId, message);
-    return result;
-  }, [state.messages]);
-
   const compose = () => router.push('/new');
   const activate = (id: string) => {
     if (editingPins) update({ type: 'pin', id });
     else if (selecting) toggle(id);
     else open(id);
   };
-  const mark = (targets: Conversation[], unread: boolean) => {
+  const mark = (targets: Conversation[], unread: boolean, readChannels: InboxChannel[] = []) => {
     if (!chat || busy) return;
     void run(async () => {
       for (const room of targets) {
-        if (Boolean(room.unread) !== unread) await chat.markRead(room.id, unread);
+        if (!room.request && Boolean(room.unread) !== unread) await chat.markRead(room.id, unread);
       }
+      if (!unread && readChannels.length) await channels.read(readChannels);
       choose([]);
     }, 'actions.failed');
   };
@@ -179,10 +197,47 @@ export function Inbox({ rows, people, title, selected, active, inspect, open, ar
   const moveIcon = inArchive ? RiFolderOpenLine : RiArchiveLine;
   const unmute = picked.every((row) => folders.quiet[row.id]);
 
-  const items: ListEntry[] = sections.rows.map((row) => {
+  const items: ListEntry[] = inboxOrder(sections.rows, feeds).map((entry): ListEntry => {
+    const time = entry.at ? new Date(entry.at) : undefined;
+    const stamp =
+      time?.toDateString() === new Date().toDateString()
+        ? time.toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' })
+        : time?.toLocaleDateString(i18n.language, { month: 'short', day: 'numeric' });
+    if (entry.kind === 'channel') {
+      const { channel, text, medium, unread } = entry.row;
+      const label =
+        medium === 'image'
+          ? t('allo.channels.photo')
+          : medium === 'video'
+            ? t('allo.channels.video')
+            : t('allo.channels.file');
+      const read = unread > 0 && !busy && !editingPins && !selecting;
+      return {
+        id: `channel:${channel.id}`,
+        disabled: selecting || editingPins,
+        onPress: () => router.push(channelLink(channel.handle)),
+        swipeActions: read
+          ? { left: [{ key: 'read', label: t('allo.inbox.markRead'), icon: RiMailOpenLine }] }
+          : undefined,
+        onAction: (key) => {
+          if (read && key === 'read') mark([], false, [entry.row]);
+        },
+        conversation: {
+          kind: 'channel',
+          name: channel.name || `@${channel.handle}`,
+          avatar: channel.avatarUrl ?? undefined,
+          muted: channel.viewer?.muted,
+          unreadCount: unread,
+          preview: medium
+            ? { attachment: { kind: medium === 'image' ? 'photo' : medium, label } }
+            : { text },
+          time: stamp,
+        },
+      };
+    }
+    const row = entry.room;
     const id = row.id;
     const name = title(row);
-    const time = row.lastAt ? new Date(row.lastAt) : undefined;
     const message = last.get(id);
     const text = message ? turnPreview(message, callLabel(t, message, chat?.accountId ?? '')) : '';
     const checked = chosen.includes(id);
@@ -255,10 +310,7 @@ export function Inbox({ rows, people, title, selected, active, inspect, open, ar
       conversation: {
         kind: row.group ? 'group' : 'direct',
         name,
-        time:
-          time?.toDateString() === new Date().toDateString()
-            ? time.toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' })
-            : time?.toLocaleDateString(i18n.language, { month: 'short', day: 'numeric' }),
+        time: stamp,
         preview: {
           text: message?.attachment ? undefined : text,
           sender:
@@ -358,7 +410,17 @@ export function Inbox({ rows, people, title, selected, active, inspect, open, ar
             <Icon width={22} height={22} fill={theme.colors.textSecondary} />
           </View>
         ),
-        trailing: <UnreadBadge count={total} muted={key === 'archived'} />,
+        trailing: (
+          <View aria-hidden>
+            {key === 'archived' ? (
+              <Text variant="caption-1-regular" style={{ color: theme.colors.textSecondary }}>
+                {total}
+              </Text>
+            ) : (
+              <UnreadBadge count={total} />
+            )}
+          </View>
+        ),
         onPress: () => changeFolder(key),
       });
     }
@@ -433,8 +495,9 @@ export function Inbox({ rows, people, title, selected, active, inspect, open, ar
                         {total ? `${label} · ${total}` : label}
                       </DropdownMenuItem>
                     ))}
-                  {matching.some((row) => !row.request && row.unread) ? (
-                    <DropdownMenuItem onPress={() => mark(matching, false)}>
+                  {matching.some((row) => !row.request && row.unread) ||
+                  feeds.some((entry) => entry.unread) ? (
+                    <DropdownMenuItem onPress={() => mark(matching, false, feeds)}>
                       {t('allo.inbox.readAll')}
                     </DropdownMenuItem>
                   ) : null}

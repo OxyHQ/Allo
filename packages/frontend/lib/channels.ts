@@ -27,9 +27,9 @@ interface Owner {
   id: string;
   name: string;
 }
-export function useOwners() {
-  const { user } = useOxy();
-  const me = user?.id;
+function useChannelOwners(enabled: boolean) {
+  const { user, activeSessionId } = useOxy();
+  const me = enabled ? user?.id : undefined;
   const account = { id: me ?? '', name: user?.name?.displayName || user?.username || me || '' };
   const others = useRead(me ? 'channel-owners' : null, async () => {
     if (!me) return [];
@@ -56,17 +56,32 @@ export function useOwners() {
         }),
       );
   });
-  return me ? [account, ...(others.value ?? [])] : [];
+  return {
+    choices: me ? [account, ...(others.value ?? [])] : [],
+    pending: others.pending,
+    session: activeSessionId,
+  };
 }
 
-export function useFollowed() {
+export function useOwners() {
+  return useChannelOwners(true).choices;
+}
+
+export function useFollowed(enabled = true) {
   const reader = useReader();
-  const owners = useOwners();
-  const list = owners
+  const active = Boolean(enabled && !reader.pending && reader.account);
+  const owners = useChannelOwners(active);
+  const list = owners.choices
     .slice(0, 25)
     .map((row) => row.id)
     .join(',');
-  return useRead(reader.account ? 'followed:' + list : null, async () => {
+  // Wait for the account list before querying admin channels. Otherwise
+  // mounting one inbox fetches the same follows twice for multi-account users.
+  const scope =
+    active && !owners.pending && list
+      ? JSON.stringify([reader.account, owners.session, list])
+      : null;
+  const result = useRead(scope, async () => {
     const [follows, admin] = await Promise.all([
       reader.read<ChannelPage<Channel>>('?followed=1&limit=50'),
       reader.read<ChannelPage<Channel>>('/admin?accounts=' + encodeURIComponent(list)),
@@ -75,6 +90,7 @@ export function useFollowed() {
     for (const row of [...follows.items, ...admin.items]) map.set(row.id, row);
     return [...map.values()];
   });
+  return { ...result, reader, scope };
 }
 export function channelLink(handle: string) {
   return { pathname: '/ch/[handle]' as const, params: { handle } };

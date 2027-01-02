@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { router } from 'expo-router';
+import { useScreenVisible } from '@oxy.so/bloom/screen';
 import { List } from '@oxy.so/bloom/list';
 import {
   ChatBackground,
@@ -29,6 +30,7 @@ export function Workspace({ id, focus, initial }: Props) {
   const current = useRef(id);
   const { width } = useWindowDimensions();
   const wide = width >= CHAT_SPLIT_BREAKPOINT;
+  const visible = useScreenVisible();
   const { chat, state } = useChats();
   const { folders, folder, drafts } = useMailbox();
   const [preview, remember] = useState<string>();
@@ -81,13 +83,16 @@ export function Workspace({ id, focus, initial }: Props) {
       last?.id === room && last.member === member ? undefined : { id: room, member },
     );
   };
+  const narrowInspector = inspected && width < CHAT_LIST_PANE_WIDTH + CHAT_INFO_PANE_WIDTH + 354;
+  const listVisible = visible && !hidden && !narrowInspector && (wide || (!id && !inspected));
   const list = (
     <Inbox
       rows={conversations}
       people={people}
       title={title}
       selected={selected?.id}
-      active={!inspected && !id && !hidden}
+      active={!inspected && !id && listVisible}
+      listVisible={listVisible}
       inspect={recording ? undefined : details}
       open={open}
       archived={(rooms) => {
@@ -101,7 +106,6 @@ export function Workspace({ id, focus, initial }: Props) {
   );
   if (!chat) return <List loading />;
 
-  const narrowInspector = inspected && width < CHAT_LIST_PANE_WIDTH + CHAT_INFO_PANE_WIDTH + 354;
   const inspector = inspected && {
     row: inspected,
     title: title(inspected),
@@ -136,7 +140,7 @@ export function Workspace({ id, focus, initial }: Props) {
               people={people}
               focus={focus}
               initial={initial}
-              active={!inspected}
+              active={visible && !inspected}
               wide={wide}
               preview={!id}
               showList={() => {
