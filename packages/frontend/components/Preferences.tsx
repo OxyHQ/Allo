@@ -1,3 +1,4 @@
+import { useAlloHost } from '../lib/host';
 import { useTranslation } from 'react-i18next';
 import { router } from 'expo-router';
 import { OxySignInButton, useOxy } from '@oxy.so/services/ui/client';
@@ -7,15 +8,16 @@ import { Switch } from '@oxy.so/bloom/switch';
 import { EmptyState } from '@oxy.so/bloom/empty-state';
 import { confirm } from '@oxy.so/bloom/surfaces';
 import { usePeople } from '@/lib/people/usePeople';
-import { useRead, useTask, accountRequest } from '@/lib/requests';
+import { useRead, useTask, accountRequest, useAlloAccount } from '../lib/requests';
 import { entitled, readQuality, writeQuality, type Quality } from '@/lib/files/quality';
 import { useMailbox } from './Mailbox';
 import { useChats } from './Session';
-import { Failure, Notice, home } from './State';
+import { Failure, Notice } from './State';
 import { useSounds, setSounds } from './Effects';
 
 export function General() {
   const { t } = useTranslation();
+  const { home } = useAlloHost();
   const { reset } = useMailbox();
   const { user, logout, openAccountDialog } = useOxy();
   const { chat } = useChats();
@@ -138,7 +140,7 @@ export function Privacy() {
   const { user } = useOxy();
   const { t } = useTranslation();
   const { busy, error, run } = useTask();
-  const account = user?.id ?? '';
+  const account = useAlloAccount(user?.id ?? '');
   const answer = useRead('privacy', async () => {
     const data = await accountRequest<{ data: { privacy: Choices } }>(
       account,
@@ -218,7 +220,7 @@ export function Blocked() {
   const { user } = useOxy();
   const { t } = useTranslation();
   const { busy, error, run } = useTask();
-  const account = user?.id ?? '';
+  const account = useAlloAccount(user?.id ?? '');
   const answer = useRead('blocks', async () => {
     const data = await accountRequest<{ data: { blockedUsers: string[] } }>(
       account,
@@ -267,7 +269,7 @@ export function ChatSettings() {
   const { user } = useOxy();
   const { t } = useTranslation();
   const sounds = useSounds();
-  const account = user?.id ?? '';
+  const account = useAlloAccount(user?.id ?? '');
   const level = useRead('upload-quality', () => readQuality(account));
   const plus = useRead('plus', () => entitled(account));
   const { run, busy, error } = useTask();
@@ -328,7 +330,8 @@ export function ChatSettings() {
 export function Plus() {
   const { t } = useTranslation();
   const { user } = useOxy();
-  const answer = useRead(user ? 'plus' : null, () => entitled(user?.id ?? ''));
+  const account = useAlloAccount(user?.id ?? '');
+  const answer = useRead(user ? 'plus' : null, () => entitled(account));
   return (
     <>
       <Notice message="plus.subtitle" />

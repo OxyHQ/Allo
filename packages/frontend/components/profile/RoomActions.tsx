@@ -1,3 +1,4 @@
+import { useAlloHost } from '../../lib/host';
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { GroupedSection, GroupedSectionItem } from '@oxy.so/bloom/grouped-section';
@@ -9,14 +10,16 @@ import { RiMailLine } from '@oxy.so/bloom/icons/RiMailLine';
 import { confirm } from '@oxy.so/bloom/surfaces';
 import { useTheme } from '@oxy.so/bloom/theme';
 import type { Conversation } from '@/lib/chat/record';
-import { accountRequest, useTask } from '@/lib/requests';
+import { accountRequest, useAlloAccount, useTask } from '../../lib/requests';
 import { useMailbox } from '../Mailbox';
 import { useChats } from '../Session';
-import { home, Notice } from '../State';
+import { Notice } from '../State';
 
 export function RoomActions({ row, title }: { row: Conversation; title: string }) {
   const { t } = useTranslation();
+  const { home } = useAlloHost();
   const { chat } = useChats();
+  const account = useAlloAccount(chat?.accountId ?? '');
   const { folders, update } = useMailbox();
   const { colors } = useTheme();
   const { busy, error, run } = useTask();
@@ -84,7 +87,7 @@ export function RoomActions({ row, title }: { row: Conversation; title: string }
         !current()
       )
         return;
-      await accountRequest(chat.accountId, '/api/profile/blocks', 'POST', { blockedId: row.peer });
+      await accountRequest(account, '/api/profile/blocks', 'POST', { blockedId: row.peer });
       if (row.request) await remove();
       else finish();
     }, 'allo.requests.failed');

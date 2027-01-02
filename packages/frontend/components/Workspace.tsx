@@ -1,7 +1,8 @@
+import { useAlloHost } from '../lib/host';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useWindowDimensions } from 'react-native';
+import { View } from 'react-native';
+import { useContainerWidth } from '@oxy.so/bloom/hooks';
 import { useTranslation } from 'react-i18next';
-import { router } from 'expo-router';
 import { useScreenVisible } from '@oxy.so/bloom/screen';
 import { List } from '@oxy.so/bloom/list';
 import {
@@ -13,22 +14,31 @@ import {
 } from '@oxy.so/bloom/chat-screen';
 import { EmptyState } from '@oxy.so/bloom/empty-state';
 import { usePeople } from '@/lib/people/usePeople';
-import { chatPath, validId } from '@/lib/links';
+import { conversationTarget, validId } from '@/lib/links';
 import type { Conversation } from '@/lib/chat/record';
 import { previewRoom, groupTitle } from '@/lib/chat/mailbox';
 import { useMailbox } from './Mailbox';
 import { useChats } from './Session';
-import { home } from './State';
 import { Inbox } from './Inbox';
 import { Thread } from './Thread';
 import { ThreadDetails } from './ThreadDetails';
 import { ConversationPhotos } from './ConversationPhotos';
 
 type Props = { id?: string; focus?: string; initial?: string };
-export function Workspace({ id, focus, initial }: Props) {
+export function Workspace(props: Props) {
+  const { width, onLayout } = useContainerWidth();
+  return (
+    <View className="flex-1 min-h-0 min-w-0" onLayout={onLayout}>
+      {width === null ? <List loading /> : <WorkspaceContent {...props} width={width} />}
+    </View>
+  );
+}
+
+// A chat can occupy just one panel in a larger application.
+function WorkspaceContent({ id, focus, initial, width }: Props & { width: number }) {
   const { t } = useTranslation();
+  const { navigate, home } = useAlloHost();
   const current = useRef(id);
-  const { width } = useWindowDimensions();
   const wide = width >= CHAT_SPLIT_BREAKPOINT;
   const visible = useScreenVisible();
   const { chat, state } = useChats();
@@ -74,8 +84,7 @@ export function Workspace({ id, focus, initial }: Props) {
   const open = (next: string) => {
     inspect(undefined);
     if (id && (next === selected?.id || next === id || next === selected?.peer)) return;
-    if (id && wide) router.replace(chatPath(next));
-    else router.push(chatPath(next));
+    navigate(conversationTarget(next), id && wide ? 'replace' : 'push');
   };
   const details = (room: string, member?: string) => {
     if (recording) return;
@@ -122,7 +131,7 @@ export function Workspace({ id, focus, initial }: Props) {
       <ChatSplitLayout
         list={list}
         pane={inspected ? 'info' : id || hidden ? 'conversation' : 'list'}
-        compact={hidden || narrowInspector ? true : undefined}
+        compact={!wide || hidden || narrowInspector}
         info={
           inspector ? (
             <ThreadDetails key={`${inspector.row.id}/${info?.member ?? ''}`} {...inspector} />

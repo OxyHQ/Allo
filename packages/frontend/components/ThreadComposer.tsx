@@ -1,3 +1,4 @@
+import { useAlloHost } from '../lib/host';
 import {
   useEffect,
   useLayoutEffect,
@@ -9,7 +10,6 @@ import {
 } from 'react';
 import { Platform, type TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { router } from 'expo-router';
 import { Text } from '@oxy.so/bloom/typography';
 import { Button } from '@oxy.so/bloom/button';
 import { confirm } from '@oxy.so/bloom/surfaces';
@@ -19,8 +19,8 @@ import type { AlloChat } from '@/lib/chat/chat';
 import type { Conversation } from '@/lib/chat/record';
 import { excerpt, replyText } from '@/lib/chat/timeline';
 import { rememberEmoji } from '@/lib/chat/emoji';
-import { chatPath } from '@/lib/links';
-import { assertCurrent } from '@/lib/files/quality';
+import { conversationTarget } from '@/lib/links';
+import { assertCurrent, useAlloAccount } from '../lib/requests';
 import { AddAttachment, type useAttachments } from './Attachments';
 import { useMailbox } from './Mailbox';
 import { EmojiPanel } from './ChatTools';
@@ -56,6 +56,8 @@ export function ThreadComposer({
   onSent,
 }: Props) {
   const { t } = useTranslation();
+  const account = useAlloAccount(chat.accountId);
+  const { navigate } = useAlloHost();
   const { recent } = useMailbox();
   const [error, setError] = useState('');
   const [emojis, show] = useState(false);
@@ -88,7 +90,7 @@ export function ThreadComposer({
     files.clearError();
     setError('');
     try {
-      assertCurrent(chat.accountId);
+      assertCurrent(account);
       // A click on the web send button can move focus to the button. Only
       // restore it during this gesture, never after the network completes.
       if (Platform.OS === 'web') input.current?.focus();
@@ -105,7 +107,7 @@ export function ThreadComposer({
       // The peer route also resolves an established chat. Replacing a focused
       // first conversation would remount its input and interrupt the next draft.
       if (room && !room.startsWith('pending:') && !draft.composing && !input.current?.isFocused()) {
-        router.replace(chatPath(room));
+        navigate(conversationTarget(room), 'replace');
       } else onSent();
     } catch {
       if (visible.current === draft && !draft.snapshot().failure)

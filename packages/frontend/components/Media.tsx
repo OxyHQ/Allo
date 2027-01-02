@@ -14,7 +14,7 @@ import { RiPlayFill } from '@oxy.so/bloom/icons/RiPlayFill';
 import { type Medium, mediaTime } from '@/lib/files/media';
 import { Notice } from './State';
 
-import { useCalls } from './calls/Calls';
+import { useCalls } from './calls/CallActions';
 
 // Voice drafts, received audio and videos use the same playback owner. A play
 // gesture supersedes the other clip without resuming it after a call or blur.

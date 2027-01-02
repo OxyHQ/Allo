@@ -1,16 +1,47 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { useOxy } from '@oxy.so/services/ui/client';
 import { request, type Method } from './chat/http';
-import { oxyServices } from './oxy';
-import { ALLO_PLATFORM_URL } from '@/config';
+import { useAlloHost } from './host';
+
+export interface AccountClient {
+  readonly id: string;
+  readonly oxyServices: ReturnType<typeof useOxy>['oxyServices'];
+  readonly clientId: string;
+  readonly api: string;
+}
+
+/** Keep the originating account and client, never a snapshot of its bearer. */
+export function useAlloAccount(id: string): AccountClient {
+  const { oxyServices } = useOxy();
+  const { api, clientId } = useAlloHost();
+  return useMemo(() => ({ id, oxyServices, api, clientId }), [id, oxyServices, api, clientId]);
+}
+
+export function isCurrentAccount({ id, oxyServices }: AccountClient) {
+  return Boolean(id && oxyServices.session.userId === id);
+}
+
+export function assertCurrent(account: AccountClient) {
+  const { accessToken } = account.oxyServices.session;
+  if (!isCurrentAccount(account) || !accessToken) throw new Error('signed_out');
+  return accessToken;
+}
 
 /** An asynchronous screen read is only ever visible to its originating
  * account, session and route. Chat transcripts never enter a query cache. */
 export function useRead<T>(id: string | null, read: () => Promise<T>, delay = 0) {
-  const { user, activeSessionId } = useOxy();
+  const { user, activeSessionId, oxyServices } = useOxy();
+  const { api, clientId } = useAlloHost();
   const [counter, refresh] = useState(0);
-  const key = id === null ? null : JSON.stringify([user?.id, activeSessionId, id, counter]);
-  const [result, finish] = useState<{ key: string; value?: T; failed?: boolean }>();
+  // The host can replace its Oxy provider while keeping the same signed-in user.
+  const key = useMemo(
+    () =>
+      id === null
+        ? null
+        : { userId: user?.id, activeSessionId, oxyServices, api, clientId, id, counter },
+    [user?.id, activeSessionId, oxyServices, api, clientId, id, counter],
+  );
+  const [result, finish] = useState<{ key: typeof key; value?: T; failed?: boolean }>();
   const work = useRef(read);
   useEffect(() => {
     work.current = read;
@@ -64,21 +95,20 @@ export function useTask() {
 }
 
 export async function accountRequest<T>(
-  account: string,
+  account: AccountClient,
   path: string,
   method: Method = 'GET',
   body?: unknown,
-  api = ALLO_PLATFORM_URL,
+  api = account.api,
 ) {
-  if (!account || oxyServices.session.userId !== account || !oxyServices.session.accessToken)
-    throw new Error('signed_out');
+  const token = assertCurrent(account);
   const data = await request<T>(
     api,
     path,
     method,
-    { authorization: 'Bearer ' + oxyServices.session.accessToken },
+    { authorization: 'Bearer ' + token },
     body === undefined ? undefined : JSON.stringify(body),
   );
-  if (oxyServices.session.userId !== account) throw new Error('account_changed');
+  if (!isCurrentAccount(account)) throw new Error('account_changed');
   return data;
 }

@@ -1,7 +1,6 @@
 import { getDocumentAsync, type DocumentPickerAsset } from 'expo-document-picker';
 import type { ChannelMedia } from '@allo/shared-types';
-import { oxyServices } from '../oxy';
-import { assertCurrent } from './quality';
+import { type AccountClient, assertCurrent } from '../requests';
 import { releaseLocal } from './transfer';
 
 // Only the standard channel publisher uses public media. The conversation
@@ -17,7 +16,7 @@ export async function pickPublic(avatar = false) {
   return answer.assets;
 }
 export async function uploadPublic(
-  account: string,
+  account: AccountClient,
   asset: DocumentPickerAsset,
 ): Promise<ChannelMedia> {
   assertCurrent(account);
@@ -25,11 +24,11 @@ export async function uploadPublic(
   const photo = mime.startsWith('image/');
   if (!photo && !mime.startsWith('video/')) throw new Error('unsupported_media');
   const source = asset.file ?? { uri: asset.uri, name: asset.name, type: mime, size: asset.size };
-  const { file } = await oxyServices.assets.upload(source, { visibility: 'public' });
+  const { file } = await account.oxyServices.assets.upload(source, { visibility: 'public' });
   assertCurrent(account);
   releaseLocal(asset.uri);
   const url = photo
-    ? oxyServices.assets.renderUrl(file.id, 'w1280')
+    ? account.oxyServices.assets.renderUrl(file.id, 'w1280')
     : 'https://cloud.oxy.so/' + encodeURIComponent(file.id);
   return { kind: photo ? 'image' : 'video', mime: file.mime, url };
 }

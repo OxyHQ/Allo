@@ -1,14 +1,14 @@
 # Dependency gotchas
 
-**Keep the server and SDK on the same version of `@oxy.so/core`.** The root `dependencies`, the backend and the SDK
-(`packages/sdk`) pin the same exact `@oxy.so/core` and `@oxy.so/contracts`; the SDK also declares core as a peer
-(`>=7.0.0 <8`) for the backends that use its `/server` entry. Move them together and inspect the installed resolution in
-`bun.lock`, not only the manifests. `packages/sdk/README.md` records the SDK's release boundary.
+**Server and SDK.** The backend and `packages/sdk` pin the same exact `@oxy.so/core` and
+`@oxy.so/contracts` for `/server`. The SDK declares Core as a peer (`>=7.0.0 <8`).
+Inspect both workspace resolutions in `bun.lock` when either pin changes. See
+`packages/sdk/README.md` for the boundary between the server, links and React entry points.
 
-**App dependencies.** The Expo app and Oxy Services share a Core instance that satisfies Services' peer range.
-Keep the app's Core pin in `packages/frontend/package.json`. A workspace override would also change what the server
-and SDK resolve. Services, Core and Protocol must also resolve the same compatible Contracts package in Metro.
-Run `bun run test:app` after a clean install to check these paths, including the hoisted Protocol dependency.
+**App dependencies.** Keep the root and Expo app's Core pins aligned with the Oxy Services
+peer range. Root Contracts must satisfy both Core and the hoisted Protocol. A workspace
+override for Contracts would also change the server and SDK pins. Run `bun run test:app`
+after a clean install to check the paths used by Metro and `bun run test:sdk` for the server entry.
 React, Expo, NativeWind, Bloom and Oxy Services resolve from `bun.lock`. Build the Rust engine locally with `packages/engine/scripts/build-wasm.sh` for web or `build-android.sh` for Android. Never commit generated binaries.
 
 **`bun.lock` regeneration.** Always run `bun install` from the **monorepo root**,

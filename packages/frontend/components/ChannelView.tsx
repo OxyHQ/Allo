@@ -1,3 +1,4 @@
+import { useAlloHost } from '../lib/host';
 import {
   memo,
   useEffect,
@@ -9,8 +10,6 @@ import {
   type RefObject,
 } from 'react';
 import { FlatList, type FlatListProps, Platform, View } from 'react-native';
-import { useIsFocused } from 'expo-router';
-import { useBackWithFallback } from '@oxy.so/bloom/panel-routing/expo-router';
 import { useTranslation } from 'react-i18next';
 import { OxySignInButton } from '@oxy.so/services/ui/client';
 import { Button } from '@oxy.so/bloom/button';
@@ -87,6 +86,7 @@ import { publicVideo } from '@/lib/files/media';
 import { ChannelForm } from './ChannelForm';
 
 interface Props {
+  focused: boolean;
   channel: Channel;
   postId?: string;
   refresh: () => void;
@@ -96,10 +96,10 @@ const visibility = { viewAreaCoveragePercentThreshold: 10, minimumViewTime: 300 
 const placement = { base: 'bottom', md: 'center' } as const;
 const postKey = (turn: ChannelTurn) => turn.post.id;
 
-export function ChannelView({ channel, postId, refresh }: Props) {
+export function ChannelView({ channel, postId, refresh, focused }: Props) {
   const { t, i18n } = useTranslation();
   const reader = useReader();
-  const back = useBackWithFallback('/channels');
+  const { backToChannels: back, administers } = useAlloHost();
   const { chat, state } = useChats();
   const { recent } = useMailbox();
   const [editing, settings] = useState(false);
@@ -120,14 +120,13 @@ export function ChannelView({ channel, postId, refresh }: Props) {
   const gallery = useRef<ZoomableMediaGalleryHandle>(null);
   const { busy, error, run } = useTask();
   const { shareUrl, copied, reset } = useShare();
-  const focused = useIsFocused();
   const foreground = useScreenVisible();
   const active = focused && foreground;
   const target = channelTarget(channel);
   const path = `${reader.account ? target : `/${encodeURIComponent(channel.handle)}`}/posts`;
   const viewer = channel.viewer;
   const live = channel.state === 'live';
-  const admin = Boolean(live && reader.account && viewer?.admin);
+  const admin = Boolean(administers && live && reader.account && viewer?.admin);
   const isPrivate = channel.kind === 'private';
   const id = channel.conversationId;
   const member =
@@ -363,7 +362,7 @@ export function ChannelView({ channel, postId, refresh }: Props) {
       return;
     } else {
       const media = [];
-      for (const file of files) media.push(await uploadPublic(reader.account, file));
+      for (const file of files) media.push(await uploadPublic(reader.client, file));
       const { post } = await reader.write<{ post: ChannelPost }>(path, 'POST', { text, media });
       update(post, post.id);
     }
@@ -395,7 +394,7 @@ export function ChannelView({ channel, postId, refresh }: Props) {
     />
   ) : undefined;
   const followButton = reader.account ? (
-    !admin && live ? (
+    !viewer?.admin && live ? (
       <Button appearance={viewer?.following ? 'subtle' : 'solid'} onPress={follow} disabled={busy}>
         {t(`allo.channels.${followLabel}`)}
       </Button>

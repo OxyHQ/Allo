@@ -1,7 +1,7 @@
+import { useAlloHost } from '../lib/host';
 import { useEffect, useMemo, useState } from 'react';
 import { View, Pressable } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { router } from 'expo-router';
 import { List, type ListEntry, type ListAction } from '@oxy.so/bloom/list';
 import { ChatSearchField, type ChatPreview } from '@oxy.so/bloom/chat-list';
 import { PageHeader } from '@oxy.so/bloom/page-header';
@@ -42,7 +42,6 @@ import { useChats } from './Session';
 import { useMailbox } from './Mailbox';
 import { ChatPortrait } from './ChatPortrait';
 import { Notice } from './State';
-import { channelLink } from '@/lib/channels';
 import { inboxOrder, matchingChannels, type InboxChannel } from '@/lib/chat/channelRows';
 import { useInboxChannels } from './useInboxChannels';
 import { useChatBack } from './useChatBack';
@@ -85,6 +84,7 @@ export function Inbox({
   archived,
 }: Props) {
   const { t, i18n } = useTranslation();
+  const { navigate, close } = useAlloHost();
   const { chat, state } = useChats();
   const { folders, folder, setFolder, update, failed, query, search } = useMailbox();
   const { run, error, busy } = useTask();
@@ -146,7 +146,7 @@ export function Inbox({
           : undefined;
   useChatBack(active ? clear : undefined);
 
-  const compose = () => router.push('/new');
+  const compose = () => navigate({ screen: 'compose' });
   const activate = (id: string) => {
     if (editingPins) update({ type: 'pin', id });
     else if (selecting) toggle(id);
@@ -218,7 +218,7 @@ export function Inbox({
       return {
         id: `channel:${channel.id}`,
         disabled: selecting || editingPins,
-        onPress: () => router.push(channelLink(channel.handle)),
+        onPress: () => navigate({ screen: 'channel', handle: channel.handle }),
         swipeActions: read
           ? { left: [{ key: 'read', label: t('allo.inbox.markRead'), icon: RiMailOpenLine }] }
           : undefined,
@@ -444,7 +444,7 @@ export function Inbox({
               : pageTitle
         }
         titleAlign="start"
-        onBack={selecting ? clear : filtered ? () => changeFolder('all') : null}
+        onBack={clear ?? close ?? null}
         actions={
           editingPins ? (
             <Button
@@ -480,7 +480,7 @@ export function Inbox({
                 appearance="plain"
                 icon={RiPhoneLine}
                 accessibilityLabel={t('calls.title')}
-                onPress={() => router.push('/calls')}
+                onPress={() => navigate({ screen: 'calls' })}
               />
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -518,10 +518,10 @@ export function Inbox({
                       {t('allo.inbox.editPins')}
                     </DropdownMenuItem>
                   ) : null}
-                  <DropdownMenuItem onPress={() => router.push('/channels')}>
+                  <DropdownMenuItem onPress={() => navigate({ screen: 'channels' })}>
                     {t('tabs.channels')}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onPress={() => router.push('/settings')}>
+                  <DropdownMenuItem onPress={() => navigate({ screen: 'settings' })}>
                     {t('settings.title')}
                   </DropdownMenuItem>
                 </DropdownMenuContent>

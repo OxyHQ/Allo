@@ -1,10 +1,8 @@
 import { CryptoDigestAlgorithm, digest } from 'expo-crypto';
-import { OXY_BASE_URL, OXY_CLIENT_ID } from '@/config';
-import { accountRequest } from '../requests';
+import { type AccountClient, accountRequest, assertCurrent } from '../requests';
 import { validId } from '../links';
 import type { Attachment } from '../chat/record';
 import { validFile } from '../chat/files';
-import { assertCurrent } from './quality';
 import { multipart } from './transfer';
 
 const filename = 'attachment.bin';
@@ -21,7 +19,7 @@ interface Session {
   parts?: { partNumber: number; url: string }[];
   uploadedParts?: { partNumber: number }[];
 }
-async function largeUpload(account: string, bytes: Uint8Array<ArrayBuffer>) {
+async function largeUpload(account: AccountClient, bytes: Uint8Array<ArrayBuffer>) {
   const hash = await digest(CryptoDigestAlgorithm.SHA256, bytes);
   const sha256 = Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('');
   async function session(path: string, body?: unknown, method: 'GET' | 'POST' = 'POST') {
@@ -30,7 +28,7 @@ async function largeUpload(account: string, bytes: Uint8Array<ArrayBuffer>) {
       '/assets/uploads' + path,
       method,
       body,
-      OXY_BASE_URL,
+      account.oxyServices.baseURL,
     );
     return 'data' in result ? result.data : result;
   }
@@ -41,7 +39,7 @@ async function largeUpload(account: string, bytes: Uint8Array<ArrayBuffer>) {
     mime: 'application/octet-stream',
     visibility: 'private',
     encrypted: true,
-    app: OXY_CLIENT_ID,
+    app: account.clientId,
   });
   if (!opened.uploadId) return opened.file;
   const path = '/' + encodeURIComponent(opened.uploadId);
@@ -85,7 +83,7 @@ async function largeUpload(account: string, bytes: Uint8Array<ArrayBuffer>) {
   if (status.status !== 'completed') throw new Error('upload_failed');
   return status.file;
 }
-export async function sendEncrypted(account: string, bytes: Uint8Array<ArrayBuffer>) {
+export async function sendEncrypted(account: AccountClient, bytes: Uint8Array<ArrayBuffer>) {
   const token = assertCurrent(account);
   let file: FileIdentity | undefined;
   if (bytes.length > 94_371_840) {
@@ -94,8 +92,14 @@ export async function sendEncrypted(account: string, bytes: Uint8Array<ArrayBuff
     const form = new FormData();
     form.append('visibility', 'private');
     form.append('encrypted', 'true');
-    form.append('app', OXY_CLIENT_ID);
-    const response = await multipart(form, filename, bytes, OXY_BASE_URL + '/assets/upload', token);
+    form.append('app', account.clientId);
+    const response = await multipart(
+      form,
+      filename,
+      bytes,
+      account.oxyServices.baseURL + '/assets/upload',
+      token,
+    );
     if (!response.ok) throw new Error('upload_failed');
     type Result = { file?: FileIdentity; files?: FileIdentity[] };
     const raw = (await response.json()) as Result | { data: Result };
@@ -107,14 +111,14 @@ export async function sendEncrypted(account: string, bytes: Uint8Array<ArrayBuff
   return file.id;
 }
 
-export async function downloadEncrypted(account: string, file: Attachment) {
+export async function downloadEncrypted(account: AccountClient, file: Attachment) {
   if (!validFile(file)) throw new Error('invalid_file');
   const answer = await accountRequest<{ data?: { url: string }; url?: string }>(
     account,
     '/assets/' + encodeURIComponent(file.id) + '/url',
     'GET',
     undefined,
-    OXY_BASE_URL,
+    account.oxyServices.baseURL,
   );
   const url = answer.data?.url ?? answer.url;
   if (!url?.startsWith('https://')) throw new Error('missing_file');

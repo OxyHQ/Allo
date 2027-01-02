@@ -1,3 +1,4 @@
+import { useAlloHost } from '../../lib/host';
 import { useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { router } from 'expo-router';
@@ -23,10 +24,10 @@ import { chatPath } from '@/lib/links';
 import { usePeople } from '@/lib/people/usePeople';
 import { useMailbox } from '../Mailbox';
 import { useChats } from '../Session';
-import { home, Notice } from '../State';
+import { Notice } from '../State';
 import { ContactPanel, ContactPortrait, FavoritePortrait } from '../profile/ContactPanel';
 import { useChatBack } from '../useChatBack';
-import { useCalls } from './Calls';
+import { useCalls } from './CallActions';
 
 type Choice = { room: Conversation; entry?: CallEntry };
 type Filter = 'recent' | 'missed' | 'contacts';
@@ -35,6 +36,7 @@ const keyOf = ({ room, entry }: Choice) => (entry ? entry.message.id : room.id);
 /** Reading a row selects it. Only the labelled call controls can place a call. */
 export function CallHistory() {
   const { t, i18n } = useTranslation();
+  const { home } = useAlloHost();
   const { chat, state } = useChats();
   const { colors } = useTheme();
   const account = chat?.accountId ?? '';

@@ -25,8 +25,9 @@ to an installed release.
 
 Use [the typed helpers](lib/links.ts) as the contract. The
 [fixtures](__tests__/links.test.ts) check both URL forms. For another app see
-[the migration guide](../../docs/bloom-migration.md). These helpers are local
-to the Expo client. Allo owns sign-in and opens a draft. Only an explicit user
+[the migration guide](../../docs/bloom-migration.md). Other clients import these helpers
+from `@oxy.so/allo-sdk/links`. Mention web uses [the same screens](../../docs/platform/sdk.md#embed-on-the-web)
+through `@oxy.so/allo-sdk/react`. Opening a share destination prepares a draft. Only an explicit user
 action sends it.
 
 | Action | Web | App |

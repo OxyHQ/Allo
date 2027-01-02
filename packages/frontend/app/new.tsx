@@ -1,10 +1,5 @@
-import { Gate } from '@/components/Session';
-import { NewChat } from '@/components/NewChat';
+import { AlloComposeScreen } from '@/components/ChatScreens';
 
 export default function New() {
-  return (
-    <Gate>
-      <NewChat />
-    </Gate>
-  );
+  return <AlloComposeScreen />;
 }

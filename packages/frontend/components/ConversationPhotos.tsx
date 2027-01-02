@@ -23,7 +23,7 @@ import type { Attachment, Message } from '@/lib/chat/record';
 import { downloadEncrypted } from '@/lib/files/assets';
 import { createPreview } from '@/lib/files/preview';
 import { medium, type Preview } from '@/lib/files/media';
-import { assertCurrent } from '@/lib/files/quality';
+import { type AccountClient, assertCurrent, useAlloAccount } from '../lib/requests';
 import { photoPolicy, PhotoPool, photoAspect } from '@/lib/files/photos';
 import { Notice } from './State';
 
@@ -34,8 +34,7 @@ type Photos = {
 };
 const Context = createContext<Photos | null>(null);
 
-function createPool(chat: AlloChat) {
-  const account = chat.accountId;
+function createPool(chat: AlloChat, account: AccountClient) {
   return new PhotoPool(async (file, live) => {
     const format = medium(file.mime);
     if (format?.kind !== 'image' || !live()) return;
@@ -77,24 +76,25 @@ export function ConversationPhotos({
     AppState.currentState == null || AppState.currentState === 'active',
   );
   const active = useScreenVisible() && front;
-  const [viewer, setViewer] = useState<{ album: Album; scope: string; chat: AlloChat }>();
-  const pool = useMemo(() => (active ? createPool(chat) : null), [active, chat]);
+  const account = useAlloAccount(chat.accountId);
+  const [viewer, setViewer] = useState<{ album: Album; scope: string; pool: PhotoPool }>();
+  const pool = useMemo(() => (active ? createPool(chat, account) : null), [active, chat, account]);
   const photos = useMemo<Photos | null>(
     () =>
       pool && {
         pool,
         show(file, ordered) {
           const album = pool.album(file, ordered);
-          if (album) setViewer({ album, scope, chat });
+          if (album) setViewer({ album, scope, pool });
         },
       },
-    [pool, scope, chat],
+    [pool, scope],
   );
   const valid =
     viewer &&
     active &&
     viewer.scope === scope &&
-    viewer.chat === chat &&
+    viewer.pool === pool &&
     viewer.album.images.every(({ file }) =>
       messages.some((item) => item.attachment === file && !item.pending),
     );

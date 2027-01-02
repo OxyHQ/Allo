@@ -22,7 +22,7 @@ import type { usePeople } from '@/lib/people/usePeople';
 import { useMailbox } from '../Mailbox';
 import { ChatPortrait } from '../ChatPortrait';
 import { useChats } from '../Session';
-import { useCalls } from '../calls/Calls';
+import { useCalls } from '../calls/CallActions';
 
 type People = ReturnType<typeof usePeople>;
 

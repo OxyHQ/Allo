@@ -1,25 +1,27 @@
 import { useOxy } from '@oxy.so/services/ui/client';
 import type { Channel, ChannelPost } from '@allo/shared-types';
-import { ALLO_PLATFORM_URL, OXY_BASE_URL } from '@/config';
 import { request, type Method } from './chat/http';
 import type { Message, Reaction } from './chat/record';
-import { accountRequest, useRead } from './requests';
+import { accountRequest, useAlloAccount, useRead } from './requests';
+import { useAlloHost } from './host';
 
 export type ChannelPage<T> = { items: T[]; nextCursor?: string | null };
 export function useReader() {
   const { user, canUsePrivateApi, isAuthResolved, isPrivateApiPending } = useOxy();
   const account = canUsePrivateApi ? user?.id : undefined;
+  const client = useAlloAccount(account ?? '');
   return {
     account,
+    client,
     pending: !isAuthResolved || isPrivateApiPending,
     read<T>(path: string) {
       return account
-        ? accountRequest<T>(account, '/v1/channels' + path)
-        : request<T>(ALLO_PLATFORM_URL, '/public/channels' + path, 'GET', {});
+        ? accountRequest<T>(client, '/v1/channels' + path)
+        : request<T>(client.api, '/public/channels' + path, 'GET', {});
     },
     write<T>(path: string, method: Method, body?: unknown) {
       if (!account) throw new Error('signed_out');
-      return accountRequest<T>(account, '/v1/channels' + path, method, body);
+      return accountRequest<T>(client, '/v1/channels' + path, method, body);
     },
   };
 }
@@ -30,6 +32,7 @@ interface Owner {
 function useChannelOwners(enabled: boolean) {
   const { user, activeSessionId } = useOxy();
   const me = enabled ? user?.id : undefined;
+  const client = useAlloAccount(me ?? '');
   const account = { id: me ?? '', name: user?.name?.displayName || user?.username || me || '' };
   const others = useRead(me ? 'channel-owners' : null, async () => {
     if (!me) return [];
@@ -40,11 +43,11 @@ function useChannelOwners(enabled: boolean) {
       }[];
     };
     const result = await accountRequest<Accounts | { data: Accounts }>(
-      me,
+      client,
       '/accounts',
       'GET',
       undefined,
-      OXY_BASE_URL,
+      client.oxyServices.baseURL,
     );
     const rows = 'data' in result ? result.data : result;
     return rows.accounts
@@ -64,13 +67,16 @@ function useChannelOwners(enabled: boolean) {
 }
 
 export function useOwners() {
-  return useChannelOwners(true).choices;
+  const { administers } = useAlloHost();
+  return useChannelOwners(administers).choices;
 }
 
 export function useFollowed(enabled = true) {
   const reader = useReader();
+  const { administers } = useAlloHost();
   const active = Boolean(enabled && !reader.pending && reader.account);
-  const owners = useChannelOwners(active);
+  const { api, clientId } = reader.client;
+  const owners = useChannelOwners(active && administers);
   const list = owners.choices
     .slice(0, 25)
     .map((row) => row.id)
@@ -78,16 +84,18 @@ export function useFollowed(enabled = true) {
   // Wait for the account list before querying admin channels. Otherwise
   // mounting one inbox fetches the same follows twice for multi-account users.
   const scope =
-    active && !owners.pending && list
-      ? JSON.stringify([reader.account, owners.session, list])
+    active && !owners.pending && (!administers || list)
+      ? JSON.stringify([api, clientId, reader.account, owners.session, list])
       : null;
   const result = useRead(scope, async () => {
     const [follows, admin] = await Promise.all([
       reader.read<ChannelPage<Channel>>('?followed=1&limit=50'),
-      reader.read<ChannelPage<Channel>>('/admin?accounts=' + encodeURIComponent(list)),
+      administers && list
+        ? reader.read<ChannelPage<Channel>>('/admin?accounts=' + encodeURIComponent(list))
+        : null,
     ]);
     const map = new Map<string, Channel>();
-    for (const row of [...follows.items, ...admin.items]) map.set(row.id, row);
+    for (const row of [...follows.items, ...(admin?.items ?? [])]) map.set(row.id, row);
     return [...map.values()];
   });
   return { ...result, reader, scope };

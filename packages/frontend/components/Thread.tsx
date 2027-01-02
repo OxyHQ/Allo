@@ -1,3 +1,4 @@
+import { useAlloHost } from '../lib/host';
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { FlatList, View, type FlatListProps, type TextInput } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -47,10 +48,10 @@ import {
 import { isPhoto } from '@/lib/files/photos';
 import { useMailbox } from './Mailbox';
 import { useChats } from './Session';
-import { Notice, home } from './State';
-import { saveAttachment, useAttachments } from './Attachments';
+import { Notice } from './State';
+import { useAttachments } from './Attachments';
 import { useVoiceMessage } from './VoiceMessage';
-import { useCalls } from './calls/Calls';
+import { useCalls } from './calls/CallActions';
 import { ChatPortrait } from './ChatPortrait';
 import { EmojiPanel, ForwardPicker } from './ChatTools';
 import { ChatTurn } from './ChatTurn';
@@ -90,6 +91,7 @@ export function Thread({
   open,
 }: Props) {
   const { t, i18n } = useTranslation();
+  const { home } = useAlloHost();
   const { chat, state } = useChats();
   const calls = useCalls();
   const { folders, update, drafts, recent } = useMailbox();
@@ -267,10 +269,7 @@ export function Thread({
     if (action === 'copy') return copy(turnText(item.text, Boolean(item.attachment)).body);
     if (action === 'download' && item.attachment) {
       const file = item.attachment;
-      return void run(
-        () => saveAttachment(chat, file, () => live.current),
-        'allo.attachment.notOpened',
-      );
+      return void run(() => files.save(file, () => live.current), 'allo.attachment.notOpened');
     }
     if (!replies) return;
     if (action === 'reply') {
@@ -410,6 +409,7 @@ export function Thread({
               reveal(undefined);
             }}
             placeholder={t('allo.thread.search')}
+            accessibilityLabel={t('allo.thread.search')}
             autoFocus
             onSubmit={() => find(-1)}
           />

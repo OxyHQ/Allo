@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Gate, useChats } from '@/components/Session';
 import { Page, Failure } from '@/components/State';
 import { useEffect } from 'react';
-import { accountRequest, useRead } from '@/lib/requests';
+import { accountRequest, useAlloAccount, useRead } from '../../../lib/requests';
 import { validId, chatPath } from '@/lib/links';
 import { HOMIIO_URL } from '@/config';
 
@@ -17,10 +17,11 @@ function TeamChat() {
   const { t } = useTranslation();
   const { source, ref } = useLocalSearchParams<{ source: string; ref: string }>();
   const { chat } = useChats();
+  const account = useAlloAccount(chat?.accountId ?? '');
   const answer = useRead(chat ? 'team:' + source + ':' + ref : null, async () => {
     if (!chat || source !== 'homiio' || !validId(ref)) throw new Error('team_unavailable');
     const response = await accountRequest<Team | { data: Team }>(
-      chat.accountId,
+      account,
       '/api/evictions/' + encodeURIComponent(ref) + '/team-chat/operations',
       'POST',
       { action: 'open' },
@@ -39,7 +40,7 @@ function TeamChat() {
       t('team.title'),
       async () => {
         await accountRequest(
-          chat.accountId,
+          account,
           '/api/team-chat/finalize',
           'POST',
           { operationId: operation.id },

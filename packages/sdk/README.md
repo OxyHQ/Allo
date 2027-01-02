@@ -1,11 +1,65 @@
 # Allo SDK
 
-- `@oxy.so/allo-sdk/server`: the managed-team snapshot read, for backends.
-  Requires `@oxy.so/core >=7 <8` (an optional peer: the root entry never loads it).
+The root entry exports the `TeamSnapshot` type. Choose an entry point for the
+work you need.
 
-The root entry re-exports the `TeamSnapshot` type. For conversations and sharing,
-see [Allo's app links](../frontend/README.md#links-from-mention-and-other-apps).
-The Expo app owns the chat screens and device integration.
+- `@oxy.so/allo-sdk/react` exports the Expo inbox, conversation, recipient picker,
+  public channel and account-scoped provider for approved first-party web apps.
+- `@oxy.so/allo-sdk/links` builds HTTPS and app links. It runs without React.
+- `@oxy.so/allo-sdk/copy-worker` installs the packaged web worker at build time.
+- `@oxy.so/allo-sdk/server` reads managed-team snapshots on a backend. This
+  entry needs `@oxy.so/core >=7 <8`. Web and Expo peers are optional for servers.
+
+## Embed a web conversation
+
+Install the Expo and React peers listed in the package manifest in your host.
+Use the host's existing Bloom theme, Oxy provider and NativeWind pipeline.
+Include the SDK's `dist/react/components/*.mjs` in Tailwind's source scan.
+In a Node build step before Metro starts or exports, install the worker from
+the same version of the SDK.
+
+```js
+import { copyAlloWorker } from '@oxy.so/allo-sdk/copy-worker';
+
+await copyAlloWorker('public');
+```
+
+Serve `/allo-engine.js` directly as JavaScript on the host origin, including
+on deep links. Exclude it from HTML fallback and service worker caches. Keep
+the host's worker policy scoped to its own origin. See the
+[host checklist](../../docs/platform/sdk.md#embed-on-the-web).
+
+Keep the provider on the parent route while its child screens change. Load that
+route on demand. The host maps typed destinations to its router.
+
+```tsx
+import {
+  AlloChatProvider, AlloConversationScreen, AlloInboxScreen, type AlloNavigate,
+} from '@oxy.so/allo-sdk/react';
+
+export function Chats({ id, language, navigate }: {
+  id?: string;
+  language: string;
+  navigate: AlloNavigate;
+}) {
+  return (
+    <AlloChatProvider deviceName="Example web" language={language} navigate={navigate}>
+      {id ? <AlloConversationScreen id={id} /> : <AlloInboxScreen />}
+    </AlloChatProvider>
+  );
+}
+```
+
+For URL drafts, pass `onDraftAccepted` to the conversation or compose screen to
+remove `text` and `to` from the active route. The callback runs when the signed-in
+session receives the draft. Keep the route mounted and give each new navigation
+a separate screen key. No action is sent on receipt.
+
+Use `AlloComposeScreen` for a draft and optional suggested recipients, and
+`AlloChannelScreen` for a channel handle and optional post ID. `onClose` hands
+exit back to the host. `onCall` lets it open Allo for a call. The reader
+confirms the action in Allo. The SDK never starts a call or sends a draft
+because a route loaded.
 
 ## Reading a team snapshot
 

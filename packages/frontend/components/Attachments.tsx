@@ -16,11 +16,17 @@ import { randomUUID } from 'expo-crypto';
 import { useScreenVisible } from '@oxy.so/bloom/screen';
 import { Button } from '@oxy.so/bloom/button';
 import { RiAttachmentLine } from '@oxy.so/bloom/icons/RiAttachmentLine';
-import { useTask } from '@/lib/requests';
+import {
+  type AccountClient,
+  assertCurrent,
+  isCurrentAccount,
+  useAlloAccount,
+  useTask,
+} from '../lib/requests';
 import { sendEncrypted, downloadEncrypted } from '@/lib/files/assets';
 import { saveLocal, releaseLocal } from '@/lib/files/transfer';
 import { prepare } from '@/lib/files/pick';
-import { assertCurrent, entitled, encoding, readQuality } from '@/lib/files/quality';
+import { entitled, encoding, readQuality } from '../lib/files/quality';
 import type { AlloChat } from '@/lib/chat/chat';
 import type { Attachment } from '@/lib/chat/record';
 import { Notice } from './State';
@@ -73,8 +79,10 @@ export function AttachmentLink({
 
 function DocumentLink({ file, chat, maxWidth, outgoing }: AttachmentProps) {
   const { t, i18n } = useTranslation();
+  const account = useAlloAccount(chat.accountId);
   const { busy, error, run } = useTask();
-  const [preview, show] = useState<Preview>();
+  const [loaded, show] = useState<{ account: AccountClient; preview: Preview }>();
+  const preview = loaded?.account === account ? loaded.preview : undefined;
   const held = useRef<Preview>(undefined);
   const ticket = useRef(0);
   const visible = useScreenVisible();
@@ -94,7 +102,7 @@ function DocumentLink({ file, chat, maxWidth, outgoing }: AttachmentProps) {
     show(undefined);
   }, []);
   useEffect(() => {
-    if (!visible) {
+    if (!visible || !isCurrentAccount(account)) {
       close();
       return;
     }
@@ -107,23 +115,23 @@ function DocumentLink({ file, chat, maxWidth, outgoing }: AttachmentProps) {
       held.current?.dispose();
       held.current = undefined;
     };
-  }, [visible, close]);
+  }, [visible, close, account]);
   function open(save: boolean) {
     void run(async () => {
       const attempt = ++ticket.current;
-      const encrypted = await downloadEncrypted(chat.accountId, file);
+      const encrypted = await downloadEncrypted(account, file);
       if (attempt !== ticket.current) return;
       const bytes = await chat.openFile(file, encrypted);
       try {
         if (attempt !== ticket.current) return;
-        assertCurrent(chat.accountId);
+        assertCurrent(account);
         if (save || !format) return await saveLocal(bytes, name);
         const next = await createPreview(format, bytes);
         try {
           if (attempt !== ticket.current) return;
-          assertCurrent(chat.accountId);
+          assertCurrent(account);
           held.current = next;
-          show(next);
+          show({ account, preview: next });
         } finally {
           if (held.current !== next) next.dispose();
         }
@@ -179,19 +187,6 @@ function DocumentLink({ file, chat, maxWidth, outgoing }: AttachmentProps) {
       <Notice message={error} />
     </View>
   );
-}
-
-export async function saveAttachment(chat: AlloChat, file: Attachment, live: () => boolean) {
-  const encrypted = await downloadEncrypted(chat.accountId, file);
-  if (!live()) return;
-  const bytes = await chat.openFile(file, encrypted);
-  try {
-    if (!live()) return;
-    assertCurrent(chat.accountId);
-    await saveLocal(bytes, file.name);
-  } finally {
-    bytes.fill(0);
-  }
 }
 
 function pickedFile(asset: DocumentPickerAsset): PendingAttachment {
@@ -286,14 +281,20 @@ export function AddAttachment({
 }
 
 export function useAttachments(chat: AlloChat | null, draft: ChatDraft, target?: string) {
-  const scope = useRef<{ chat: AlloChat | null; draft: ChatDraft; target?: string }>(undefined);
+  const account = useAlloAccount(chat?.accountId ?? '');
+  const scope = useRef<{
+    chat: AlloChat | null;
+    account: AccountClient;
+    draft: ChatDraft;
+    target?: string;
+  }>(undefined);
   const { busy, error, run, setError } = useTask();
   useEffect(() => {
-    scope.current = { chat, draft, target };
+    scope.current = { chat, account, draft, target };
     return () => {
       scope.current = undefined;
     };
-  }, [chat, draft, target]);
+  }, [chat, account, draft, target]);
   function isCurrent() {
     const held = scope.current;
     return () =>
@@ -301,9 +302,25 @@ export function useAttachments(chat: AlloChat | null, draft: ChatDraft, target?:
         held &&
           held === scope.current &&
           held.chat === chat &&
+          held.account === account &&
           held.draft === draft &&
           held.target === target,
       );
+  }
+
+  async function save(file: Attachment, live: () => boolean) {
+    const current = isCurrent();
+    if (!chat || !current() || !live()) return;
+    const encrypted = await downloadEncrypted(account, file);
+    if (!current() || !live()) return;
+    const bytes = await chat.openFile(file, encrypted);
+    try {
+      if (!current() || !live()) return;
+      assertCurrent(account);
+      await saveLocal(bytes, file.name);
+    } finally {
+      bytes.fill(0);
+    }
   }
 
   function pick(kind: string) {
@@ -311,14 +328,14 @@ export function useAttachments(chat: AlloChat | null, draft: ChatDraft, target?:
     const remaining = attachmentLimit - draft.snapshot().items.length;
     if (!chat || !target || !remaining || busy || draft.snapshot().sending) return;
     void run(async () => {
-      assertCurrent(chat.accountId);
+      assertCurrent(account);
       const selected = await choose(kind, remaining);
       if (!live()) {
         for (const asset of selected) releaseLocal(asset.uri);
         return;
       }
       try {
-        assertCurrent(chat.accountId);
+        assertCurrent(account);
       } catch (error) {
         for (const asset of selected) releaseLocal(asset.uri);
         throw error;
@@ -334,7 +351,7 @@ export function useAttachments(chat: AlloChat | null, draft: ChatDraft, target?:
       return;
     }
     try {
-      assertCurrent(chat.accountId);
+      assertCurrent(account);
     } catch {
       photo.release();
       setError('allo.attachment.notOpened');
@@ -356,7 +373,7 @@ export function useAttachments(chat: AlloChat | null, draft: ChatDraft, target?:
     void run(async () => {
       const format = medium(file.mime);
       if (format?.kind !== 'image') return;
-      const encrypted = await downloadEncrypted(chat.accountId, file);
+      const encrypted = await downloadEncrypted(account, file);
       if (!live()) return;
       const bytes = await chat.openFile(file, encrypted);
       try {
@@ -365,7 +382,7 @@ export function useAttachments(chat: AlloChat | null, draft: ChatDraft, target?:
         let handedOff = false;
         try {
           if (!live()) return;
-          assertCurrent(chat.accountId);
+          assertCurrent(account);
           const item = pickedFile({
             uri: copy.uri,
             name: safeName(file.name),
@@ -389,7 +406,6 @@ export function useAttachments(chat: AlloChat | null, draft: ChatDraft, target?:
     let settings: Promise<ReturnType<typeof encoding>> | undefined;
     return async (item: PendingAttachment, caption: string) => {
       if (!chat || !target || !live()) throw new Error('chat_closed');
-      const account = chat.accountId;
       settings ??= readQuality(account)
         .catch(() => 'hd' as const)
         .then(async (quality) =>
@@ -408,5 +424,5 @@ export function useAttachments(chat: AlloChat | null, draft: ChatDraft, target?:
       }
     };
   }
-  return { pick, capture, upload, reattach, busy, error, clearError: () => setError('') };
+  return { pick, capture, upload, reattach, save, busy, error, clearError: () => setError('') };
 }

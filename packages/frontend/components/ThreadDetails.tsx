@@ -1,7 +1,7 @@
+import { useAlloHost } from '../lib/host';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { setStringAsync } from 'expo-clipboard';
-import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Breadcrumb, BreadcrumbItem } from '@oxy.so/bloom/breadcrumb';
 import { Button } from '@oxy.so/bloom/button';
@@ -22,7 +22,7 @@ import {
 } from '@/lib/chat/profile';
 import type { Conversation } from '@/lib/chat/record';
 import { groupTitle as groupName } from '@/lib/chat/mailbox';
-import { chatPath } from '@/lib/links';
+import { conversationTarget } from '@/lib/links';
 import { usePeople } from '@/lib/people/usePeople';
 import { useTask } from '@/lib/requests';
 import { useMailbox } from './Mailbox';
@@ -63,6 +63,7 @@ function Inspector({
   account,
 }: Props & { account: string }) {
   const { t } = useTranslation();
+  const { navigate } = useAlloHost();
   const { state } = useChats();
   const { colors } = useTheme();
   const { folders, failed, update } = useMailbox();
@@ -122,7 +123,7 @@ function Inspector({
     const id = room?.id || peer;
     if (onMessage) return onMessage(id);
     close();
-    router.push(chatPath(id));
+    navigate(conversationTarget(id));
   };
   const quiet = room && folders.quiet[room.id];
   const glyph = { width: 20, height: 20, fill: colors.textSecondary };

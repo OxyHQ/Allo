@@ -1,3 +1,4 @@
+import mark from '../assets/images/allo-mark.png';
 import {
   createContext,
   useContext,
@@ -15,21 +16,21 @@ import { List } from '@oxy.so/bloom/list';
 import { EmptyState } from '@oxy.so/bloom/empty-state';
 import { useTheme } from '@oxy.so/bloom/theme';
 import { RiBroadcastLine } from '@oxy.so/bloom/icons/RiBroadcastLine';
-import { router } from 'expo-router';
+import { useAlloHost } from '../lib/host';
 import { AlloChat, initialSnapshot } from '@/lib/chat/chat';
 import { createInstallation } from '@/lib/chat/installation';
-import { ALLO_PLATFORM_URL, OXY_CLIENT_ID } from '@/config';
 import { Mailbox } from './Mailbox';
 import { Effects } from './Effects';
-import { Calls } from './calls/Calls';
-import { Push } from './Push';
-import { oxyServices } from '@/lib/oxy';
-
+import { Page } from './State';
 const Context = createContext<AlloChat | null>(null);
 const emptySubscribe = () => () => {};
 const empty = () => initialSnapshot;
+export function useChatClient() {
+  return useContext(Context);
+}
+
 export function useChats() {
-  const chat = useContext(Context);
+  const chat = useChatClient();
   const state = useSyncExternalStore(
     chat?.subscribe ?? emptySubscribe,
     chat?.getSnapshot ?? empty,
@@ -39,11 +40,16 @@ export function useChats() {
 }
 
 export function Session({ children }: { children: ReactNode }) {
-  const { user, activeSessionId, canUsePrivateApi } = useOxy();
+  const { user, activeSessionId, canUsePrivateApi, oxyServices } = useOxy();
+  const { api, clientId, deviceName } = useAlloHost();
   const { getAppAssertion } = useAppAssertion();
   const account = canUsePrivateApi ? user?.id : undefined;
-  const key = account ? JSON.stringify([account, activeSessionId]) : '';
-  const [session, setSession] = useState<{ key: string; chat: AlloChat | null }>();
+  const key = account ? JSON.stringify([account, activeSessionId, clientId, api]) : '';
+  const [session, setSession] = useState<{
+    key: string;
+    oxyServices: typeof oxyServices;
+    chat: AlloChat | null;
+  }>();
   useEffect(() => {
     if (!account) return;
     let live = true;
@@ -53,10 +59,10 @@ export function Session({ children }: { children: ReactNode }) {
       chat = new AlloChat(
         {
           account,
-          api: ALLO_PLATFORM_URL,
+          api,
           platform: Platform.OS === 'web' ? 'web' : 'android',
-          name: Platform.OS === 'web' ? 'Allo Web' : 'Allo Android',
-          clientId: OXY_CLIENT_ID,
+          name: deviceName,
+          clientId,
           token: async () => (current() ? oxyServices.session.accessToken : null),
           appAssertion: async () => {
             if (!current()) return null;
@@ -67,32 +73,28 @@ export function Session({ children }: { children: ReactNode }) {
         createInstallation(account),
       );
     } catch {
-      setSession({ key, chat: null });
+      setSession({ key, oxyServices, chat: null });
       return;
     }
-    setSession({ key, chat });
+    setSession({ key, oxyServices, chat });
     void chat.start().catch(() => console.warn('Allo could not start this device'));
     return () => {
       live = false;
       void chat.stop().catch(() => console.warn('Allo could not close this session'));
     };
-  }, [account, getAppAssertion, key]);
-  const current = session?.key === key ? session.chat : null;
+  }, [account, api, clientId, deviceName, getAppAssertion, key, oxyServices]);
+  const current = session?.key === key && session.oxyServices === oxyServices ? session.chat : null;
   return (
     <Mailbox key={key} account={account}>
       <Context.Provider value={current}>
-        {current ? (
-          <>
-            <Effects />
-            <Push />
-          </>
-        ) : null}
-        <Calls chat={current}>{children}</Calls>
+        {current ? <Effects /> : null}
+        {children}
       </Context.Provider>
     </Mailbox>
   );
 }
 export function Invitation() {
+  const { navigate, close } = useAlloHost();
   const { t } = useTranslation();
   const theme = useTheme();
   return (
@@ -103,7 +105,7 @@ export function Invitation() {
           resizeMode="contain"
           style={{ width: 80, height: 80 }}
           className="rounded-2xl"
-          source={require('../assets/images/allo-mark.png')}
+          source={mark}
         />
         <Text accessibilityRole="header" variant="title-1-semibold" style={{ textAlign: 'center' }}>
           {t('auth.title')}
@@ -115,29 +117,44 @@ export function Invitation() {
           {t('auth.description')}
         </Text>
         <OxySignInButton />
-        <Button appearance="plain" icon={RiBroadcastLine} onPress={() => router.push('/channels')}>
+        <Button
+          appearance="plain"
+          icon={RiBroadcastLine}
+          onPress={() => navigate({ screen: 'channels' })}
+        >
           {t('tabs.channels')}
         </Button>
       </View>
-      <View className="flex-row gap-2">
-        <Button appearance="plain" href="https://mention.org/">
-          {t('footer.mention')}
-        </Button>
-        <Button appearance="plain" href="https://oxy.so/">
-          {t('footer.builtByOxy')}
-        </Button>
-      </View>
+      {!close ? (
+        <View className="flex-row gap-2">
+          <Button appearance="plain" href="https://mention.org/">
+            {t('footer.mention')}
+          </Button>
+          <Button appearance="plain" href="https://oxy.so/">
+            {t('footer.builtByOxy')}
+          </Button>
+        </View>
+      ) : null}
     </View>
   );
 }
 export function Gate({ children }: { children: ReactNode }) {
   const { isAuthResolved, user, isPrivateApiPending } = useOxy();
+  const { navigate, close } = useAlloHost();
   const { chat, state } = useChats();
   const { t } = useTranslation();
-  if (!isAuthResolved || isPrivateApiPending) return <List loading />;
-  if (!user) return <Invitation />;
+  const fallback = (body: ReactNode) =>
+    close ? (
+      <Page title={t('tabs.chats')} onBack={close}>
+        {body}
+      </Page>
+    ) : (
+      body
+    );
+  if (!isAuthResolved || isPrivateApiPending) return fallback(<List loading />);
+  if (!user) return fallback(<Invitation />);
   if (!chat || state.phase === 'unavailable' || state.phase === 'revoked')
-    return (
+    return fallback(
       <EmptyState
         title={t('allo.chats.unavailable')}
         description={t('allo.chats.unavailableHint')}
@@ -149,9 +166,12 @@ export function Gate({ children }: { children: ReactNode }) {
               }
             : undefined
         }
-        secondaryAction={{ label: t('settings.title'), onPress: () => router.push('/settings') }}
-      />
+        secondaryAction={{
+          label: t('settings.title'),
+          onPress: () => navigate({ screen: 'settings' }),
+        }}
+      />,
     );
-  if (state.phase === 'starting') return <List loading />;
+  if (state.phase === 'starting') return fallback(<List loading />);
   return children;
 }

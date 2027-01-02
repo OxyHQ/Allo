@@ -1,12 +1,4 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AppState, Platform, View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
@@ -34,6 +26,7 @@ import { chatPath } from '@/lib/links';
 import { Notice } from '../State';
 import { CallAudio } from './CallAudio';
 import { CallVideo } from './CallVideo';
+import { CallContext } from './CallActions';
 import { CallStage } from './CallStage';
 
 type Client = {
@@ -42,9 +35,6 @@ type Client = {
   media: WebRtcCallMedia;
   camera: ReturnType<typeof watchCallCamera>;
 };
-type Actions = { active: boolean; start?: (id: string, mode: CallMode) => void };
-const Context = createContext<Actions>({ active: false });
-export const useCalls = () => useContext(Context);
 const empty = () => null;
 const noop = () => () => {};
 
@@ -102,7 +92,7 @@ export function Calls({ chat, children }: { chat: AlloChat | null; children: Rea
         }
       : undefined;
   return (
-    <Context.Provider value={{ start, active: active || starting }}>
+    <CallContext.Provider value={{ start, active: active || starting }}>
       {current && view && active ? (
         <Stage key={view.id} client={current} view={view} fail={fail} />
       ) : null}
@@ -115,7 +105,7 @@ export function Calls({ chat, children }: { chat: AlloChat | null; children: Rea
           <Notice message={error} />
         </View>
       ) : null}
-    </Context.Provider>
+    </CallContext.Provider>
   );
 }
 

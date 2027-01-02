@@ -1,6 +1,6 @@
+import { useAlloHost } from '../../lib/host';
 import { useMemo, useState } from 'react';
 import { View } from 'react-native';
-import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@oxy.so/bloom/button';
 import { ResponsiveGrid } from '@oxy.so/bloom/grid';
@@ -21,6 +21,7 @@ import { useChats } from '../Session';
 export function ProfileMedia({ room }: { room?: Conversation }) {
   const { chat, state } = useChats();
   const { t } = useTranslation();
+  const { navigate } = useAlloHost();
   const { colors } = useTheme();
   const { width, onLayout } = useContainerWidth();
   const [photosShown, morePhotos] = useState(6);
@@ -42,12 +43,7 @@ export function ProfileMedia({ room }: { room?: Conversation }) {
         tone={overPhoto ? 'neutral' : undefined}
         icon={RiChat3Line}
         accessibilityLabel={t('profileUI.viewInChat', { name })}
-        onPress={() =>
-          router.push({
-            pathname: '/c/[id]/[messageId]',
-            params: { id: room.id, messageId: event },
-          })
-        }
+        onPress={() => navigate({ screen: 'conversation', id: room.id, messageId: event })}
       />
     ) : null;
   return (

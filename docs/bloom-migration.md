@@ -2,14 +2,15 @@
 
 Allo runs one React Native app for web and Android. Expo Router owns its
 routes, Bloom supplies the React components and Oxy Services handles sign-in.
-A client such as Mention opens an Allo destination. The reader reviews the
-recipient and draft in Allo and chooses whether to send.
+Mention web mounts [the shared chat screens](./platform/sdk.md#embed-on-the-web)
+under its own chat route. Mobile hosts can open Allo by URL. The reader
+reviews the recipient and draft and chooses whether to send.
 
 ## Choose a destination
 
 | Existing feature in the host app | Expo integration |
 | --- | --- |
-| Inbox or chat tab | Open `https://allo.you/`. Keep the host's own route if existing links point to it. |
+| Inbox or chat tab | Use the shared web inbox or open `https://allo.you/`. Preserve existing host routes. |
 | Message on a profile | Pass the Oxy account ID to `directLinks`. A profile handle can change. |
 | Reopen a conversation or message | Use the conversation ID with `directLinks` or the conversation and event IDs with `messageLinks`. |
 | Share a post, clip or story | Pass the user-approved permalink to `shareLinks`. Include suggested Oxy account IDs only when the reader selected them. |
@@ -18,11 +19,10 @@ recipient and draft in Allo and chooses whether to send.
 
 The [URL contract](../packages/frontend/README.md#links-from-mention-and-other-apps)
 covers both HTTPS and `allo://`. The [TypeScript helpers](../packages/frontend/lib/links.ts)
-belong to the Expo app. Another repository can keep a small URL adapter and
-verify it against the [same examples](../packages/frontend/__tests__/links.test.ts).
-It needs no checkout of Allo, device registration or chat service credentials.
+ship as `@oxy.so/allo-sdk/links`. They share [the app's fixtures](../packages/frontend/__tests__/links.test.ts).
+Opening links needs no checkout of Allo, device registration or chat service credentials.
 
-## Update the host
+## Update a link-based host
 
 1. Remove the old client library import, local package path, compiler step and
    bundled engine from the host's chat entry point. Keep unrelated app features

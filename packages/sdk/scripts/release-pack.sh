@@ -16,8 +16,16 @@ fi
 bun ../frontend/scripts/build-worker.ts --sdk
 bun pm pack --ignore-scripts --quiet --destination "$destination"
 
+# Oxy gives each package a dedicated directory. Reject an ambiguous tarball
+# rather than checking one worker against an unrelated package.
+archives=("$destination"/*.tgz)
+if [[ ${#archives[@]} -ne 1 || ! -f "${archives[0]}" ]]; then
+  echo "Expected one packed Allo SDK in $destination" >&2
+  exit 1
+fi
+
 # The worker is an asset, deliberately absent from the JS export map.
 # Oxy checks the entry points. Verify the packed asset and checksum as well.
 for file in allo-engine.js allo-engine.js.sha256; do
-  tar -xzOf "$destination"/*.tgz "package/dist/worker/$file" | cmp - "dist/worker/$file"
+  tar -xzOf "${archives[0]}" "package/dist/worker/$file" | cmp - "dist/worker/$file"
 done
