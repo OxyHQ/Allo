@@ -8,11 +8,15 @@ export type PendingAttachment = {
   asset: DocumentPickerAsset;
   source?: string;
 };
-export type Draft = {
+export type Delivery = {
   text: string;
   quote: string;
   items: readonly PendingAttachment[];
+};
+export type Draft = Delivery & {
   sending: boolean;
+  failure?: 'allo.send.notSent' | 'allo.attachment.notSent';
+  retry?: Delivery;
   batchSize?: number;
 };
 
@@ -40,14 +44,14 @@ export class ChatDraft {
     for (const notify of this.listeners) notify();
   }
   get composing() {
-    const { text, quote, items, sending } = this.state;
-    return Boolean(text || quote || items.length || sending);
+    const { text, quote, items, sending, retry } = this.state;
+    return Boolean(text || quote || items.length || sending || retry);
   }
   edit(change: Partial<Pick<Draft, 'text' | 'quote'>>) {
-    if (!this.state.sending) this.set(change);
+    this.set({ ...change, failure: this.state.retry ? this.state.failure : undefined });
   }
   start(initial: string) {
-    if (!initial || this.seed === initial || this.state.sending) return;
+    if (this.discarded || !initial || this.seed === initial) return;
     this.seed = initial;
     const { text } = this.state;
     if (text !== initial) this.edit({ text: text ? `${text}\n${initial}` : initial });
@@ -62,29 +66,36 @@ export class ChatDraft {
     if (
       this.discarded ||
       this.state.sending ||
+      this.state.retry ||
       this.state.items.length + files.length > attachmentLimit
     ) {
       for (const file of files) this.release(file.asset.uri);
       return false;
     }
-    this.set({ items: [...this.state.items, ...files] });
+    this.set({ items: [...this.state.items, ...files], failure: undefined });
     return true;
   }
   private drop(file: PendingAttachment) {
     if (this.discarded) return;
-    this.set({ items: this.state.items.filter((item) => item !== file) });
+    this.set({ items: this.state.items.filter((item) => item !== file), failure: undefined });
     this.release(file.asset.uri);
   }
   remove(id: string) {
     const file = this.state.items.find((item) => item.id === id);
     if (file && !this.state.sending) this.drop(file);
   }
+  dismissRetry(retry: Delivery) {
+    if (this.state.retry !== retry) return;
+    this.set({ retry: undefined, failure: undefined });
+    for (const file of retry.items) this.release(file.asset.uri);
+  }
   discard() {
-    const { items } = this.state;
+    const { items, retry } = this.state;
     this.discarded = true;
     this.state = empty;
     this.seed = '';
     for (const file of items) this.release(file.asset.uri);
+    for (const file of retry?.items ?? []) this.release(file.asset.uri);
     for (const notify of this.listeners) notify();
     this.listeners.clear();
   }
@@ -92,11 +103,28 @@ export class ChatDraft {
   async send(
     message: (text: string) => Promise<void>,
     attachment: (file: PendingAttachment, caption: string) => Promise<void>,
+    retry?: Delivery,
   ) {
-    const { text, quote, items, sending } = this.state;
-    if (this.discarded || sending || (!text.trim() && !items.length)) return false;
+    // The in-flight caption belongs to this handoff. Edits from now on belong
+    // to the next message, even while the attachment strip is still draining.
+    const { text, quote, items } = retry ?? this.state;
+    if (
+      this.discarded ||
+      this.state.sending ||
+      retry !== this.state.retry ||
+      (!text.trim() && !items.length)
+    )
+      return false;
     let caption = replyText(text, quote);
-    this.set({ sending: true, batchSize: items.length });
+    this.set({
+      text: retry ? this.state.text : '',
+      quote: retry ? this.state.quote : '',
+      sending: true,
+      items,
+      batchSize: items.length,
+      failure: undefined,
+      retry: undefined,
+    });
     try {
       if (!items.length) await message(caption);
       for (const file of items) {
@@ -104,14 +132,20 @@ export class ChatDraft {
         await attachment(file, caption);
         if (this.discarded) return false;
         this.drop(file);
-        // A later file can fail. A retry must not repeat an acknowledged
-        // attachment, its caption or the quote it carried.
-        if (caption) this.set({ text: '', quote: '' });
         caption = '';
       }
+      return !this.discarded;
+    } catch (error) {
       if (this.discarded) return false;
-      this.set({ text: '', quote: '' });
-      return true;
+      const remaining = this.state.items;
+      const first = remaining.length === items.length;
+      const failed = { text: first ? text : '', quote: first ? quote : '', items: remaining };
+      const failure = items.length ? 'allo.attachment.notSent' : 'allo.send.notSent';
+      // Restore the original in place only if the field is still empty. A
+      // separate retry retains exactly the unacknowledged files and caption.
+      if (this.state.text || this.state.quote) this.set({ retry: failed, items: [], failure });
+      else this.set({ ...failed, failure });
+      throw error;
     } finally {
       this.set({ sending: false, batchSize: undefined });
     }

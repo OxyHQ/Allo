@@ -63,7 +63,13 @@ it('clears the caption after the first acknowledgement, and retries only remaini
     }),
   ).rejects.toThrow('offline');
   expect(draft.snapshot().batchSize).toBeUndefined();
-  expect(draft.snapshot()).toEqual({ text: '', quote: '', items: [asset('two')], sending: false });
+  expect(draft.snapshot()).toEqual({
+    text: '',
+    quote: '',
+    items: [asset('two')],
+    sending: false,
+    failure: 'allo.attachment.notSent',
+  });
   expect(released).toEqual(['blob:one']);
   expect(
     await draft.send(text, async (item, caption) => {
@@ -201,4 +207,181 @@ it('carries the pending draft to its direct room only, never over another draft'
   expect(store.direct('peer').snapshot().text).toBe('second');
   store.delete('room');
   expect(waiting.append('gone')).toBe(false);
+});
+
+function deferredDelivery() {
+  let accept!: () => void;
+  let fail!: () => void;
+  const promise = new Promise<void>((resolve, reject) => {
+    accept = resolve;
+    fail = () => reject(new Error('offline'));
+  });
+  return { promise, accept, fail };
+}
+
+it('hands off the original text immediately and keeps the next message editable while awaiting delivery', async () => {
+  const store = new Drafts(() => {});
+  const draft = store.direct('peer');
+  const delivery = deferredDelivery();
+  const sent: string[] = [];
+  draft.edit({ text: 'first', quote: 'source' });
+  const attempt = () =>
+    draft.send(
+      async (value) => {
+        sent.push(value);
+        await delivery.promise;
+      },
+      async () => {},
+    );
+  const first = attempt();
+  expect(draft.snapshot()).toMatchObject({ sending: true, text: '', quote: '' });
+  draft.edit({ text: 'second', quote: 'new quote' });
+  expect(await attempt()).toBe(false);
+  expect(store.direct('peer', 'room')).toBe(draft);
+  store.direct('other').edit({ text: 'in another chat' });
+  delivery.accept();
+  expect(await first).toBe(true);
+  expect(sent).toEqual(['> source\n\nfirst']);
+  expect(draft.snapshot()).toMatchObject({ sending: false, text: 'second', quote: 'new quote' });
+  expect(store.direct('other').snapshot().text).toBe('in another chat');
+  expect(await attempt()).toBe(true);
+  expect(sent).toEqual(['> source\n\nfirst', '> new quote\n\nsecond']);
+});
+
+it('does not merge a failed message with a new draft or resend a stale retry', async () => {
+  const draft = new Drafts(() => {}).for('room');
+  const delivery = deferredDelivery();
+  draft.edit({ text: 'first', quote: 'source' });
+  const pending = draft.send(
+    () => delivery.promise,
+    async () => {},
+  );
+  draft.edit({ text: 'second', quote: 'new quote' });
+  delivery.fail();
+  await expect(pending).rejects.toThrow('offline');
+  const failed = draft.snapshot().retry;
+  expect(failed).toEqual({ text: 'first', quote: 'source', items: [] });
+  expect(draft.snapshot()).toMatchObject({ text: 'second', quote: 'new quote', sending: false });
+  const sent: string[] = [];
+  const send = async (value: string) => {
+    sent.push(value);
+  };
+  expect(await draft.send(send, async () => {})).toBe(false);
+  expect(await draft.send(send, async () => {}, failed)).toBe(true);
+  expect(await draft.send(send, async () => {}, failed)).toBe(false);
+  expect(sent).toEqual(['> source\n\nfirst']);
+  expect(draft.snapshot().text).toBe('second');
+  expect(draft.snapshot().retry).toBeUndefined();
+});
+
+it('holds only the unacknowledged files apart from the next text, even across a re-open', async () => {
+  const released: string[] = [];
+  const store = new Drafts((uri) => released.push(uri));
+  const draft = store.for('room');
+  const delivery = deferredDelivery();
+  const completed: string[][] = [];
+  draft.add([asset('one'), asset('two'), asset('three')]);
+  draft.edit({ text: 'caption', quote: 'source' });
+  const pending = draft.send(
+    async () => {},
+    async (item, caption) => {
+      if (item.id === 'two') await delivery.promise;
+      completed.push([item.id, caption]);
+    },
+  );
+  draft.edit({ text: 'not a caption', quote: 'later' });
+  delivery.fail();
+  await expect(pending).rejects.toThrow('offline');
+  const back = store.for('room');
+  const failed = back.snapshot().retry;
+  expect(back.snapshot()).toMatchObject({
+    text: 'not a caption',
+    quote: 'later',
+    items: [],
+    sending: false,
+  });
+  expect(failed).toEqual({ text: '', quote: '', items: [asset('two'), asset('three')] });
+  expect(released).toEqual(['blob:one']);
+  const retry = back.send(
+    async () => {},
+    async (item, caption) => {
+      completed.push([item.id, caption]);
+    },
+    failed,
+  );
+  back.edit({ text: 'still typing' });
+  expect(await retry).toBe(true);
+  expect(completed).toEqual([
+    ['one', '> source\n\ncaption'],
+    ['two', ''],
+    ['three', ''],
+  ]);
+  expect(back.snapshot()).toMatchObject({ text: 'still typing', quote: 'later', items: [] });
+  expect(released).toEqual(['blob:one', 'blob:two', 'blob:three']);
+});
+
+it('keeps the first failed attachment with its original caption and releases it once on dismissal or logout', async () => {
+  for (const close of ['dismiss', 'logout']) {
+    const released: string[] = [];
+    const store = new Drafts((uri) => released.push(uri));
+    const draft = store.for('room');
+    draft.add([asset('one')]);
+    draft.edit({ text: 'caption', quote: 'source' });
+    const pending = draft.send(
+      async () => {},
+      async () => {
+        throw new Error('offline');
+      },
+    );
+    draft.edit({ text: 'next' });
+    await expect(pending).rejects.toThrow('offline');
+    const failed = draft.snapshot().retry;
+    expect(failed).toEqual({ text: 'caption', quote: 'source', items: [asset('one')] });
+    if (!failed) throw new Error('missing failed batch');
+    expect(released).toEqual([]);
+    if (close === 'dismiss') {
+      draft.dismissRetry(failed);
+      expect(draft.snapshot().text).toBe('next');
+      expect(draft.snapshot().retry).toBeUndefined();
+    }
+    store.clear();
+    draft.dismissRetry(failed);
+    expect(released).toEqual(['blob:one']);
+    expect(draft.composing).toBe(false);
+  }
+});
+
+it('ignores a delayed discard or retry for an earlier failure, even with identical content', async () => {
+  const released: string[] = [];
+  const store = new Drafts((uri) => released.push(uri));
+  const draft = store.for('room');
+  draft.start('same');
+  draft.add([asset('photo')]);
+  const upload = async () => {
+    throw new Error('offline');
+  };
+  const send = async () => {};
+  const pending = draft.send(send, upload);
+  draft.start('same');
+  expect(draft.snapshot().text).toBe('');
+  draft.edit({ text: 'same' });
+  await expect(pending).rejects.toThrow('offline');
+  const original = draft.snapshot().retry;
+  if (!original) throw new Error('missing failed batch');
+  await expect(draft.send(send, upload, original)).rejects.toThrow('offline');
+  const latest = draft.snapshot().retry;
+  expect(latest).toEqual(original);
+  expect(latest).not.toBe(original);
+  draft.dismissRetry(original);
+  expect(await draft.send(send, upload, original)).toBe(false);
+  expect(draft.snapshot().retry).toBe(latest);
+  expect(released).toEqual([]);
+  const delivery = deferredDelivery();
+  const retry = draft.send(send, () => delivery.promise, latest);
+  store.clear();
+  delivery.fail();
+  expect(await retry).toBe(false);
+  expect(released).toEqual(['blob:photo']);
+  expect(draft.composing).toBe(false);
+  expect(store.for('room').composing).toBe(false);
 });
