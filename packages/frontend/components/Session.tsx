@@ -13,6 +13,7 @@ import { useOxy, useAppAssertion, OxySignInButton } from '@oxy.so/services/ui/cl
 import { Text } from '@oxy.so/bloom/typography';
 import { Button } from '@oxy.so/bloom/button';
 import { List } from '@oxy.so/bloom/list';
+import { ScrollArea } from '@oxy.so/bloom/layout';
 import { EmptyState } from '@oxy.so/bloom/empty-state';
 import { useTheme } from '@oxy.so/bloom/theme';
 import { RiBroadcastLine } from '@oxy.so/bloom/icons/RiBroadcastLine';
@@ -98,44 +99,50 @@ export function Invitation() {
   const { t } = useTranslation();
   const theme = useTheme();
   return (
-    <View className="flex-1 items-center justify-center gap-6 px-6 py-8">
-      <View className="w-full max-w-[420px] items-center gap-4">
-        <Image
-          accessibilityIgnoresInvertColors
-          resizeMode="contain"
-          style={{ width: 80, height: 80 }}
-          className="rounded-2xl"
-          source={mark}
-        />
-        <Text accessibilityRole="header" variant="title-1-semibold" style={{ textAlign: 'center' }}>
-          {t('auth.title')}
-        </Text>
-        <Text
-          variant="body-regular"
-          style={{ textAlign: 'center', color: theme.colors.textSecondary }}
-        >
-          {t('auth.description')}
-        </Text>
-        <OxySignInButton />
-        <Button
-          appearance="plain"
-          icon={RiBroadcastLine}
-          onPress={() => navigate({ screen: 'channels' })}
-        >
-          {t('tabs.channels')}
-        </Button>
-      </View>
-      {!close ? (
-        <View className="flex-row gap-2">
-          <Button appearance="plain" href="https://mention.org/">
-            {t('footer.mention')}
-          </Button>
-          <Button appearance="plain" href="https://oxy.so/">
-            {t('footer.builtByOxy')}
+    <ScrollArea style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1 }}>
+      <View className="grow items-center justify-center gap-6 px-6 py-8">
+        <View className="w-full max-w-[420px] items-center gap-4">
+          <Image
+            accessibilityIgnoresInvertColors
+            resizeMode="contain"
+            style={{ width: 80, height: 80 }}
+            className="rounded-2xl"
+            source={mark}
+          />
+          <Text
+            accessibilityRole="header"
+            variant="title-1-semibold"
+            style={{ textAlign: 'center' }}
+          >
+            {t('auth.title')}
+          </Text>
+          <Text
+            variant="body-regular"
+            style={{ textAlign: 'center', color: theme.colors.textSecondary }}
+          >
+            {t('auth.description')}
+          </Text>
+          <OxySignInButton fullWidth />
+          <Button
+            appearance="plain"
+            icon={RiBroadcastLine}
+            onPress={() => navigate({ screen: 'channels' })}
+          >
+            {t('tabs.channels')}
           </Button>
         </View>
-      ) : null}
-    </View>
+        {!close ? (
+          <View className="flex-row gap-2">
+            <Button appearance="plain" href="https://mention.org/">
+              {t('footer.mention')}
+            </Button>
+            <Button appearance="plain" href="https://oxy.so/">
+              {t('footer.builtByOxy')}
+            </Button>
+          </View>
+        ) : null}
+      </View>
+    </ScrollArea>
   );
 }
 export function Gate({ children }: { children: ReactNode }) {
