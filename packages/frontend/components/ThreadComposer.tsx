@@ -179,7 +179,12 @@ export function ThreadComposer({
         onEmojiPress={() => show(true)}
         leading={
           row?.groupId ? (
-            <AddAttachment disabled={locked || items.length >= attachmentLimit} pick={files.pick} />
+            <AddAttachment
+              key={`${chat.accountId}/${row.id}`}
+              disabled={locked || items.length >= attachmentLimit}
+              pick={files.pick}
+              capture={canRecord && !voice.active ? files.capture : undefined}
+            />
           ) : undefined
         }
         attachments={items}

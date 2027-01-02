@@ -6,7 +6,6 @@ import { FileMessage } from '@oxy.so/bloom/message-media';
 import { formatBytes } from '@oxy.so/bloom/locale';
 import { AttachmentMenu, ComposerIconButton } from '@oxy.so/bloom/chat-composer';
 import { RiCameraLine } from '@oxy.so/bloom/icons/RiCameraLine';
-import { RiFileLine } from '@oxy.so/bloom/icons/RiFileLine';
 import { RiImageLine } from '@oxy.so/bloom/icons/RiImageLine';
 import { createPreview } from '@/lib/files/preview';
 import { fileDetails, medium, type Preview } from '@/lib/files/media';
@@ -29,11 +28,9 @@ import { PhotoTile } from './ConversationPhotos';
 import { attachmentLimit, type ChatDraft, type PendingAttachment } from '@/lib/chat/drafts';
 import { isPhoto } from '@/lib/files/photos';
 import { previewable, safeName } from '@/lib/files/safe';
-import {
-  launchCameraAsync,
-  launchImageLibraryAsync,
-  requestCameraPermissionsAsync,
-} from 'expo-image-picker';
+import { launchImageLibraryAsync } from 'expo-image-picker';
+import type { AttachmentCameraPhoto } from '@oxy.so/bloom/chat-composer';
+import { AttachmentPreview } from './AttachmentPreview';
 
 type AttachmentProps = {
   file: Attachment;
@@ -205,11 +202,7 @@ function pickedFile(asset: DocumentPickerAsset): PendingAttachment {
   return { id: randomUUID(), asset, name: asset.name, source };
 }
 
-async function choose(
-  kind: string,
-  remaining: number,
-  live: () => boolean,
-): Promise<DocumentPickerAsset[]> {
+async function choose(kind: string, remaining: number): Promise<DocumentPickerAsset[]> {
   if (kind === 'files' || (kind === 'photos' && Platform.OS === 'web')) {
     const result = await getDocumentAsync({
       multiple: true,
@@ -219,23 +212,13 @@ async function choose(
     });
     return result.assets ?? [];
   }
-  if (
-    kind === 'camera' &&
-    Platform.OS !== 'web' &&
-    !(await requestCameraPermissionsAsync()).granted
-  ) {
-    throw new Error('camera_unavailable');
-  }
-  if (!live()) return [];
-  const result =
-    kind === 'camera'
-      ? await launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
-      : await launchImageLibraryAsync({
-          mediaTypes: ['images', 'videos'],
-          allowsMultipleSelection: remaining > 1,
-          selectionLimit: remaining,
-          quality: 1,
-        });
+  if (kind !== 'photos') return [];
+  const result = await launchImageLibraryAsync({
+    mediaTypes: ['images', 'videos'],
+    allowsMultipleSelection: remaining > 1,
+    selectionLimit: remaining,
+    quality: 1,
+  });
   return (result.assets ?? []).map((asset) => ({
     uri: asset.uri,
     name: asset.fileName || (asset.type === 'video' ? 'video.mp4' : 'photo.jpg'),
@@ -249,30 +232,53 @@ async function choose(
 export function AddAttachment({
   disabled,
   pick,
+  capture,
 }: {
   disabled: boolean;
   pick: (kind: string) => void;
+  capture?: (photo: AttachmentCameraPhoto) => void;
 }) {
   const { t } = useTranslation();
-  const camera =
-    Platform.OS !== 'web' ||
-    (typeof HTMLInputElement !== 'undefined' && 'capture' in HTMLInputElement.prototype);
+  // An iOS permission prompt can briefly put the app into the inactive state.
+  // Bloom still dismisses a running lens or a capture when leaving foreground.
+  const visible = useScreenVisible() || AppState.currentState === 'inactive';
+  const camera = visible && !disabled && capture;
   return (
     <AttachmentMenu
+      key={disabled || !visible ? 'inactive' : camera ? 'camera' : 'files'}
       label={t('allo.attachment.add')}
       layout="list"
+      camera={
+        camera
+          ? {
+              Preview: AttachmentPreview,
+              onCapture: camera,
+              labels: {
+                back: t('allo.attachment.back'),
+                shutter: t('allo.attachment.shutter'),
+                options: t('allo.attachment.options'),
+                frontCamera: t('allo.attachment.frontCamera'),
+                backCamera: t('allo.attachment.backCamera'),
+                opening: t('allo.attachment.opening'),
+                denied: t('allo.attachment.denied'),
+                unavailable: t('allo.attachment.unavailable'),
+                failed: t('allo.attachment.failed'),
+              },
+            }
+          : undefined
+      }
       items={[
-        { id: 'photos', label: t('allo.attachment.photos'), icon: RiImageLine },
         ...(camera
           ? [{ id: 'camera', label: t('allo.attachment.camera'), icon: RiCameraLine }]
           : []),
-        { id: 'files', label: t('allo.attachment.files'), icon: RiFileLine },
+        { id: 'photos', label: t('allo.attachment.photos'), icon: RiImageLine },
+        { id: 'files', label: t('allo.attachment.files'), icon: RiAttachmentLine },
       ]}
       onSelect={pick}
     >
       <ComposerIconButton
         icon={RiAttachmentLine}
-        disabled={disabled}
+        disabled={disabled || !visible}
         accessibilityLabel={t('allo.inbox.attach')}
       />
     </AttachmentMenu>
@@ -306,7 +312,7 @@ export function useAttachments(chat: AlloChat | null, draft: ChatDraft, target?:
     if (!chat || !target || !remaining || busy || draft.snapshot().sending) return;
     void run(async () => {
       assertCurrent(chat.accountId);
-      const selected = await choose(kind, remaining, live);
+      const selected = await choose(kind, remaining);
       if (!live()) {
         for (const asset of selected) releaseLocal(asset.uri);
         return;
@@ -319,6 +325,29 @@ export function useAttachments(chat: AlloChat | null, draft: ChatDraft, target?:
       }
       if (!draft.add(selected.map(pickedFile))) setError('allo.attachment.limit');
     }, 'allo.attachment.notOpened');
+  }
+
+  function capture(photo: AttachmentCameraPhoto) {
+    const live = isCurrent();
+    if (!chat || !target || !live()) {
+      photo.release();
+      return;
+    }
+    try {
+      assertCurrent(chat.accountId);
+    } catch {
+      photo.release();
+      setError('allo.attachment.notOpened');
+      return;
+    }
+    const item = pickedFile({
+      name: 'photo.jpg',
+      uri: photo.uri,
+      mimeType: 'image/jpeg',
+      lastModified: Date.now(),
+    });
+    // Draft.add takes ownership even when another attachment has filled the last slot.
+    setError(draft.add([item]) ? '' : 'allo.attachment.limit');
   }
 
   function reattach(file: Attachment) {
@@ -379,5 +408,5 @@ export function useAttachments(chat: AlloChat | null, draft: ChatDraft, target?:
       }
     };
   }
-  return { pick, upload, reattach, busy, error, clearError: () => setError('') };
+  return { pick, capture, upload, reattach, busy, error, clearError: () => setError('') };
 }
