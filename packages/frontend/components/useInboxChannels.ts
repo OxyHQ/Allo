@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import type { Channel } from '@allo/shared-types';
 import type { AlloChat, Snapshot } from '@/lib/chat/chat';
 import type { Message } from '@/lib/chat/record';
-import { channelRows, type InboxChannel } from '@/lib/chat/channelRows';
+import { channelRows, matchesChannelRoom, type InboxChannel } from '@/lib/chat/channelRows';
 import { markPublicChannelRead, useFollowed } from '@/lib/channels';
 
 export function useInboxChannels(
@@ -47,8 +47,7 @@ export function useInboxChannels(
         if (!row.unread) continue;
         if (row.privateRoom) {
           const room = chat.getSnapshot().conversations.find((item) => item.id === row.privateRoom);
-          if (room?.channelId === row.channel.id && !room.request && !room.peerLeft)
-            await chat.markRead(room.id);
+          if (matchesChannelRoom(row.channel, room)) await chat.markRead(room.id);
         } else {
           await markPublicChannelRead(reader, row.channel);
           reload = true;

@@ -1,6 +1,11 @@
 import { expect, it } from 'bun:test';
 import type { Channel } from '@allo/shared-types';
-import { channelRows, inboxOrder, matchingChannels } from '../lib/chat/channelRows';
+import {
+  channelRows,
+  inboxOrder,
+  matchingChannels,
+  matchesChannelRoom,
+} from '../lib/chat/channelRows';
 import { conversation, type Message } from '../lib/chat/record';
 
 function feed(id: string, changes: Partial<Channel> = {}): Channel {
@@ -94,6 +99,31 @@ it('takes private content and unread exclusively from its matching native member
       true,
     )[0].text,
   ).toBe('');
+});
+
+it('requires both current channel access and the matching local room before a read or action', () => {
+  const channel = feed('coffee', { kind: 'private', conversationId: 'private-room' });
+  const room = { ...conversation('private-room', 'group'), channelId: channel.id };
+  const admin = { admin: true, muted: false, requested: false, following: false };
+  expect(matchesChannelRoom(channel, room)).toBe(true);
+  expect(matchesChannelRoom({ ...channel, viewer: admin }, room)).toBe(true);
+  for (const denied of [
+    feed('coffee'),
+    { ...channel, state: 'deleted' as const },
+    { ...channel, viewer: undefined },
+    { ...channel, viewer: { ...admin, admin: false, requested: true } },
+    { ...channel, conversationId: 'other-room' },
+  ])
+    expect(matchesChannelRoom(denied, room)).toBe(false);
+  for (const stale of [
+    undefined,
+    { ...room, channelId: 'unrelated' },
+    { ...room, channelId: '' },
+    { ...room, groupId: '' },
+    { ...room, request: true },
+    { ...room, peerLeft: true },
+  ])
+    expect(matchesChannelRoom(channel, stale)).toBe(false);
 });
 
 it('merges activity by time even when a channel and a group share a name and id', () => {

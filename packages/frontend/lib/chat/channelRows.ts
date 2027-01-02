@@ -11,6 +11,26 @@ export type InboxChannel = {
   privateRoom?: string;
 };
 
+// A channel’s remote membership is not authority to read an unrelated
+// conversation held on this device. A matching local room is required too.
+export function matchesChannelRoom(
+  channel: Channel,
+  room: Conversation | undefined,
+): room is Conversation {
+  return Boolean(
+    channel.kind === 'private' &&
+      channel.state === 'live' &&
+      (channel.viewer?.following || channel.viewer?.admin) &&
+      channel.conversationId &&
+      room &&
+      room.id === channel.conversationId &&
+      room.channelId === channel.id &&
+      room.groupId &&
+      !room.request &&
+      !room.peerLeft,
+  );
+}
+
 // Public posts come from the authenticated channel list. For a private channel
 // only the account's authorized, matching device room can supply a preview.
 export function channelRows(
@@ -30,7 +50,7 @@ export function channelRows(
     if (channel.kind === 'private') {
       if (!native || !channel.conversationId) continue;
       const room = rooms.get(channel.conversationId);
-      if (!room || room.channelId !== channel.id || room.request || room.peerLeft) continue;
+      if (!matchesChannelRoom(channel, room)) continue;
       const post = last.get(room.id);
       unique.set(channel.id, {
         channel,

@@ -65,6 +65,7 @@ import {
   channelTurns,
   type ChannelTurn,
 } from '@/lib/channelPosts';
+import { matchesChannelRoom } from '@/lib/chat/channelRows';
 import { quickReactions, rememberEmoji } from '@/lib/chat/emoji';
 import { threadClock, TurnArrivals, incomingSince } from '@/lib/chat/timeline';
 import { pickPublic, uploadPublic } from '@/lib/files/public';
@@ -124,18 +125,33 @@ export function ChannelView({ channel, postId, refresh }: Props) {
   const admin = Boolean(live && reader.account && viewer?.admin);
   const isPrivate = channel.kind === 'private';
   const id = channel.conversationId;
-  const member = Platform.OS !== 'web' && id && chat && (viewer?.following || viewer?.admin);
+  const member =
+    Platform.OS !== 'web' &&
+    id &&
+    chat &&
+    chat.accountId === reader.account &&
+    (viewer?.following || viewer?.admin);
   const starting = isPrivate && member && state.phase === 'starting';
-  const allowed = live && (!isPrivate || Boolean(member && state.phase === 'ready'));
+  // The first visit can establish a seat. Existing rooms must match the channel
+  // before we open them, and no local messages are shown until the join finishes.
+  const room = isPrivate && member ? state.conversations.find((row) => row.id === id) : undefined;
+  const canOpen =
+    live &&
+    (!isPrivate ||
+      Boolean(member && state.phase === 'ready' && (!room || matchesChannelRoom(channel, room))));
+  const allowed = canOpen && (!isPrivate || !!room);
+  const currentRoom = () => chat?.getSnapshot().conversations.find((row) => row.id === id);
   const invalidTarget = postId !== undefined && !validId(postId);
   const feed = useRead(
-    allowed && !invalidTarget && (!isPrivate || active) ? JSON.stringify([path, cursor, id]) : null,
+    canOpen && !invalidTarget && (!isPrivate || active) ? JSON.stringify([path, cursor, id]) : null,
     async (): Promise<ChannelPage<ChannelPost>> => {
       if (isPrivate) {
         if (!id || !chat) throw new Error('missing_conversation');
-        if (viewer?.admin && !chat.getSnapshot().conversations.some((c) => c.id === id))
-          await reader.write(`${target}/seat`, 'POST');
+        const held = currentRoom();
+        if (held && !matchesChannelRoom(channel, held)) throw new Error('unavailable_channel');
+        if (viewer?.admin && !held) await reader.write(`${target}/seat`, 'POST');
         await chat.privateChannel(id);
+        if (!matchesChannelRoom(channel, currentRoom())) throw new Error('unavailable_channel');
         return { items: [] };
       }
       return reader.read<ChannelPage<ChannelPost>>(
@@ -217,7 +233,8 @@ export function ChannelView({ channel, postId, refresh }: Props) {
     newest === seen;
   const markRead = useEffectEvent(async () => {
     if (isPrivate) {
-      if (id && chat) await chat.markRead(id);
+      const current = currentRoom();
+      if (chat && matchesChannelRoom(channel, current)) await chat.markRead(current.id);
     } else await markPublicChannelRead(reader, channel);
   });
   useEffect(() => {
@@ -273,8 +290,12 @@ export function ChannelView({ channel, postId, refresh }: Props) {
     if (!allowed || !active || busy) return;
     void run(async () => {
       if (isPrivate) {
-        const message = state.messages.find((m) => m.id === post.id && m.conversationId === id);
-        if (!message || !chat) throw new Error('missing_message');
+        if (!chat || !matchesChannelRoom(channel, currentRoom()))
+          throw new Error('unavailable_channel');
+        const message = chat
+          .getSnapshot()
+          .messages.find((m) => m.id === post.id && m.conversationId === id);
+        if (!message) throw new Error('missing_message');
         await chat.react(message, emoji);
       } else {
         const { method, body } = channelReaction(post, emoji);
@@ -323,8 +344,9 @@ export function ChannelView({ channel, postId, refresh }: Props) {
   const publish = action(async () => {
     if (!admin || !reader.account || !allowed || !active || !canSend) return;
     if (isPrivate) {
-      if (!chat || !id || !text.trim()) return;
-      await chat.reply(text, id);
+      const current = currentRoom();
+      if (!chat || !matchesChannelRoom(channel, current)) throw new Error('unavailable_channel');
+      await chat.reply(text, current.id);
     } else if (changing) {
       const result = await reader.write<{ post: ChannelPost }>(
         `${path}/${encodeURIComponent(changing.id)}`,
@@ -397,8 +419,10 @@ export function ChannelView({ channel, postId, refresh }: Props) {
       <ChatBackground variant="plain" edgeFade="both" style={{ flex: 1, minHeight: 0 }}>
         {!live ? (
           <EmptyState title={t('allo.channels.deleted')} />
-        ) : starting ? (
+        ) : starting || (isPrivate && feed.pending) ? (
           <List loading />
+        ) : feed.failed && !previous.length ? (
+          <Failure message="allo.channels.feedFailed" retry={feed.refresh} />
         ) : !allowed ? (
           <EmptyState
             title={t('allo.channels.privateTitle')}
@@ -408,8 +432,6 @@ export function ChannelView({ channel, postId, refresh }: Props) {
           />
         ) : invalidTarget ? (
           <EmptyState title={t('allo.channels.feedFailed')} />
-        ) : feed.failed && !previous.length ? (
-          <Failure message="allo.channels.feedFailed" retry={feed.refresh} />
         ) : (feed.pending && !previous.length) || direct.pending ? (
           <List loading />
         ) : (
