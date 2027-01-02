@@ -32,6 +32,12 @@ the host's worker policy scoped to its own origin. See the
 Keep the provider on the parent route while its child screens change. Load that
 route on demand. The host maps typed destinations to its router.
 
+Give the chat a bounded, flexible container. Bloom measures the space inside
+the panel, so an embed can show one pane on a wide desktop. With Bloom
+24.12.2 or later the profile slides away without rewrapping messages or
+displacing the reader. Test resizing with a profile open, then return to
+the same draft and scroll position.
+
 ```tsx
 import {
   AlloChatProvider, AlloConversationScreen, AlloInboxScreen, type AlloNavigate,

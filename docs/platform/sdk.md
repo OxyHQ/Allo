@@ -20,6 +20,8 @@ message grouping and the existing device lifecycle.
 3. Mount the chat provider only when someone opens chat. Navigating between
    the inbox and a thread should keep one provider alive. Use the available
    panel width for the layout, including within a wide desktop window.
+   The embedded workspace passes its split threshold to Bloom. Keep the host
+   container flexible and let the workspace handle the profile transition.
 4. Route the destination and optional message ID back through the host.
    Keep drafts unsent until the reader explicitly sends. If the route is
    invalid, retain a way back to the inbox.

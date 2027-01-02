@@ -24,6 +24,9 @@ import { Thread } from './Thread';
 import { ThreadDetails } from './ThreadDetails';
 import { ConversationPhotos } from './ConversationPhotos';
 
+// Allow a 352 px reading column and the two shared dividers beside the inspector.
+const INSPECTOR_BREAKPOINT = CHAT_LIST_PANE_WIDTH + CHAT_INFO_PANE_WIDTH + 354;
+
 type Props = { id?: string; focus?: string; initial?: string };
 export function Workspace(props: Props) {
   const { width, onLayout } = useContainerWidth();
@@ -92,8 +95,8 @@ function WorkspaceContent({ id, focus, initial, width }: Props & { width: number
       last?.id === room && last.member === member ? undefined : { id: room, member },
     );
   };
-  const narrowInspector = inspected && width < CHAT_LIST_PANE_WIDTH + CHAT_INFO_PANE_WIDTH + 354;
-  const listVisible = visible && !hidden && !narrowInspector && (wide || (!id && !inspected));
+  const splitAt = inspected ? INSPECTOR_BREAKPOINT : CHAT_SPLIT_BREAKPOINT;
+  const listVisible = visible && !hidden && (width >= splitAt || (!id && !inspected));
   const list = (
     <Inbox
       rows={conversations}
@@ -131,7 +134,8 @@ function WorkspaceContent({ id, focus, initial, width }: Props & { width: number
       <ChatSplitLayout
         list={list}
         pane={inspected ? 'info' : id || hidden ? 'conversation' : 'list'}
-        compact={!wide || hidden || narrowInspector}
+        breakpoint={splitAt}
+        compact={hidden || undefined}
         info={
           inspector ? (
             <ThreadDetails key={`${inspector.row.id}/${info?.member ?? ''}`} {...inspector} />
