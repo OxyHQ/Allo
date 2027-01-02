@@ -186,6 +186,26 @@ export function incomingSince(turns: readonly Turn[], anchor: string | undefined
   return total;
 }
 
+// Most updates keep the last message. Check that ID first so a reaction,
+// edit or status change doesn't rebuild an index of the entire inbox.
+export function messageForSound(
+  previous: readonly Message[] | undefined,
+  messages: readonly Message[],
+  now: number,
+) {
+  const last = messages.at(-1);
+  if (
+    !previous ||
+    !last ||
+    last.pending ||
+    previous.at(-1)?.id === last.id ||
+    Math.abs(now - last.at) > 30_000 ||
+    previous.some((row) => row.id === last.id)
+  )
+    return undefined;
+  return last;
+}
+
 // Only genuinely new rows animate. Opening history, re-rendering a reaction,
 // remounting a recycled cell or navigating back must never replay an arrival.
 export class TurnArrivals {

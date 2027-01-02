@@ -87,7 +87,7 @@ export function Session({ children }: { children: ReactNode }) {
   return (
     <Mailbox key={key} account={account}>
       <Context.Provider value={current}>
-        {current ? <Effects /> : null}
+        {current ? <Effects chat={current} /> : null}
         {children}
       </Context.Provider>
     </Mailbox>
