@@ -8,7 +8,7 @@ import {
   useState,
   type RefObject,
 } from 'react';
-import { FlatList, type FlatListProps, KeyboardAvoidingView, Platform, View } from 'react-native';
+import { FlatList, type FlatListProps, Platform, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
 import { useBackWithFallback } from '@oxy.so/bloom/panel-routing/expo-router';
 import { useTranslation } from 'react-i18next';
@@ -20,7 +20,12 @@ import {
   MessageContextMenu,
   type MessageMenuItem,
 } from '@oxy.so/bloom/chat-composer';
-import { ChatBackground, ChatHeader, ScrollToBottomButton } from '@oxy.so/bloom/chat-screen';
+import {
+  ChatBackground,
+  ChatHeader,
+  ChatViewport,
+  ScrollToBottomButton,
+} from '@oxy.so/bloom/chat-screen';
 import { Text } from '@oxy.so/bloom/typography';
 import { Dialog } from '@oxy.so/bloom/dialog';
 import { EmptyState } from '@oxy.so/bloom/empty-state';
@@ -401,10 +406,7 @@ export function ChannelView({ channel, postId, refresh }: Props) {
   const maxWidth = Math.max(96, Math.min(288, width - 32 - BALLOON_GUTTER));
   const status = t('allo.channels.followers', { count: channel.followerCount });
   return (
-    <KeyboardAvoidingView
-      className="mx-auto w-full max-w-[780px] flex-1"
-      behavior={Platform.OS === 'web' ? undefined : 'padding'}
-    >
+    <ChatViewport active={active} style={{ width: '100%', maxWidth: 780, alignSelf: 'center' }}>
       <ChatHeader
         title={channel.name}
         avatarSource={channel.avatarUrl}
@@ -580,7 +582,7 @@ export function ChannelView({ channel, postId, refresh }: Props) {
         />
       ) : null}
       <ZoomableMediaGallery ref={gallery} appearance="adaptive" onOpenChange={galleryOpen} />
-    </KeyboardAvoidingView>
+    </ChatViewport>
   );
 }
 

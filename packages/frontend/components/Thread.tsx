@@ -1,16 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import {
-  FlatList,
-  View,
-  KeyboardAvoidingView,
-  Platform,
-  type FlatListProps,
-  type TextInput,
-} from 'react-native';
+import { FlatList, View, type FlatListProps, type TextInput } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { setStringAsync } from 'expo-clipboard';
 import {
   ChatHeader,
+  ChatViewport,
   ChatBackground,
   PinnedMessageBar,
   ScrollToBottomButton,
@@ -319,10 +313,7 @@ export function Thread({
     jumpAgain((value) => value + 1);
   };
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'web' ? undefined : 'padding'}
-      style={{ flex: 1, minWidth: 0 }}
-    >
+    <ChatViewport active={active}>
       <ChatHeader
         title={title}
         avatar={
@@ -565,6 +556,6 @@ export function Thread({
       {forward && active ? (
         <ForwardPicker people={people} words={forward} open={open} close={() => forwardText('')} />
       ) : null}
-    </KeyboardAvoidingView>
+    </ChatViewport>
   );
 }
