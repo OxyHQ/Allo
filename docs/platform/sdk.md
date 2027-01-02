@@ -1,8 +1,31 @@
 # Integrate with Allo
 
-Use [Allo links](../../packages/frontend/README.md#links-from-mention-and-other-apps)
-for user-facing actions. Use the [server SDK](../../packages/sdk/README.md)
-for a managed-team snapshot. These integrations have separate responsibilities.
+A host can open Allo by URL or embed the Expo chat screens in an approved
+first-party web app. Server integrations use a separate entry point.
+
+## Embed on the web
+
+Follow the [SDK example](../../packages/sdk/README.md#embed-a-web-conversation).
+The component entry builds directly from [the Expo app](../../packages/frontend/embed.tsx).
+The app and the package share inbox, conversation, attachments, reactions, profile,
+message grouping and the existing device lifecycle.
+
+1. Verify that the host origin and Oxy client are approved for Allo. The Oxy
+   provider supplies its own client ID and current session. Never pass tokens
+   or app assertions through URLs or UI properties.
+2. Serve the matching worker from the host's public root. Confirm a direct
+   JavaScript response and check the production CSP. A strict Trusted Types
+   policy can admit that exact same-origin worker path. Keep scripts,
+   frames and unrelated worker destinations restricted.
+3. Mount the chat provider only when someone opens chat. Navigating between
+   the inbox and a thread should keep one provider alive. Use the available
+   panel width for the layout, including within a wide desktop window.
+4. Route the destination and optional message ID back through the host.
+   Keep drafts unsent until the reader explicitly sends. If the route is
+   invalid, retain a way back to the inbox.
+5. Test switching accounts and leaving chat. An embedded web origin has its
+   own device. Its history follows the normal synchronization rules.
+   Keep account administration, native push and foreground calls in Allo.
 
 ## Open Allo from another app
 
@@ -16,8 +39,7 @@ For example, sharing the public permalink `https://mention.org/p/p1` produces
 permalink into the URL builder once. Pre-encoding it would put the escaped
 string into the draft.
 
-The [frontend module](../../packages/frontend/lib/links.ts) is the reference
-implementation. Each valid destination has `web` and `app` forms. An invalid
+Use `@oxy.so/allo-sdk/links` for the [same builders](../../packages/frontend/lib/links.ts) as Allo. Each valid destination has `web` and `app` forms. An invalid
 destination returns `null`. The client should keep the reader on the current
 screen in that case.
 
@@ -36,8 +58,6 @@ team capability and service credentials on the server. See the
 
 ## What is not built yet
 
-The published package has no React conversation viewer or link-building
-subpath. Host apps can expose a link to Allo, but cannot embed its private
-history, enumerate its recent chats or send in the background through this
-SDK. The app currently targets Android and web. Use HTTPS where a native
-handler is unavailable.
+The public SDK doesn't expose background message sending, host access to
+the device vault or a headless inbox. Native hosts open Allo links. Use HTTPS
+where a native handler is unavailable.

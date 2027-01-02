@@ -1,13 +1,15 @@
+import { useAlloHost } from '../../lib/host';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useOxy } from '@oxy.so/services/ui/client';
 import { List, type ListEntry } from '@oxy.so/bloom/list';
 import { Invitation } from '@/components/Session';
-import { Page, home } from '@/components/State';
+import { Page } from '@/components/State';
 import { General, Privacy, Blocked, Devices, ChatSettings, Plus } from '@/components/Preferences';
 
 export default function Settings() {
   const { t } = useTranslation();
+  const { home } = useAlloHost();
   const { user, isAuthResolved, isPrivateApiPending } = useOxy();
   const { page } = useLocalSearchParams<{ page?: string }>();
   const pages = [

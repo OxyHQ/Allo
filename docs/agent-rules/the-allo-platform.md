@@ -14,8 +14,9 @@ The pieces, from the bottom up:
 - **`AlloChat`** (`packages/frontend/lib/chat/chat.ts`) drives the existing Rust client through
   the Expo app's web worker or Android module. It owns chat requests, the device socket and local state.
 - **The Expo screens** (`packages/frontend/app` and `packages/frontend/components`) handle the inbox,
-  conversations, calls, channels, devices and recipient picker. Mention and other clients open
-  [Allo links](../bloom-migration.md). They do not embed a second device.
+  conversations, calls, channels, devices and recipient picker. Mention web mounts these same screens
+  through the [web SDK](../platform/sdk.md#embed-on-the-web). Each approved web origin owns its
+  installation. Link-based clients [open Allo](../bloom-migration.md) without registering a device.
 - **The backend** (`packages/backend`): stores and relays ciphertext, keeps the device registry, and runs the Key
   Transparency directory (`allo-kt`, `packages/engine/kt`) as a child process.
 

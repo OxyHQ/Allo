@@ -6,12 +6,15 @@ export function callLabel(t: TFunction, item: Message, self: string) {
   const call = item.call;
   if (!call) return '';
   const byMe = item.sender === self;
-  const kind = t('calls.' + call.mode);
+  const kind = t(`calls.${call.mode}`);
   if (call.outcome === 'answered')
     return call.durationMs ? [kind, mediaTime(call.durationMs / 1000)].join(' · ') : kind;
+  const noun = t(`calls.log.${call.mode}`);
   if (call.outcome === 'not_answered')
-    return t(byMe ? 'calls.log.noAnswer' : 'calls.log.missed', { kind });
+    return t(byMe ? 'calls.log.noAnswer' : 'calls.log.missed', { kind: byMe ? kind : noun });
   if (call.outcome === 'declined')
-    return t(byMe ? 'calls.log.declined' : 'calls.log.declinedByThem', { kind });
-  return t('calls.log.' + call.outcome, { kind });
+    return t(byMe ? 'calls.log.declined' : 'calls.log.declinedByThem', {
+      kind: byMe ? noun : kind,
+    });
+  return t(`calls.log.${call.outcome}`, { kind });
 }

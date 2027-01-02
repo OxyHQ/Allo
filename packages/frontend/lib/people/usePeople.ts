@@ -1,7 +1,6 @@
 import { useOxy, useSupervision } from '@oxy.so/services/ui/client';
 import { searchedUsersFrom, type SearchedUser } from './directorySearch';
-import { useRead } from '../requests';
-import { oxyServices } from '../oxy';
+import { assertCurrent, useAlloAccount, useRead } from '../requests';
 import { validId } from '../links';
 
 function useScope() {
@@ -9,7 +8,8 @@ function useScope() {
   const { value } = useSupervision();
   const restricted =
     user?.kind === 'personal' && (!value || Boolean(value.self && value.self.status !== 'ended'));
-  return { restricted, account: canUsePrivateApi ? user?.id : undefined };
+  const account = useAlloAccount(canUsePrivateApi ? (user?.id ?? '') : '');
+  return { restricted, account };
 }
 function profile(item: { accountId: string; username: string | null; displayName: string | null }) {
   return {
@@ -20,17 +20,19 @@ function profile(item: { accountId: string; username: string | null; displayName
 }
 export function usePeople(ids: string[]) {
   const { restricted, account } = useScope();
+  const { oxyServices } = account;
   const accounts = Array.from(new Set(ids.filter(validId))).sort();
   const read = useRead(
-    accounts.length && account ? JSON.stringify(['people', restricted, accounts]) : null,
+    accounts.length && account.id ? JSON.stringify(['people', restricted, accounts]) : null,
     async () => {
       const people = new Map<string, SearchedUser>();
       for (let i = 0; i < accounts.length; i += 50) {
-        if (!account || oxyServices.session.userId !== account) throw new Error('signed_out');
+        assertCurrent(account);
         const batch = accounts.slice(i, i + 50);
         const answer = restricted
           ? (await oxyServices.safety.people({ accountIds: batch })).items.map(profile)
           : searchedUsersFrom(await oxyServices.users.getMany(batch));
+        assertCurrent(account);
         for (const item of answer) if (batch.includes(item.id)) people.set(item.id, item);
       }
       return people;
@@ -44,15 +46,17 @@ export function usePeople(ids: string[]) {
 }
 export function useSearchPeople(term: string) {
   const { restricted, account } = useScope();
+  const { oxyServices } = account;
   const query = term.trim().replace(/^@/, '').slice(0, 100);
   return useRead(
-    query && account ? JSON.stringify(['search', restricted, query]) : null,
+    query && account.id ? JSON.stringify(['search', restricted, query]) : null,
     async () => {
-      if (!account || oxyServices.session.userId !== account) throw new Error('signed_out');
+      assertCurrent(account);
       const results = restricted
         ? (await oxyServices.safety.people({ query })).items.map(profile)
         : searchedUsersFrom((await oxyServices.users.search(query, { limit: 20 })).data);
-      return results.filter((item) => validId(item.id) && item.id !== account);
+      assertCurrent(account);
+      return results.filter((item) => validId(item.id) && item.id !== account.id);
     },
     220,
   );

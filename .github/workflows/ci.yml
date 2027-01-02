@@ -116,6 +116,7 @@ jobs:
             app:
               - *shared
               - 'packages/frontend/**'
+              - 'packages/sdk/**'
               - 'packages/shared-types/**'
               - 'packages/engine/**'
               - 'deploy/web/**'
@@ -434,6 +435,20 @@ jobs:
       - name: Build the web app (production)
         working-directory: Allo
         run: deploy/web/build.sh
+      - name: Verify the packed SDK serves the same standalone worker as Allo
+        working-directory: Allo/packages/sdk
+        run: |
+          set -euo pipefail
+          consumer="$(mktemp -d)"
+          bun run release:pack "$consumer"
+          package="$consumer/node_modules/@oxy.so/allo-sdk"
+          mkdir -p "$package"
+          tar -xzf "$consumer"/*.tgz --strip-components=1 -C "$package"
+          (cd "$consumer" && node --input-type=module -e "
+            import { copyAlloWorker } from '@oxy.so/allo-sdk/copy-worker';
+            await copyAlloWorker('public');
+          ")
+          cmp ../frontend/dist/allo-engine.js "$consumer/public/allo-engine.js"
       - name: Test the release in Chromium without live accounts
         working-directory: Allo/packages/frontend
         run: |

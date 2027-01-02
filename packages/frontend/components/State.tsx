@@ -1,3 +1,4 @@
+import { useAlloHost } from '../lib/host';
 import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -5,14 +6,10 @@ import { PageHeader } from '@oxy.so/bloom/page-header';
 import { EmptyState } from '@oxy.so/bloom/empty-state';
 import { Text } from '@oxy.so/bloom/typography';
 import { useTheme } from '@oxy.so/bloom/theme';
-import { router } from 'expo-router';
 
-export function home() {
-  router.replace('/');
-}
 export function Page({
   title,
-  onBack = home,
+  onBack,
   children,
   actions,
 }: {
@@ -21,9 +18,10 @@ export function Page({
   children: ReactNode;
   actions?: ReactNode;
 }) {
+  const { home } = useAlloHost();
   return (
     <View className="mx-auto w-full max-w-[780px] flex-1">
-      <PageHeader safeArea={false} title={title} onBack={onBack} actions={actions} />
+      <PageHeader safeArea={false} title={title} onBack={onBack ?? home} actions={actions} />
       {children}
     </View>
   );

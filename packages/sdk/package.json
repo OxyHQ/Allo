@@ -1,6 +1,6 @@
 {
   "name": "@oxy.so/allo-sdk",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/OxyHQ/Allo.git",
@@ -17,14 +17,36 @@
     "./server": {
       "types": "./dist/server.d.ts",
       "default": "./dist/server.js"
-    }
+    },
+    "./react": {
+      "types": "./dist/react/types/embed.d.ts",
+      "default": "./dist/react/components/index.mjs"
+    },
+    "./links": {
+      "types": "./dist/react/types/lib/links.d.ts",
+      "default": "./dist/react/links.js"
+    },
+    "./copy-worker": "./scripts/copy-worker.mjs"
   },
   "files": [
-    "dist"
+    "dist/*.js",
+    "dist/*.d.ts",
+    "dist/react/components/index.mjs",
+    "dist/react/assets",
+    "dist/react/links.js",
+    "dist/react/types/embed.d.ts",
+    "dist/react/types/lib/host.d.ts",
+    "dist/react/types/lib/links.d.ts",
+    "dist/react/types/components/ChatScreens.d.ts",
+    "dist/react/types/components/ChannelScreen.d.ts",
+    "dist/worker",
+    "scripts/copy-worker.mjs"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "bun test --no-env-file ./src/__tests__"
+    "test": "bun test --no-env-file ./src/__tests__",
+    "build:react": "tsc -p tsconfig.react.json && node scripts/build-react.mjs",
+    "release:pack": "bash scripts/release-pack.sh"
   },
   "dependencies": {
     "@oxy.so/allo-contracts": "workspace:*"
@@ -33,13 +55,90 @@
     "typescript": "^5.9.3",
     "@oxy.so/core": "7.95.3",
     "@oxy.so/contracts": "7.31.0",
-    "@oxy.so/protocol": "1.11.2"
+    "@oxy.so/protocol": "1.11.2",
+    "esbuild": "0.25.12"
   },
   "peerDependencies": {
-    "@oxy.so/core": ">=7.0.0 <8"
+    "@oxy.so/core": ">=7.0.0 <8",
+    "@oxy.so/bloom": ">=24.12.0 <25",
+    "@oxy.so/services": ">=18.1.2 <19",
+    "base64-js": "^1.5.1",
+    "expo": "^58.1.5",
+    "expo-audio": "~58.0.12",
+    "expo-clipboard": "~58.0.4",
+    "expo-crypto": "~58.0.9",
+    "expo-document-picker": "~58.0.5",
+    "expo-image": "~58.0.19",
+    "expo-image-manipulator": "~58.0.16",
+    "expo-image-picker": "~58.0.10",
+    "expo-video": "~58.0.14",
+    "i18next": "^26.3.6",
+    "mediabunny": "^1.66.8",
+    "react": "^19.3.0",
+    "react-i18next": "^17.0.9",
+    "react-native": "^0.88.0",
+    "socket.io-client": "^4.8.3",
+    "zod": "^4.6.7"
   },
   "peerDependenciesMeta": {
     "@oxy.so/core": {
+      "optional": true
+    },
+    "@oxy.so/bloom": {
+      "optional": true
+    },
+    "@oxy.so/services": {
+      "optional": true
+    },
+    "base64-js": {
+      "optional": true
+    },
+    "expo": {
+      "optional": true
+    },
+    "expo-audio": {
+      "optional": true
+    },
+    "expo-clipboard": {
+      "optional": true
+    },
+    "expo-crypto": {
+      "optional": true
+    },
+    "expo-document-picker": {
+      "optional": true
+    },
+    "expo-image": {
+      "optional": true
+    },
+    "expo-image-manipulator": {
+      "optional": true
+    },
+    "expo-image-picker": {
+      "optional": true
+    },
+    "expo-video": {
+      "optional": true
+    },
+    "i18next": {
+      "optional": true
+    },
+    "mediabunny": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-i18next": {
+      "optional": true
+    },
+    "react-native": {
+      "optional": true
+    },
+    "socket.io-client": {
+      "optional": true
+    },
+    "zod": {
       "optional": true
     }
   }

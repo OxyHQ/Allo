@@ -5,31 +5,37 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import { chromium } from 'playwright';
+import { channelPostSchema, channelSchema } from '@allo/shared-types';
 import { smokeCalls } from './smoke-calls.mjs';
 import worker from '../../../deploy/web/worker.mjs';
 
-const channel = {
-  id: 'example',
+// Reject incomplete public fixtures before waiting on the browser.
+const channel = channelSchema.parse({
+  id: 'example-channel',
   handle: 'lago',
   name: 'Lago',
   kind: 'standard',
+  state: 'live',
+  createdAt: '2026-10-12T11:00:00Z',
+  lastPostAt: '2026-10-12T12:00:00Z',
   url: 'https://allo.you/ch/lago',
   description: 'News from the lake',
   followerCount: 18,
   avatarUrl: null,
   ownerAccountId: 'public-owner',
-};
-const post = {
+});
+const post = channelPostSchema.parse({
   id: 'test-post',
   channelId: channel.id,
   text: 'A fixture from the public feed',
-  publishedAt: '2026-10-12T12:00:00Z',
+  publishedAt: channel.lastPostAt,
+  editedAt: null,
   state: 'live',
   url: channel.url + '/test-post',
   myReaction: null,
   reactions: [],
   media: [{ kind: 'video', url: 'https://cloud.oxy.so/local-fixture.webm', mime: 'video/webm' }],
-};
+});
 const dist = resolve('dist');
 const mime = {
   '.html': 'text/html',
@@ -107,9 +113,9 @@ try {
     }
     if (url.origin === 'https://api.allo.you' && url.pathname.startsWith('/public/channels')) {
       const json = {
-        '/public/channels': { items: [channel] },
+        '/public/channels': { items: [channel], nextCursor: null },
         '/public/channels/lago': { channel },
-        '/public/channels/lago/posts': { items: [post] },
+        '/public/channels/lago/posts': { items: [post], nextCursor: null },
         '/public/channels/lago/posts/test-post': { post, channel },
       }[url.pathname];
       if (json) return route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } });

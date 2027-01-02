@@ -1,4 +1,32 @@
 {
+  "profileUI": {
+    "closeInfo": "Cerrar información",
+    "closeDetails": "Cerrar detalles de la llamada",
+    "backTo": "Volver a {name}",
+    "viewPhoto": "Ver foto de {name}",
+    "viewInChat": "Ver {name} en el chat",
+    "copy": "Copiar {handle}",
+    "addFavorite": "Añadir a {name} a favoritos",
+    "removeFavorite": "Quitar a {name} de favoritos",
+    "more": "Mostrar más",
+    "missed": "Perdidas",
+    "recent": "Recientes",
+    "contacts": "Contactos",
+    "contact": "Contacto",
+    "details": "Detalles de la llamada",
+    "noMissed": "No hay llamadas perdidas",
+    "noCalls": "Sin llamadas recientes",
+    "noContacts": "Sin contactos todavía",
+    "searchCalls": "Buscar llamadas",
+    "searchContacts": "Buscar contactos",
+    "videoMode": "Usar videollamadas",
+    "audioMode": "Usar llamadas de audio",
+    "viewContact": "Ver contacto de {name}",
+    "chooseCall": "Elige una llamada para ver los detalles",
+    "chooseContact": "Elige un contacto",
+    "slide": "Desliza para responder",
+    "resume": "Volver a la llamada con {name}"
+  },
   "auth": {
     "description": "Inicia sesión con tu cuenta de Oxy. Tus chats están cifrados de extremo a extremo en cada dispositivo que uses.",
     "signIn": "Iniciar sesión con Oxy",
@@ -290,6 +318,7 @@
       "attached_other": "{count} fotos o vídeos",
       "editing": "Editando la publicación",
       "share": "Compartir canal",
+      "sharePost": "Compartir publicación",
       "info": "Info. del canal",
       "unfollow": "Dejar de seguir",
       "discoverTitle": "Descubrir canales"
@@ -356,6 +385,15 @@
       "tooLarge": "Ese archivo pasa de 100 MB.",
       "notSent": "No se pudo enviar el adjunto. Inténtalo de nuevo.",
       "camera": "Cámara",
+      "back": "Volver a los adjuntos",
+      "shutter": "Hacer una foto",
+      "options": "Opciones de cámara",
+      "frontCamera": "Cámara frontal",
+      "backCamera": "Cámara trasera",
+      "opening": "Abriendo la cámara…",
+      "denied": "Permite el acceso a la cámara en Ajustes o vuelve para elegir una foto.",
+      "unavailable": "La cámara no está disponible. Vuelve para elegir una foto o un archivo.",
+      "failed": "No se pudo hacer la foto. Vuelve a intentarlo.",
       "caption": "Añade un comentario",
       "files": "Archivos",
       "limit": "Puedes adjuntar hasta 10 archivos a la vez.",
@@ -447,7 +485,7 @@
     "soon": "Próximamente"
   },
   "calls": {
-    "callBack": "Devolver la llamada a {{name}}",
+    "callBack": "Devolver la llamada a {name}",
     "control": {
       "accept": "Responder",
       "add": "Añadir a alguien",
@@ -466,18 +504,18 @@
       "voice": "Llamada de voz entrante"
     },
     "log": {
-      "answered": "{{kind}}",
-      "cancelled": "{{kind}} cancelada",
-      "declined": "Rechazaste una {{kind}}",
-      "declinedByThem": "{{kind}} rechazada",
-      "failed": "{{kind}} fallida",
-      "missed": "Perdida: {{kind}}",
-      "noAnswer": "{{kind}} sin respuesta",
+      "answered": "{kind}",
+      "cancelled": "{kind} cancelada",
+      "declined": "Rechazaste una {kind}",
+      "declinedByThem": "{kind} rechazada",
+      "failed": "{kind} fallida",
+      "missed": "Perdida: {kind}",
+      "noAnswer": "{kind} sin respuesta",
       "video": "videollamada",
       "voice": "llamada de voz"
     },
     "minimise": "Minimizar",
-    "more": "+{{count}} más",
+    "more": "+{count} más",
     "movePip": "Mover la ventana pequeña",
     "someone": "Alguien",
     "status": {
@@ -496,5 +534,15 @@
     "relay": "Ocultar la IP en llamadas",
     "relayHint": "Usa un servidor intermedio para ocultar tu dirección IP a los demás participantes. Puede afectar a la calidad de la llamada.",
     "otherTab": "Tienes una llamada abierta en otra pestaña de Allo. Vuelve a esa pestaña para continuar."
+  },
+  "chatUI": {
+    "selectAll": "Seleccionar todos los chats",
+    "copy": "Copiar",
+    "emoji": "Emojis",
+    "removePin": "¿Desfijar este mensaje?",
+    "replacePin": "¿Cambiar el mensaje fijado?",
+    "previousPin": "El mensaje anterior seguirá en la conversación.",
+    "toggleList": "Mostrar u ocultar chats",
+    "match": "{index} de {total}"
   }
 }

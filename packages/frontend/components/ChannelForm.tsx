@@ -1,6 +1,6 @@
+import { useAlloHost } from '../lib/host';
 import { useState } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
-import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@oxy.so/bloom/button';
 import { List, type ListEntry } from '@oxy.so/bloom/list';
@@ -9,7 +9,7 @@ import { TextField, TextFieldInput } from '@oxy.so/bloom/text-field';
 import type { Channel } from '@allo/shared-types';
 import { useTask, useRead } from '@/lib/requests';
 import { usePeople } from '@/lib/people/usePeople';
-import { channelLink, channelTarget, useOwners, useReader, type ChannelPage } from '@/lib/channels';
+import { channelTarget, useOwners, useReader, type ChannelPage } from '@/lib/channels';
 import { pickPublic, uploadPublic } from '@/lib/files/public';
 import { useChats } from './Session';
 import { Notice, Page, Failure } from './State';
@@ -21,6 +21,7 @@ interface Props {
 }
 export function ChannelForm({ channel, close, refresh }: Props) {
   const { t } = useTranslation();
+  const { navigate } = useAlloHost();
   const reader = useReader();
   const { chat } = useChats();
   const choices = useOwners();
@@ -58,7 +59,7 @@ export function ChannelForm({ channel, close, refresh }: Props) {
         if (!chat || !canCreatePrivate) throw new Error('no_private_device');
         await chat.newPrivateChannel('channel:' + handle, create);
       } else await reader.write('', 'POST', { ...create, kind: 'standard' });
-      router.replace(channelLink(handle));
+      navigate({ screen: 'channel', handle }, 'replace');
     }, 'allo.channels.failed');
   const remove = () =>
     void run(async () => {
@@ -72,13 +73,13 @@ export function ChannelForm({ channel, close, refresh }: Props) {
         }))
       ) {
         await reader.write(channelTarget(channel), 'DELETE');
-        router.replace('/channels');
+        navigate({ screen: 'channels' }, 'replace');
       }
     }, 'allo.channels.failed');
   const avatar = () =>
     void run(async () => {
       const asset = (await pickPublic(true))[0];
-      if (asset && reader.account) picture((await uploadPublic(reader.account, asset)).url);
+      if (asset && reader.account) picture((await uploadPublic(reader.client, asset)).url);
     }, 'allo.channels.failed');
   const decide = (id: string, approve: boolean) =>
     void run(async () => {

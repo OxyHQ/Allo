@@ -1,17 +1,23 @@
-import { useRoute } from 'expo-router';
+import { router, useIsFocused, useRoute } from 'expo-router';
 import type { RouteProp } from 'expo-router/react-navigation';
-import { Gate } from '@/components/Session';
-import { NewChat } from '@/components/NewChat';
-import { draft, recipients } from '@/lib/links';
+import { AlloComposeScreen } from '@/components/ChatScreens';
 
 type ShareRoute = RouteProp<{ share: { text?: string; to?: string } | undefined }>;
 
+function clearShare() {
+  router.setParams({ text: undefined, to: undefined });
+}
+
 export default function Share() {
+  const focused = useIsFocused();
   // The router has decoded the query once. Preserve literal escapes in shared URLs.
   const { params } = useRoute<ShareRoute>();
   return (
-    <Gate>
-      <NewChat initial={draft(params?.text)} to={recipients(params?.to)} share />
-    </Gate>
+    <AlloComposeScreen
+      text={params?.text}
+      to={params?.to}
+      share
+      onDraftAccepted={focused ? clearShare : undefined}
+    />
   );
 }

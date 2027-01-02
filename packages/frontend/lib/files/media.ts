@@ -1,3 +1,5 @@
+import type { Attachment } from '../chat/record';
+
 /** The attachment metadata comes from another device. Accept a short list of
  * raster, audio and video formats and check the opened bytes before playback.
  * No SVG, HTML or network playlist is handed to a decoder. */
@@ -60,6 +62,24 @@ export function matchesMedia(file: Medium, data: Uint8Array) {
     case 'video/quicktime':
       return tag(4, 'ftyp') && data.length >= 12;
   }
+}
+
+// Metadata is authored by another device. Use the original plaintext length,
+// never the transport envelope. Keep malformed dimensions out of the layout.
+export function fileDetails(
+  file: Pick<Attachment, 'plain' | 'duration' | 'width' | 'height'>,
+  playable: boolean,
+) {
+  const { plain, duration, width, height } = file;
+  const ratio = width && height && width > 0 && height > 0 ? width / height : undefined;
+  return {
+    sizeBytes: Number.isSafeInteger(plain) && plain > 0 ? plain : undefined,
+    clock:
+      playable && duration && duration > 0 && Number.isSafeInteger(Math.round(duration))
+        ? mediaTime(Math.round(duration))
+        : undefined,
+    aspectRatio: ratio && Number.isFinite(ratio) ? Math.max(0.5, Math.min(2.4, ratio)) : undefined,
+  };
 }
 
 export function mediaTime(time: number) {

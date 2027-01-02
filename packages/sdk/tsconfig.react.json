@@ -1,0 +1,12 @@
+{
+  "extends": "../frontend/tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../frontend",
+    "outDir": "dist/react/types",
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "noEmitOnError": true
+  },
+  "include": ["../frontend/embed.tsx", "../frontend/nativewind-env.d.ts", "../frontend/media.d.ts"]
+}

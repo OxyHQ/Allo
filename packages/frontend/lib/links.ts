@@ -26,9 +26,16 @@ export function channelHandle(value: unknown) {
   const normalized = value.trim().toLowerCase().replace(/^@/, '');
   return /^[a-z0-9_]{3,32}$/.test(normalized) ? normalized : null;
 }
-export function chatPath(id: string, text?: string) {
+export function conversationTarget(id: string) {
   const recipient = id.startsWith('pending:') ? id.slice(8) : id;
-  if (!validId(recipient)) return '/' as const;
+  return validId(recipient)
+    ? { screen: 'conversation' as const, id: recipient }
+    : { screen: 'inbox' as const };
+}
+export function chatPath(id: string, text?: string) {
+  const target = conversationTarget(id);
+  if (target.screen === 'inbox') return '/' as const;
+  const recipient = target.id;
   const message = draft(text);
   return {
     pathname: '/c/[id]' as const,
@@ -62,6 +69,14 @@ export function directLinks(id?: string | null, text?: string) {
   const message = draft(text);
   return pair('c/' + account + (message ? '?text=' + encodeURIComponent(message) : ''));
 }
+// A call link selects the mode on the first-party site. Opening a URL must
+// never start media capture or ring anyone.
+export function callLinks(conversationId: string, mode: 'voice' | 'video') {
+  const id = trimmedId(conversationId);
+  if (!id || (mode !== 'voice' && mode !== 'video')) return null;
+  return pair(`c/${id}?call=${mode}`);
+}
+
 export function shareLinks(text: string, ids: readonly string[] = []) {
   const message = draft(text);
   if (!message) return null;

@@ -32,7 +32,7 @@ Backend tests need a local Postgres, `ALLO_KT_BIN` (allo-kt) and the engine's te
 - Agent rules by area: [`docs/agent-rules/`](docs/agent-rules/), one file per topic (see Docs below).
 - Product and API docs: [`docs/index.mdx`](docs/index.mdx), [`docs/architecture.mdx`](docs/architecture.mdx), [`docs/platform/`](docs/platform/), ADRs in [`docs/adr/`](docs/adr/).
 - See [the app and its links](packages/frontend/README.md), [frontend conventions](docs/agent-rules/frontend-architecture.md) and [schema conventions](packages/backend/src/db/schema/CONVENTIONS.md).
-- The app in `packages/frontend` owns screens and device lifecycle. `packages/sdk` serves backend consumers.
+- The app in `packages/frontend` owns screens and device lifecycle. `packages/sdk` exports these screens for first-party web apps, the link builders and a separate server entry point.
 
 ## Conventions that differ from defaults
 

@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useAlloHost } from '../lib/host';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useScreenVisible } from '@oxy.so/bloom/screen';
 import { View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { router } from 'expo-router';
 import { ChatSearchField } from '@oxy.so/bloom/chat-list';
 import { ChatComposer } from '@oxy.so/bloom/chat-composer';
 import { SelectedChipsRow } from '@oxy.so/bloom/chat-people';
@@ -10,12 +11,12 @@ import { TextField, TextFieldInput } from '@oxy.so/bloom/text-field';
 import { Button } from '@oxy.so/bloom/button';
 import { EmptyState } from '@oxy.so/bloom/empty-state';
 import { RiGroupLine } from '@oxy.so/bloom/icons/RiGroupLine';
-import { chatPath } from '@/lib/links';
+import { conversationTarget } from '@/lib/links';
 import { usePeople, useSearchPeople } from '@/lib/people/usePeople';
 import type { SearchedUser } from '@/lib/people/directorySearch';
 import { useTask } from '@/lib/requests';
 import { useChats } from './Session';
-import { Failure, home, Page, Notice } from './State';
+import { Failure, Page, Notice } from './State';
 
 const none: string[] = [];
 function person(user: SearchedUser) {
@@ -34,7 +35,17 @@ interface Props {
 }
 export function NewChat({ share, initial = '', to = none, add }: Props) {
   const { t } = useTranslation();
+  const { navigate, home } = useAlloHost();
   const { chat, state } = useChats();
+  const visible = useScreenVisible();
+  const owner = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    if (!chat || !visible) return;
+    owner.current = {};
+    return () => {
+      owner.current = null;
+    };
+  }, [chat, visible]);
   const [query, search] = useState('');
   const [text, edit] = useState(initial);
   const [group, makeGroup] = useState(false);
@@ -63,14 +74,15 @@ export function NewChat({ share, initial = '', to = none, add }: Props) {
     choose((previous) => previous.filter((user) => user.id !== id));
   }
   function pick(user: SearchedUser) {
-    if (!multiple) return router.replace(chatPath(user.id));
+    if (!multiple) return navigate(conversationTarget(user.id), 'replace');
     if (picked.some((row) => row.id === user.id)) return remove(user.id);
     if (picked.length >= 20) return;
     choose((previous) => [...previous, user]);
     search('');
   }
   function submit() {
-    if (!chat || !picked.length || !loaded) return;
+    const page = owner.current;
+    if (!page || !chat || !picked.length || !loaded) return;
     if (share && text.trim().length > 65536) return setError('allo.send.tooLong');
     void run(
       async () => {
@@ -78,7 +90,7 @@ export function NewChat({ share, initial = '', to = none, add }: Props) {
         if (add) return add.save(ids);
         if (group) {
           const row = await chat.createGroup(ids, name.trim());
-          router.replace(chatPath(row.id));
+          if (page === owner.current) navigate(conversationTarget(row.id), 'replace');
           return;
         }
         let id = '';
@@ -87,7 +99,8 @@ export function NewChat({ share, initial = '', to = none, add }: Props) {
           // A later recipient may decline. Retrying must never duplicate a delivery.
           remove(peer);
         }
-        if (ids.length === 1) router.replace(chatPath(id));
+        if (page !== owner.current) return;
+        if (ids.length === 1) navigate(conversationTarget(id), 'replace');
         else home();
       },
       group ? 'allo.group.createFailed' : add ? 'allo.group.addFailed' : 'allo.send.notSent',
@@ -155,6 +168,7 @@ export function NewChat({ share, initial = '', to = none, add }: Props) {
           value={query}
           onChangeText={search}
           placeholder={t('allo.inbox.findContact')}
+          accessibilityLabel={t('allo.inbox.findContact')}
           autoFocus
         />
         {picked.length ? (

@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { getStateFromPath } from 'expo-router/build/fork/getStateFromPath';
 import { redirectSystemPath } from '../app/+native-intent';
 import {
+  callLinks,
   channelLinks,
   chatPath,
   directLinks,
@@ -169,4 +170,12 @@ it('preserves recipient boundaries and leaves unrelated links to Expo', () => {
   ]) {
     expect(redirectSystemPath({ path: input, initial: true })).toBe(input);
   }
+});
+
+it('preserves the requested call mode for confirmation and refuses ambiguous destinations', () => {
+  expect(callLinks('room_1', 'video')?.web).toBe('https://allo.you/c/room_1?call=video');
+  expect(callLinks('room_1', 'voice')?.web).toBe('https://allo.you/c/room_1?call=voice');
+  expect(callLinks('../settings', 'voice')).toBeNull();
+  expect(callLinks('room_1?call=video', 'voice')).toBeNull();
+  expect(callLinks('room_1', 'other' as 'video')).toBeNull();
 });

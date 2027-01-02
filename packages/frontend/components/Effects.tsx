@@ -1,5 +1,6 @@
 import { useRef, useEffect, useSyncExternalStore } from 'react';
-import { AppState, Platform } from 'react-native';
+import { AppState } from 'react-native';
+import { incomingSound, outgoingSound } from '../lib/sounds';
 import { readEffects, writeEffects } from '@/lib/chat/preferences';
 import { useMailbox } from './Mailbox';
 import { useAudioPlayer } from 'expo-audio';
@@ -46,16 +47,8 @@ export function Effects() {
   useEffect(() => {
     if (state.phase === 'revoked') reset();
   }, [state.phase, reset]);
-  const incoming = useAudioPlayer(
-    Platform.OS === 'web'
-      ? require('../assets/bloom-receive.mp3')
-      : require('../assets/bloom-receive-notice.wav'),
-  );
-  const outgoing = useAudioPlayer(
-    Platform.OS === 'web'
-      ? require('../assets/bloom-send.mp3')
-      : require('../assets/bloom-send-notice.wav'),
-  );
+  const incoming = useAudioPlayer(incomingSound);
+  const outgoing = useAudioPlayer(outgoingSound);
   const previous = useRef<Set<string>>(undefined);
   useEffect(() => {
     const before = previous.current;

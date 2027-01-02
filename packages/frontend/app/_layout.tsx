@@ -19,7 +19,7 @@ import {
   initialWindowMetrics,
 } from 'react-native-safe-area-context';
 import { useTheme } from '@oxy.so/bloom/theme';
-import { Session } from '@/components/Session';
+import { AppSession } from '@/components/AppSession';
 import { OXY_CLIENT_ID } from '@/config';
 import i18n, { languages, setLanguage } from '@/lib/i18n';
 import { oxyServices } from '@/lib/oxy';
@@ -38,7 +38,7 @@ function Routes() {
   useHideNativeSplashWhenReady(isAuthResolved);
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <Session key={user?.id ?? 'guest'}>
+      <AppSession key={user?.id ?? 'guest'}>
         <PortalProvider>
           <OverlayInertBoundary>
             <Slot />
@@ -47,7 +47,7 @@ function Routes() {
           <ConnectionStatusToasts />
           <PortalOutlet />
         </PortalProvider>
-      </Session>
+      </AppSession>
     </SafeAreaView>
   );
 }

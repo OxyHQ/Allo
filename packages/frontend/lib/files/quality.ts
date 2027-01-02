@@ -1,5 +1,4 @@
-import { accountRequest } from '../requests';
-import { oxyServices } from '../oxy';
+import { type AccountClient, accountRequest, assertCurrent } from '../requests';
 
 export type Quality = 'standard' | 'hd' | 'original';
 export interface Encoding {
@@ -16,25 +15,21 @@ export function encoding(quality: Quality, plus: boolean): Encoding | null {
     : { side: 2560, size: 4194304, compress: 0.88, video: 1080, bitrate: 6_000_000 };
 }
 
-export async function entitled(account: string) {
+export async function entitled(account: AccountClient) {
   const answer = await accountRequest<{ data: { accountId: string; hasPlus: boolean } }>(
     account,
     '/api/plus',
   );
-  return answer.data?.accountId === account && answer.data.hasPlus === true;
+  return answer.data?.accountId === account.id && answer.data.hasPlus === true;
 }
-export function assertCurrent(account: string) {
-  if (!account || oxyServices.session.userId !== account || !oxyServices.session.accessToken)
-    throw new Error('signed_out');
-  return oxyServices.session.accessToken;
-}
-export async function readQuality(account: string) {
+export async function readQuality(account: AccountClient) {
   assertCurrent(account);
-  const quality = await oxyServices.appData.get<string>('allo', 'upload-quality');
+  const quality = await account.oxyServices.appData.get<string>('allo', 'upload-quality');
   assertCurrent(account);
   return quality === 'standard' || quality === 'original' ? quality : 'hd';
 }
-export async function writeQuality(account: string, quality: Quality) {
+export async function writeQuality(account: AccountClient, quality: Quality) {
   assertCurrent(account);
-  await oxyServices.appData.set('allo', 'upload-quality', quality);
+  await account.oxyServices.appData.set('allo', 'upload-quality', quality);
+  assertCurrent(account);
 }
