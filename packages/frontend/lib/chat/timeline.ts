@@ -35,6 +35,13 @@ export function turnPreview(item: Message, fallback = '') {
   return turnText(item.text, Boolean(item.attachment)).body || item.attachment?.name || fallback;
 }
 
+/** A redacted message must not leave a hidden selection blocking the composer. */
+export function retainedSelection(messages: readonly Message[], selected: Set<string>) {
+  if (!selected.size) return selected;
+  const kept = messages.filter((item) => selected.has(item.id));
+  return kept.length === selected.size ? selected : new Set(kept.map((item) => item.id));
+}
+
 export function selectionText(
   messages: readonly Message[],
   ids: ReadonlySet<string>,

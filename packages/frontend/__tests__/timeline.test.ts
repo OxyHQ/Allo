@@ -7,6 +7,7 @@ import {
   matchingTurns,
   replyText,
   searchResult,
+  retainedSelection,
   selectionText,
   threadClock,
   turnPreview,
@@ -154,4 +155,16 @@ it('announces only incoming turns since leaving the bottom, not a pending or edi
   expect(incomingSince(turns, 'two', 'me')).toBe(0);
   expect(incomingSince(turns, undefined, 'me')).toBe(0);
   expect(incomingSince(turns.slice(0, 4), 'anchor', 'me')).toBe(2);
+});
+
+it('drops removed rows without reselecting them on later refresh', () => {
+  const history = [message('first', 'sam', 0), message('last', 'me', 1)];
+  const original = new Set(['first', 'last']);
+  expect(retainedSelection(history, original)).toBe(original);
+  const left = retainedSelection(history.slice(0, 1), original);
+  expect([...left]).toEqual(['first']);
+  expect(selectionText(history, left, false, () => '')).toBe('first');
+  expect(retainedSelection(history, left)).toBe(left);
+  expect(retainedSelection([], left).size).toBe(0);
+  expect(original.size).toBe(2);
 });

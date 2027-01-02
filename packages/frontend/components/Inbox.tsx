@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { View, Pressable } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { router } from 'expo-router';
@@ -119,6 +119,9 @@ export function Inbox({
     : visible;
   const sections = inboxSections(matching, folders, folder, term);
   const picked = matching.filter((row) => chosen.includes(row.id));
+  useEffect(() => {
+    if (picked.length < chosen.length) choose(picked.map((row) => row.id));
+  }, [chosen.length, picked]);
   const selecting = picked.length > 0;
   const editingPins = editing && !selecting && folder === 'all' && !term;
   const toggle = (id: string) =>

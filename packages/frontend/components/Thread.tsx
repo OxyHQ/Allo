@@ -42,6 +42,7 @@ import {
   excerpt,
   matchingTurns,
   searchResult,
+  retainedSelection,
   selectionText,
   threadClock,
   TurnArrivals,
@@ -110,7 +111,7 @@ export function Thread({
   const [menu, menuFor] = useState<string>();
   const [picker, reactTo] = useState<string>();
   const [forward, forwardText] = useState('');
-  const [selected, select] = useState(new Set<string>());
+  const [selection, select] = useState(new Set<string>());
   const [query, search] = useState<string>();
   const [highlight, reveal] = useState(focus);
   useEffect(() => reveal(focus), [focus]);
@@ -128,6 +129,10 @@ export function Thread({
     [state.messages, state.reactions, id, account, clock],
   );
   const history = useMemo(() => turns.map((turn) => turn.message).reverse(), [turns]);
+  const selected = useMemo(() => retainedSelection(history, selection), [history, selection]);
+  useEffect(() => {
+    if (selected !== selection) select(selected);
+  }, [selected, selection]);
   const album = useMemo(
     () =>
       history.flatMap((item) =>
