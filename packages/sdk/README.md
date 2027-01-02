@@ -38,6 +38,11 @@ the panel, so an embed can show one pane on a wide desktop. With Bloom
 displacing the reader. Test resizing with a profile open, then return to
 the same draft and scroll position.
 
+The group inspector and contact profiles reuse the workspace's account list.
+Opening a profile or returning through a shared group keeps resolved names
+visible even when directory access drops. The list belongs to the active
+session and follows the same supervision rules as the inbox.
+
 ```tsx
 import {
   AlloChatProvider, AlloConversationScreen, AlloInboxScreen, type AlloNavigate,

@@ -101,6 +101,20 @@ export function inFolder(rows: Conversation[], folders: Folders, which: string) 
     .sort((a, b) => Number(pinned.has(b.id)) - Number(pinned.has(a.id)));
 }
 
+/** A deep link can identify an existing room or a person with no room yet.
+ * Only the latter needs an additional directory lookup. usePeople batches
+ * and deduplicates accounts across rooms. */
+export function mailboxAccounts(rooms: readonly Conversation[], target?: string) {
+  const ids = rooms.flatMap((room) => (room.group ? room.members : [room.peer]));
+  if (
+    target &&
+    !rooms.some((room) => room.id === target || (!room.group && room.peer === target))
+  ) {
+    ids.push(target);
+  }
+  return ids;
+}
+
 export function matchingRooms(
   rows: Conversation[],
   messages: Message[],

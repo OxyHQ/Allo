@@ -1,6 +1,26 @@
 import { it, expect } from 'bun:test';
-import { readFolders, editFolders, inFolder, matchingRooms, groupMarks } from '../lib/chat/mailbox';
+import {
+  readFolders,
+  editFolders,
+  inFolder,
+  matchingRooms,
+  groupMarks,
+  mailboxAccounts,
+} from '../lib/chat/mailbox';
 import { conversation, type Message } from '../lib/chat/record';
+
+it('resolves known conversations through their members and keeps new direct links addressable', () => {
+  const direct = conversation('direct-room', 'direct-group', 'lee');
+  const group = { ...conversation('group-room', 'trip', '', true), members: ['sam', 'me'] };
+  const rooms = [direct, group];
+  const accounts = ['lee', 'sam', 'me'];
+  expect(mailboxAccounts(rooms)).toEqual(accounts);
+  expect(mailboxAccounts(rooms, group.id)).toEqual(accounts);
+  expect(mailboxAccounts(rooms, direct.id)).toEqual(accounts);
+  expect(mailboxAccounts(rooms, direct.peer)).toEqual(accounts);
+  expect(mailboxAccounts(rooms, 'new-person')).toEqual([...accounts, 'new-person']);
+  expect(mailboxAccounts([], 'first-person')).toEqual(['first-person']);
+});
 
 it('reopens previous folders and keeps conversation and message pins independent', () => {
   const prior = readFolders(

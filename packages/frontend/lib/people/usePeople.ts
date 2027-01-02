@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useOxy, useSupervision } from '@oxy.so/services/ui/client';
 import { searchedUsersFrom, type SearchedUser } from './directorySearch';
 import { assertCurrent, useAlloAccount, useRead } from '../requests';
@@ -21,7 +22,7 @@ function profile(item: { accountId: string; username: string | null; displayName
 export function usePeople(ids: string[]) {
   const { restricted, account } = useScope();
   const { oxyServices } = account;
-  const accounts = Array.from(new Set(ids.filter(validId))).sort();
+  const accounts = useMemo(() => Array.from(new Set(ids.filter(validId))).sort(), [ids]);
   const read = useRead(
     accounts.length && account.id ? JSON.stringify(['people', restricted, accounts]) : null,
     async () => {
