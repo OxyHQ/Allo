@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { Attachment, Message, Reaction } from '../lib/chat/record';
 import {
   buildTimeline,
+  incomingSince,
   excerpt,
   matchingTurns,
   replyText,
@@ -138,4 +139,19 @@ describe('Replies, search and forwarding', () => {
     expect(searchResult([], undefined, 1)).toBeUndefined();
     expect(build(messages).map((row) => row.position)).toEqual(['single', 'single', 'single']);
   });
+});
+
+it('announces only incoming turns since leaving the bottom, not a pending or edited row', () => {
+  const turns = build([
+    message('history', 'alex', 0),
+    message('anchor', 'me', 1),
+    message('one', 'alex', 2),
+    message('out', 'me', 3),
+    { ...message('pending', 'alex', 4), pending: true },
+    message('two', 'sam', 5),
+  ]).reverse();
+  expect(incomingSince(turns, 'anchor', 'me')).toBe(2);
+  expect(incomingSince(turns, 'two', 'me')).toBe(0);
+  expect(incomingSince(turns, undefined, 'me')).toBe(0);
+  expect(incomingSince(turns.slice(0, 4), 'anchor', 'me')).toBe(2);
 });

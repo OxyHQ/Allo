@@ -80,6 +80,20 @@ export function channelLink(handle: string) {
   return { pathname: '/ch/[handle]' as const, params: { handle } };
 }
 export const channelTarget = (channel: Channel) => '/' + encodeURIComponent(channel.id);
+export async function markPublicChannelRead(
+  reader: ReturnType<typeof useReader>,
+  channel: Channel,
+) {
+  // The detail response omits the unread count. An explicit zero in an inbox
+  // entry can be skipped, while a followed detail still needs acknowledgement.
+  if (
+    reader.account &&
+    channel.kind === 'standard' &&
+    channel.viewer?.following &&
+    channel.viewer.unread !== 0
+  )
+    await reader.write(`${channelTarget(channel)}/read`, 'PUT');
+}
 export function privatePost(
   message: Message,
   marks: Reaction[],

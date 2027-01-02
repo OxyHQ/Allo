@@ -167,6 +167,18 @@ export function buildTimeline(
   return entries.reverse();
 }
 
+// The list is newest-first. Count only deliveries newer than the last row
+// seen at the bottom, independently of unread state at the time of opening.
+export function incomingSince(turns: readonly Turn[], anchor: string | undefined, account: string) {
+  if (!anchor) return 0;
+  let total = 0;
+  for (const { message } of turns) {
+    if (message.id === anchor) break;
+    if (!message.pending && message.sender !== account) total++;
+  }
+  return total;
+}
+
 // Only genuinely new rows animate. Opening history, re-rendering a reaction,
 // remounting a recycled cell or navigating back must never replay an arrival.
 export class TurnArrivals {
