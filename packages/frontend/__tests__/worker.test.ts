@@ -53,6 +53,16 @@ const parts = (body: unknown, status = 200) =>
     headers: { 'content-type': 'application/vnd.bloom.document+json; charset=utf-8' },
   });
 
+describe('the web Worker content security policy', () => {
+  it('lets the page load its own web app manifest and keeps default-src closed', async () => {
+    api(() => parts(home));
+    const policy = (await get('/')).headers.get('content-security-policy') ?? '';
+    const directives = policy.split('; ');
+    expect(directives).toContain("default-src 'none'");
+    expect(directives).toContain("manifest-src 'self'");
+  });
+});
+
 describe('the web Worker serves the home from the API', () => {
   it('prerenders the home with the ecosystem footer, indexable and without nofollow', async () => {
     const requests = api(() => parts(home));
