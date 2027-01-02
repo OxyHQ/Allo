@@ -151,7 +151,7 @@ export function Thread({
   const match = results.includes(highlight ?? '') ? highlight : results.at(-1);
   const highlightId = looking ? match : highlight;
   const [jump, jumpAgain] = useState(0);
-  const { timeline, onScrollToIndexFailed } = useTurnFocus(
+  const { timeline, onScrollToIndexFailed, onContentSizeChange } = useTurnFocus(
     turns,
     highlightId,
     (turn) => turn.message.id,
@@ -468,6 +468,7 @@ export function Thread({
           onViewableItemsChanged={viewability}
           contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 20 }}
           onScrollToIndexFailed={onScrollToIndexFailed}
+          onContentSizeChange={onContentSizeChange}
           renderItem={({ item: turn, index }) => {
             const item = turn.message;
             const author =
