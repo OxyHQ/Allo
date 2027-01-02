@@ -4,7 +4,7 @@ import { config } from 'zod';
 import { useMemo, type ReactNode } from 'react';
 import { useOxy } from '@oxy.so/services/ui/client';
 import { I18nextProvider } from 'react-i18next';
-import { ALLO_PLATFORM_URL } from './config';
+import { ALLO_PUBLIC_ORIGIN } from './config';
 import { AlloHostContext, type AlloNavigate } from './lib/host';
 import { createChatTranslations } from './lib/translations';
 import { CallContext } from './components/calls/CallActions';
@@ -48,7 +48,7 @@ export function AlloChatProvider({
     const home = () => navigate({ screen: 'inbox' }, 'replace');
     return {
       clientId,
-      api: ALLO_PLATFORM_URL,
+      api: ALLO_PUBLIC_ORIGIN,
       deviceName,
       administers: false,
       navigate,

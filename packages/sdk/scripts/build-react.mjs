@@ -44,7 +44,10 @@ await build({
 });
 
 const ui = await readFile(resolve(output, 'components/index.mjs'), 'utf8');
-if (!ui.includes('https://api.allo.you') || ui.includes('localhost:4140')) {
+// Check complete URL literals in the packed JS. A link to another domain
+// whose path happens to contain the API address must not satisfy this check.
+const urls = new Set(Array.from(ui.matchAll(/["'](https?:\/\/[^"'\s]+)["']/g), (m) => m[1]));
+if (!urls.has('https://api.allo.you') || urls.has('http://localhost:4140')) {
   throw new Error('The packaged chat must target the public Allo service');
 }
 
