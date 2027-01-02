@@ -84,6 +84,12 @@ cd packages/frontend
 node scripts/smoke-web.mjs
 ```
 
+The web build enables Metro tree shaking. Keep the app package's `sideEffects`
+declaration so the schema configuration runs before the compiled parsers.
+The browser smoke test checks the exported app with Trusted Types enforced.
+If the configuration disappears, an otherwise caught Zod code-generation
+probe violates the browser policy. Keep that check enabled.
+
 Install Playwright Chromium or set `ALLO_BROWSER_CHANNEL=chrome` for local
 Chrome. The smoke test intercepts remote requests and exercises the exported
 bundle, Worker headers, storage, Commons dialog, discovery and links.

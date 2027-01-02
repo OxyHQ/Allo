@@ -5,7 +5,10 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root/packages/frontend"
 export CI=1 EXPO_NO_TELEMETRY=1
 bun run worker
-bunx expo export --platform web --max-workers "${EXPO_WORKERS:-2}" --output-dir dist
+# Keep these optimizations scoped to the web bundle. The app manifest marks
+# startup side effects so Metro preserves the static schema configuration.
+EXPO_UNSTABLE_METRO_OPTIMIZE_GRAPH=1 EXPO_UNSTABLE_TREE_SHAKING=1 \
+  bunx expo export --platform web --max-workers "${EXPO_WORKERS:-2}" --output-dir dist
 bun scripts/prepare-web.ts
 for file in index.html trusted.js allo-engine.js call-encryption.worker.js .well-known/assetlinks.json manifest.json; do
   test -s "dist/$file" || { echo "Missing web output: $file" >&2; exit 1; }
