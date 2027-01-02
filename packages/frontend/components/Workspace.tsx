@@ -1,190 +1,167 @@
-import { useMemo, useState } from 'react';
-import { View } from 'react-native';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { router } from 'expo-router';
-import { List, type ListEntry } from '@oxy.so/bloom/list';
-import { ChatSearchField, ChatFolderTabs } from '@oxy.so/bloom/chat-list';
-import { ChatBackground, ChatSplitLayout } from '@oxy.so/bloom/chat-screen';
-import { PageHeader } from '@oxy.so/bloom/page-header';
-import { Button } from '@oxy.so/bloom/button';
+import { List } from '@oxy.so/bloom/list';
+import {
+  ChatBackground,
+  ChatSplitLayout,
+  CHAT_SPLIT_BREAKPOINT,
+  CHAT_LIST_PANE_WIDTH,
+  CHAT_INFO_PANE_WIDTH,
+} from '@oxy.so/bloom/chat-screen';
 import { EmptyState } from '@oxy.so/bloom/empty-state';
-import { RiBroadcastLine } from '@oxy.so/bloom/icons/RiBroadcastLine';
-import { RiSettings4Line } from '@oxy.so/bloom/icons/RiSettings4Line';
-import { RiEditBoxLine } from '@oxy.so/bloom/icons/RiEditBoxLine';
 import { usePeople } from '@/lib/people/usePeople';
 import { chatPath, validId } from '@/lib/links';
 import type { Conversation } from '@/lib/chat/record';
+import { previewRoom, groupTitle } from '@/lib/chat/mailbox';
 import { useMailbox } from './Mailbox';
-import { folded, groupMarks, inFolder, matchingRooms } from '@/lib/chat/mailbox';
 import { useChats } from './Session';
-import { Notice, home } from './State';
+import { home } from './State';
+import { Inbox } from './Inbox';
 import { Thread } from './Thread';
-import { callLabel } from '@/lib/calls/log';
+import { ThreadDetails } from './ThreadDetails';
+import { ConversationPhotos } from './ConversationPhotos';
 
 type Props = { id?: string; focus?: string; initial?: string };
 export function Workspace({ id, focus, initial }: Props) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
+  const current = useRef(id);
+  const { width } = useWindowDimensions();
+  const wide = width >= CHAT_SPLIT_BREAKPOINT;
   const { chat, state } = useChats();
-  const { folders, failed } = useMailbox();
-  const [query, search] = useState('');
-  const [folder, setFolder] = useState('all');
-  const conversations = state.conversations.filter((row) => !row.channelId);
+  const { folders, folder, drafts } = useMailbox();
+  const [preview, remember] = useState<string>();
+  const [info, inspect] = useState<{ id: string; member?: string }>();
+  const [recording, setRecording] = useState(false);
+  const [hidden, hideList] = useState(false);
+  const conversations = useMemo(
+    () => state.conversations.filter((row) => !row.channelId),
+    [state.conversations],
+  );
   const people = usePeople([
     ...conversations.flatMap((c) => (c.group ? c.members : [c.peer])),
     id ?? '',
   ]);
-  const selected =
-    conversations.find((row) => row.id === id) ?? conversations.find((row) => row.peer === id);
-  const count = conversations.filter((c) => c.request).length;
-  const unread = inFolder(conversations, folders, 'unread').length;
-  const archived = inFolder(conversations, folders, 'archived').length;
-  const term = folded(query);
-  const last = useMemo(() => {
-    const result = new Map<string, string>();
-    for (const message of state.messages) {
-      result.set(
-        message.conversationId,
-        message.text || message.attachment?.name || callLabel(t, message, chat?.accountId ?? ''),
-      );
-    }
-    return result;
-  }, [state.messages, chat, t]);
+  const selected = id
+    ? (conversations.find((row) => row.id === id) ??
+      conversations.find((row) => !row.group && row.peer === id))
+    : wide && folder === 'all'
+      ? previewRoom(conversations, folders, preview, (key) => drafts.composing(key))
+      : undefined;
+  const inspected = info && conversations.find((row) => row.id === info.id);
+  const shown = id ?? selected?.id;
   const title = (row: Conversation) =>
-    row.group ? row.name || t('allo.group.untitled') : people.name(row.peer);
-  const items: ListEntry[] = [];
-  const visible = inFolder(conversations, folders, folder);
-  const found = matchingRooms(visible, state.messages, term, (account) =>
-    [people.name(account), '@' + (people.person(account)?.handle ?? '')].join(' '),
-  );
-  for (const row of visible) {
-    const mark = row.group ? groupMarks[folders.marks[row.id]] : undefined;
-    const name = mark ? [mark, title(row)].join(' ') : title(row);
-    if (term && !found.has(row.id) && !folded(name).includes(term)) continue;
-    const time = row.lastAt ? new Date(row.lastAt) : undefined;
-    items.push({
-      id: row.id,
-      active: selected?.id === row.id,
-      onPress: () => router.push(chatPath(row.id)),
-      conversation: {
-        kind: row.group ? 'group' : 'direct',
-        name,
-        avatar: people.person(row.peer)?.avatar,
-        time:
-          time?.toDateString() === new Date().toDateString()
-            ? time.toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' })
-            : time?.toLocaleDateString(i18n.language),
-        preview: { text: last.get(row.id) },
-        unreadCount: row.unread,
-        pinned: folders.pinned.includes(row.id),
-        muted: folders.quiet[row.id] === true,
-      },
-    });
-  }
-  const compose = () => router.push('/new');
-  const empty = (
-    <EmptyState
-      title={t('allo.inbox.empty')}
-      description={t('allo.inbox.emptyHint')}
-      action={{ label: t('allo.inbox.newMessage'), onPress: compose }}
+    row.group
+      ? groupTitle(row, chat?.accountId, people.name, t('allo.group.untitled'))
+      : people.name(row.peer);
+
+  useEffect(() => {
+    if (wide && !id && selected) remember(selected.id);
+  }, [wide, id, selected]);
+  useLayoutEffect(() => {
+    if (current.current === id) return;
+    current.current = id;
+    inspect(undefined);
+    hideList(false);
+    setRecording(false);
+  }, [id]);
+  useEffect(() => {
+    if (!wide || !shown) hideList(false);
+  }, [wide, shown]);
+  const open = (next: string) => {
+    inspect(undefined);
+    if (id && (next === selected?.id || next === id || next === selected?.peer)) return;
+    if (id && wide) router.replace(chatPath(next));
+    else router.push(chatPath(next));
+  };
+  const details = (room: string, member?: string) => {
+    if (recording) return;
+    inspect((last) =>
+      last?.id === room && last.member === member ? undefined : { id: room, member },
+    );
+  };
+  const list = (
+    <Inbox
+      rows={conversations}
+      people={people}
+      title={title}
+      selected={selected?.id}
+      active={!inspected && !id && !hidden}
+      inspect={recording ? undefined : details}
+      open={open}
+      archived={(rooms) => {
+        if (rooms.some((room) => room.id === inspected?.id)) inspect(undefined);
+        if (rooms.some((room) => room.id === selected?.id)) {
+          remember(undefined);
+          if (id) home();
+        }
+      }}
     />
   );
-  const list = (
-    <View className="flex-1">
-      <PageHeader
-        safeArea={false}
-        title={t('tabs.chats')}
-        titleAlign="start"
-        onBack={null}
-        actions={
-          <View className="flex-row items-center gap-1">
-            <Button
-              appearance="plain"
-              icon={RiBroadcastLine}
-              accessibilityLabel={t('tabs.channels')}
-              onPress={() => router.push('/channels')}
-            />
-            <Button
-              appearance="plain"
-              icon={RiSettings4Line}
-              accessibilityLabel={t('settings.title')}
-              onPress={() => router.push('/settings')}
-            />
-            <Button
-              appearance="plain"
-              icon={RiEditBoxLine}
-              accessibilityLabel={t('allo.inbox.newMessage')}
-              onPress={compose}
-            />
-          </View>
+  if (!chat) return <List loading />;
+
+  const narrowInspector = inspected && width < CHAT_LIST_PANE_WIDTH + CHAT_INFO_PANE_WIDTH + 354;
+  const inspector = inspected && {
+    row: inspected,
+    title: title(inspected),
+    initialMember: info?.member,
+    close: () => inspect(undefined),
+    onMessage: open,
+  };
+  return (
+    <ConversationPhotos
+      chat={chat}
+      scope={JSON.stringify([shown, inspected?.id, info?.member])}
+      messages={state.messages}
+    >
+      <ChatSplitLayout
+        list={list}
+        pane={inspected ? 'info' : id || hidden ? 'conversation' : 'list'}
+        compact={hidden || narrowInspector ? true : undefined}
+        info={
+          inspector ? (
+            <ThreadDetails key={`${inspector.row.id}/${info?.member ?? ''}`} {...inspector} />
+          ) : undefined
         }
-      />
-      <View className="px-3 py-2">
-        <ChatSearchField value={query} onChangeText={search} placeholder={t('allo.inbox.search')} />
-      </View>
-      <ChatFolderTabs
-        accessibilityLabel={t('tabs.chats')}
-        value={folder}
-        onValueChange={(key) => {
-          if (key === 'calls') {
-            router.push('/calls');
-            return;
-          }
-          search('');
-          setFolder(key);
-        }}
-        folders={[
-          { key: 'all', label: t('allo.inbox.all') },
-          { key: 'unread', label: t('allo.inbox.unread'), unreadCount: unread },
-          { key: 'groups', label: t('allo.inbox.groups') },
-          { key: 'calls', label: t('calls.title') },
-          { key: 'archived', label: t('allo.inbox.archived'), unreadCount: archived },
-          { key: 'requests', label: t('allo.requests.title'), unreadCount: count },
-        ]}
-      />
-      {failed ? <Notice message="actions.failed" /> : null}
-      <List
-        items={items}
-        scrollable
-        style={{ flex: 1 }}
-        empty={
-          !term && folder === 'all' ? (
-            empty
+        testID="allo-workspace"
+      >
+        {shown ? (
+          selected || (validId(shown) && people.person(shown)) ? (
+            <Thread
+              key={shown}
+              row={selected}
+              title={selected ? title(selected) : people.name(shown)}
+              peer={selected?.peer ?? shown}
+              people={people}
+              focus={focus}
+              initial={initial}
+              active={!inspected}
+              wide={wide}
+              preview={!id}
+              showList={() => {
+                inspect(undefined);
+                hideList((value) => !value);
+              }}
+              onInspect={details}
+              onRecording={setRecording}
+              open={open}
+            />
+          ) : people.pending ? (
+            <List loading />
           ) : (
             <EmptyState
-              title={t(folder === 'requests' ? 'allo.requests.empty' : 'allo.inbox.noMatches')}
+              title={t('allo.conversation.missing')}
+              description={t('allo.conversation.missingHint')}
+              action={{ label: t('tabs.chats'), onPress: home }}
             />
           )
-        }
-      />
-    </View>
-  );
-  return (
-    <ChatSplitLayout list={list} pane={id ? 'conversation' : 'list'}>
-      {id ? (
-        selected || (validId(id) && people.person(id)) ? (
-          <Thread
-            key={id}
-            row={selected}
-            title={selected ? title(selected) : people.name(id)}
-            peer={selected?.peer ?? id}
-            avatar={people.person(selected?.peer ?? id)?.avatar}
-            focus={focus}
-            initial={initial}
-          />
-        ) : people.pending ? (
-          <List loading />
         ) : (
-          <EmptyState
-            title={t('allo.conversation.missing')}
-            description={t('allo.conversation.missingHint')}
-            action={{ label: t('tabs.chats'), onPress: home }}
-          />
-        )
-      ) : (
-        <ChatBackground style={{ flex: 1, justifyContent: 'center' }}>
-          <EmptyState title="Allo" description={t('allo.inbox.emptyHint')} />
-        </ChatBackground>
-      )}
-    </ChatSplitLayout>
+          <ChatBackground style={{ flex: 1, justifyContent: 'center' }}>
+            <EmptyState title="Allo" description={t('allo.inbox.choose')} />
+          </ChatBackground>
+        )}
+      </ChatSplitLayout>
+    </ConversationPhotos>
   );
 }

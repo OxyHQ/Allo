@@ -62,9 +62,9 @@ describe('One React session owns each device', () => {
     expect(callers(/function (?:MenuButton|\w*(?:List|Inbox|Session|Devices)Skeleton)\b/)).toEqual(
       [],
     );
-    expect(callers(/from ['"]@oxy\.so\/bloom\/message-bubble['"]/)).toContain(
-      'components/Thread.tsx',
-    );
+    const bubbles = callers(/from ['"]@oxy\.so\/bloom\/message-bubble['"]/);
+    expect(bubbles).toContain('components/Thread.tsx');
+    expect(bubbles).toContain('components/ChatTurn.tsx');
     expect(callers(/from ['"]@oxy\.so\/bloom\/list['"]/).length).toBeGreaterThan(4);
   });
 });

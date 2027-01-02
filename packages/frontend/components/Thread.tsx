@@ -1,326 +1,526 @@
-import { useEffect, useState, useRef } from 'react';
-import { FlatList, View, KeyboardAvoidingView, Platform } from 'react-native';
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import {
+  FlatList,
+  View,
+  KeyboardAvoidingView,
+  Platform,
+  type FlatListProps,
+  type TextInput,
+} from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { setStringAsync } from 'expo-clipboard';
-import { ChatHeader, ChatBackground, PinnedMessageBar } from '@oxy.so/bloom/chat-screen';
+import {
+  ChatHeader,
+  ChatBackground,
+  PinnedMessageBar,
+  ScrollToBottomButton,
+} from '@oxy.so/bloom/chat-screen';
 import { ChatSearchField } from '@oxy.so/bloom/chat-list';
-import { ChatComposer } from '@oxy.so/bloom/chat-composer';
-import { MessageBubble, DateSeparator, type MessageReaction } from '@oxy.so/bloom/message-bubble';
-import { EmptyState } from '@oxy.so/bloom/empty-state';
+import { SystemMessage } from '@oxy.so/bloom/message-bubble';
 import { Button } from '@oxy.so/bloom/button';
-import { usePeople } from '@/lib/people/usePeople';
+import { Text } from '@oxy.so/bloom/typography';
+import { confirm } from '@oxy.so/bloom/surfaces';
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from '@oxy.so/bloom/dropdown-menu';
+import { RiSideBarLine } from '@oxy.so/bloom/icons/RiSideBarLine';
+import { RiMoreLine } from '@oxy.so/bloom/icons/RiMoreLine';
+import { RiCloseLine } from '@oxy.so/bloom/icons/RiCloseLine';
+import { RiArrowUpSLine } from '@oxy.so/bloom/icons/RiArrowUpSLine';
+import { RiArrowDownSLine } from '@oxy.so/bloom/icons/RiArrowDownSLine';
+import type { usePeople } from '@/lib/people/usePeople';
 import { useTask } from '@/lib/requests';
-import type { Conversation, Message, Reaction } from '@/lib/chat/record';
-import { chatPath } from '@/lib/links';
-import { router } from 'expo-router';
-import { useMailbox } from './Mailbox';
-import { folded } from '@/lib/chat/mailbox';
-import { useChats } from './Session';
-import { ThreadDetails } from './ThreadDetails';
-import { Notice, home } from './State';
-import { AttachmentLink, useAttachments } from './Attachments';
-import { useVoiceMessage } from './VoiceMessage';
-import { NewChat } from './NewChat';
-import { useCalls } from './calls/Calls';
+import type { Conversation, Message } from '@/lib/chat/record';
 import { callLabel } from '@/lib/calls/log';
-
-function reactions(marks: Reaction[], message: Message, account: string) {
-  const grouped = new Map<string, MessageReaction>();
-  for (const mark of marks) {
-    if (mark.messageId !== message.id || mark.conversationId !== message.conversationId) continue;
-    const old = grouped.get(mark.key);
-    grouped.set(mark.key, {
-      emoji: mark.key,
-      count: (old?.count ?? 0) + 1,
-      mine: old?.mine || account === mark.account,
-    });
-  }
-  return [...grouped.values()];
-}
+import { rememberEmoji } from '@/lib/chat/emoji';
+import {
+  buildTimeline,
+  incomingSince,
+  excerpt,
+  matchingTurns,
+  searchResult,
+  selectionText,
+  threadClock,
+  TurnArrivals,
+  turnPreview,
+  turnText,
+  type Turn,
+} from '@/lib/chat/timeline';
+import { isPhoto } from '@/lib/files/photos';
+import { useMailbox } from './Mailbox';
+import { useChats } from './Session';
+import { Notice, home } from './State';
+import { saveAttachment, useAttachments } from './Attachments';
+import { useVoiceMessage } from './VoiceMessage';
+import { useCalls } from './calls/Calls';
+import { ChatPortrait } from './ChatPortrait';
+import { EmojiPanel, ForwardPicker } from './ChatTools';
+import { ChatTurn } from './ChatTurn';
+import { ThreadComposer } from './ThreadComposer';
+import { useTurnFocus } from './useTurnFocus';
+import { useChatBack } from './useChatBack';
 
 interface Props {
   row?: Conversation;
   title: string;
-  avatar?: string;
   peer: string;
+  people: ReturnType<typeof usePeople>;
   focus?: string;
   initial?: string;
+  active: boolean;
+  wide: boolean;
+  preview: boolean;
+  showList: () => void;
+  onInspect: (room: string, member?: string) => void;
+  onRecording: (active: boolean) => void;
+  open: (room: string) => void;
 }
-const emoji = ['❤️', '👍', '😂', '😮', '😢', '🙏'];
-export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
+
+export function Thread({
+  row,
+  title,
+  peer,
+  people,
+  focus,
+  initial,
+  active,
+  wide,
+  preview,
+  showList,
+  onInspect,
+  onRecording,
+  open,
+}: Props) {
   const { t, i18n } = useTranslation();
   const { chat, state } = useChats();
   const calls = useCalls();
-  const { folders, update, drafts } = useMailbox();
-  const draftKey = row?.group ? row.id : peer;
-  const [text, edit] = useState(() => {
-    const previous = drafts.get(draftKey) ?? '';
-    return initial && initial !== previous
-      ? [previous, initial].filter(Boolean).join('\n')
-      : previous;
+  const { folders, update, drafts, recent } = useMailbox();
+  const id = row?.id;
+  const account = chat?.accountId ?? '';
+  const request = Boolean(row?.request);
+  const replies = !request && !row?.channelId;
+  const target = replies && row?.groupId ? id : undefined;
+  const draft = row?.group ? drafts.for(row.id) : drafts.direct(peer, id);
+  const voice = useVoiceMessage(chat, target, calls.active, draft);
+  const files = useAttachments(chat, draft, target);
+  const { busy, error, run } = useTask();
+  const [menu, menuFor] = useState<string>();
+  const [picker, reactTo] = useState<string>();
+  const [forward, forwardText] = useState('');
+  const [selected, select] = useState(new Set<string>());
+  const [query, search] = useState<string>();
+  const [highlight, reveal] = useState(focus);
+  useEffect(() => reveal(focus), [focus]);
+  const [width, measure] = useState(320);
+  const [away, setAway] = useState<string>();
+  const [visible, setVisible] = useState(new Set<string>());
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const live = useRef(true);
+  const clock = useMemo(
+    () => threadClock(i18n.language, t('allo.thread.today'), t('allo.thread.yesterday')),
+    [i18n.language, t],
+  );
+  const turns = useMemo(
+    () => buildTimeline(state.messages, state.reactions, id ?? '', account, clock),
+    [state.messages, state.reactions, id, account, clock],
+  );
+  const history = useMemo(() => turns.map((turn) => turn.message).reverse(), [turns]);
+  const album = useMemo(
+    () =>
+      history.flatMap((item) =>
+        item.attachment && isPhoto(item.attachment) && !item.pending ? [item.attachment] : [],
+      ),
+    [history],
+  );
+  const [arrivals] = useState(() => new TurnArrivals(history));
+  const [firstUnread] = useState(() => {
+    if (!row?.unread) return;
+    return history.filter((message) => message.sender !== account).at(-row.unread)?.id;
   });
-  useEffect(() => {
-    if (text) drafts.set(draftKey, text);
-    else drafts.delete(draftKey);
-  }, [drafts, draftKey, text]);
-  const [query, search] = useState('');
-  const [looking, showSearch] = useState(false);
-  const [info, details] = useState(false);
-  const [selected, select] = useState<Message>();
-  const [forward, showForward] = useState(false);
-  const { busy, error, run, setError } = useTask();
-  const voice = useVoiceMessage(chat, row?.groupId ? row.id : undefined, calls.active);
-  const files = useAttachments(chat, row?.groupId ? row.id : undefined);
-  const messages = state.messages
-    .filter(
-      (item) =>
-        item.conversationId === row?.id &&
-        (!query ||
-          folded(item.text || callLabel(t, item, chat?.accountId ?? '')).includes(folded(query)) ||
-          folded(item.attachment?.name ?? '').includes(folded(query))),
-    )
-    .reverse();
-  const people = usePeople(row?.group ? messages.map((m) => m.sender) : []);
-  const timeline = useRef<FlatList<Message>>(null);
-  const latest = messages[0]?.id;
-  const target = messages.findIndex((item) => item.id === focus);
-  useEffect(() => {
-    if (target < 0 || !focus) return;
-    const timer = setTimeout(
-      () => timeline.current?.scrollToIndex({ index: target, animated: false, viewPosition: 0.5 }),
-      120,
+  const describe = (item: Message) => callLabel(t, item, account);
+  const summary = (item: Message) => turnPreview(item, describe(item)) || t('allo.inbox.message');
+  const pin = id && replies ? folders.messagePins[id] : undefined;
+  const pinned = pin && history.find((item) => item.id === pin && !item.pending);
+  const latest = turns[0]?.message.id;
+  const looking = query !== undefined;
+  const selecting = selected.size > 0;
+  const results = matchingTurns(history, query ?? '', describe);
+  const match = results.includes(highlight ?? '') ? highlight : results.at(-1);
+  const highlightId = looking ? match : highlight;
+  const [jump, jumpAgain] = useState(0);
+  const { timeline, onScrollToIndexFailed } = useTurnFocus(
+    turns,
+    highlightId,
+    (turn) => turn.message.id,
+    jump,
+  );
+  const newCount = incomingSince(turns, away, account);
+  const viewability = useRef<FlatListProps<Turn>['onViewableItemsChanged']>(({ viewableItems }) => {
+    setVisible(
+      new Set(
+        viewableItems
+          .filter((row) => row.item.message.attachment)
+          .map((row) => row.item.message.id),
+      ),
     );
-    return () => clearTimeout(timer);
-  }, [target, focus]);
-  const id = row?.id,
-    request = row?.request;
+  }).current;
+  const openPicker = picker
+    ? history.find((item) => item.id === picker && !item.pending)
+    : undefined;
+  const selectedText = selecting ? selectionText(history, selected, false, describe) : '';
+  const transferable = selecting && replies ? selectionText(history, selected, true, describe) : '';
+  const clear = () => select(new Set());
+  const closeSearch = () => {
+    search(undefined);
+    reveal(undefined);
+  };
+  const back = forward
+    ? () => forwardText('')
+    : openPicker
+      ? () => reactTo(undefined)
+      : menu
+        ? () => menuFor(undefined)
+        : selecting
+          ? clear
+          : looking
+            ? closeSearch
+            : undefined;
+  useChatBack(active ? back : undefined);
+
   useEffect(() => {
-    if (!id || request || !chat || info) return;
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    onRecording(voice.active);
+    return () => onRecording(false);
+  }, [onRecording, voice.active]);
+  const unread = row?.unread;
+  useEffect(() => {
+    if (!id || request || !chat || preview || !active || !unread || away) return;
     void chat.markRead(id).catch(() => console.warn('Allo could not mark a conversation as read'));
-  }, [chat, id, request, latest, info]);
-
+  }, [chat, id, request, unread, preview, active, away]);
   if (!chat) return null;
-  if (info && row) return <ThreadDetails row={row} title={title} close={() => details(false)} />;
-  if (forward && selected?.text) return <NewChat share initial={selected.text} />;
-
   const callable =
     state.connected &&
     !voice.active &&
     row?.groupId &&
-    !row.request &&
-    !row.channelId &&
+    replies &&
     !row.peerLeft &&
-    row.peer !== chat.accountId &&
+    row.peer !== account &&
     calls.start;
-  const canReply = !row?.request && !row?.channelId;
-  const pinned =
-    row && !row.request
-      ? messages.find((item) => !item.pending && item.id === folders.messagePins[row.id])
-      : undefined;
-  const send = (value: string) => {
-    if (voice.active) return;
-    if ((!value.trim() && !files.items.length) || !canReply || busy) return;
-    if (value.trim().length > 65536) return setError('allo.send.tooLong');
+  const inspect = row && !voice.active ? () => onInspect(row.id) : undefined;
+  const latestMessage = () => timeline.current?.scrollToOffset({ offset: 0, animated: true });
+  const copy = (text: string) => {
+    if (!text) return;
     void run(async () => {
-      if (files.items.length) await files.send(value);
-      else if (id && row?.groupId) await chat.reply(value.trim(), id);
-      else {
-        const sent = await chat.send(value.trim(), peer);
-        if (!sent.startsWith('pending:')) router.replace(chatPath(sent));
-      }
-      drafts.delete(draftKey);
-      edit('');
-      select(undefined);
-      timeline.current?.scrollToOffset({ offset: 0, animated: true });
-    });
+      if (!(await setStringAsync(text))) throw new Error('copy_failed');
+      clear();
+    }, 'actions.failed');
   };
-  function react(message: Message, key: string) {
-    if (!chat || !canReply || message.pending) return;
-    select(undefined);
-    void run(() => chat.react(message, key), 'allo.inbox.reactionFailed');
-  }
-  const status = row?.request
+  const forwardTo = (words: string) => {
+    if (!words || !replies) return;
+    clear();
+    forwardText(words);
+  };
+  const pinMessage = (item: Message) => {
+    if (!replies || item.pending || !id) return;
+    void run(async () => {
+      if (
+        pinned &&
+        !(await confirm({
+          title: t(pinned.id === item.id ? 'chatUI.removePin' : 'chatUI.replacePin'),
+          description: t('chatUI.previousPin'),
+          confirmLabel: t(
+            pinned.id === item.id ? 'allo.inbox.unpinMessage' : 'allo.inbox.pinMessage',
+          ),
+        }))
+      )
+        return;
+      if (live.current) update({ type: 'message', id, event: item.id, expected: pin });
+    }, 'actions.failed');
+  };
+  const perform = (item: Message, action: string, glyph?: string) => {
+    if (action === 'close') {
+      menuFor((current) => (current === item.id ? undefined : current));
+      return;
+    }
+    if (!active || voice.active || item.conversationId !== id || !id) return;
+    if (action === 'menu') return menuFor(item.id);
+    menuFor(undefined);
+    if (action === 'select') {
+      closeSearch();
+      select((previous) => {
+        const next = new Set(previous);
+        if (next.has(item.id)) next.delete(item.id);
+        else next.add(item.id);
+        return next;
+      });
+      return;
+    }
+    if (action === 'member' && row?.group && row.members.includes(item.sender))
+      return onInspect(id, item.sender);
+    if (action === 'copy') return copy(turnText(item.text, Boolean(item.attachment)).body);
+    if (action === 'download' && item.attachment) {
+      const file = item.attachment;
+      return void run(
+        () => saveAttachment(chat, file, () => live.current),
+        'allo.attachment.notOpened',
+      );
+    }
+    if (!replies) return;
+    if (action === 'reply') {
+      closeSearch();
+      clear();
+      draft.edit({ quote: excerpt(summary(item)) });
+      input.current?.focus();
+      return;
+    }
+    if (item.pending) return;
+    if (action === 'pin') return pinMessage(item);
+    if (action === 'forward')
+      return forwardTo(selectionText([item], new Set([item.id]), true, describe));
+    if (action === 'attach' && item.attachment) {
+      closeSearch();
+      files.reattach(item.attachment);
+    }
+    if (action === 'picker' && target) reactTo(item.id);
+    if (action === 'react' && glyph && target) {
+      reactTo(undefined);
+      rememberEmoji(recent, glyph);
+      void run(() => chat.react(item, glyph), 'allo.inbox.reactionFailed');
+    }
+  };
+  const status = request
     ? t('allo.requests.title')
     : row?.group
       ? t('allo.group.count', { count: row.members.length })
       : row && !row.groupId
         ? t('allo.thread.waiting')
         : undefined;
+  const voiceCall = callable && row ? () => callable(row.id, 'voice') : undefined;
+  const videoCall = callable && row ? () => callable(row.id, 'video') : undefined;
+  const searchChat =
+    !voice.active && history.length ? () => (looking ? closeSearch() : search('')) : undefined;
+  const compact = width < 420;
+  const foldCalls = width < 354;
+  const find = (step: number) => {
+    reveal(searchResult(results, match, step));
+    jumpAgain((value) => value + 1);
+  };
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'web' ? undefined : 'padding'}
-      style={{ flex: 1 }}
+      style={{ flex: 1, minWidth: 0 }}
     >
       <ChatHeader
         title={title}
-        avatarSource={avatar}
+        avatar={
+          row ? (
+            <ChatPortrait
+              account={account}
+              people={people}
+              row={row}
+              name={title}
+              source={people.person(peer)?.avatar}
+              size={36}
+            />
+          ) : undefined
+        }
+        avatarSource={people.person(peer)?.avatar}
         status={status}
-        showBack
-        onPressBack={home}
-        onPressCall={callable && row ? () => callable(row.id, 'voice') : undefined}
-        onPressVideoCall={callable && row ? () => callable(row.id, 'video') : undefined}
+        showBack={!wide}
+        backLabel={t('tabs.chats')}
+        onPressBack={!wide ? home : undefined}
+        onPressCall={foldCalls ? undefined : voiceCall}
+        onPressVideoCall={compact ? undefined : videoCall}
         callLabel={t('calls.voice')}
         videoCallLabel={t('calls.video')}
-        onPressHeader={row && !voice.active ? () => details(true) : undefined}
-        onPressMore={row && !voice.active ? () => details(true) : undefined}
+        onPressHeader={inspect}
+        openInfoLabel={`${title} · ${t('allo.inbox.info')}`}
         connecting={!state.connected}
-        onPressSearch={() => {
-          search('');
-          showSearch(!looking);
-        }}
+        onPressSearch={compact && videoCall ? undefined : searchChat}
+        searchLabel={t('allo.thread.search')}
+        renderMore={
+          compact && videoCall
+            ? () => (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      tone="neutral"
+                      icon={RiMoreLine}
+                      accessibilityLabel={t('allo.inbox.options')}
+                    />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent label={t('allo.inbox.options')}>
+                    {foldCalls && voiceCall ? (
+                      <DropdownMenuItem onPress={voiceCall}>{t('calls.voice')}</DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuItem onPress={videoCall}>{t('calls.video')}</DropdownMenuItem>
+                    {searchChat ? (
+                      <DropdownMenuItem onPress={searchChat}>
+                        {t('allo.thread.search')}
+                      </DropdownMenuItem>
+                    ) : null}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )
+            : undefined
+        }
+        actions={
+          wide ? (
+            <Button
+              tone="neutral"
+              icon={RiSideBarLine}
+              accessibilityLabel={t('chatUI.toggleList')}
+              onPress={showList}
+            />
+          ) : undefined
+        }
+        selectionCount={selected.size}
+        onClearSelection={clear}
+        clearSelectionLabel={t('allo.inbox.cancelSelection')}
+        onCopy={selectedText ? () => copy(selectedText) : undefined}
+        copyLabel={t('allo.inbox.copySelection')}
+        onForward={transferable ? () => forwardTo(transferable) : undefined}
+        forwardLabel={t('allo.inbox.forwardSelection')}
+        formatSelectionCount={(count) =>
+          t(count === 1 ? 'allo.inbox.oneMessage' : 'allo.inbox.messageCount', { count })
+        }
       />
-      {pinned ? (
+      {pinned && !looking && !selecting ? (
         <PinnedMessageBar
-          pins={[
-            {
-              id: pinned.id,
-              preview:
-                pinned.text ||
-                callLabel(t, pinned, chat.accountId) ||
-                pinned.attachment?.name ||
-                t('allo.inbox.pinnedMessage'),
-            },
-          ]}
-          onPressPin={() =>
-            timeline.current?.scrollToIndex({ index: messages.indexOf(pinned), viewPosition: 0.5 })
-          }
+          pins={[{ id: pinned.id, preview: summary(pinned) }]}
+          onPressPin={() => {
+            reveal(pinned.id);
+            jumpAgain((value) => value + 1);
+          }}
           dismissIcon="unpin"
           dismissLabel={t('allo.inbox.unpinMessage')}
-          onDismiss={() => update({ type: 'message', id: pinned.conversationId, event: pinned.id })}
+          onDismiss={() => pinMessage(pinned)}
         />
       ) : null}
       {looking ? (
-        <View className="px-4 pb-2">
+        <View className="gap-1 px-3 pb-2">
           <ChatSearchField
-            onChangeText={search}
             value={query}
+            onChangeText={(value) => {
+              search(value);
+              reveal(undefined);
+            }}
             placeholder={t('allo.thread.search')}
             autoFocus
+            onSubmit={() => find(-1)}
           />
+          <View className="flex-row items-center">
+            <View className="flex-1">
+              <Text variant="caption-1-regular" accessibilityLiveRegion="polite">
+                {match
+                  ? t('chatUI.match', { index: results.indexOf(match) + 1, total: results.length })
+                  : query.trim()
+                    ? t('allo.inbox.noMatches')
+                    : ''}
+              </Text>
+            </View>
+            <Button
+              icon={RiArrowUpSLine}
+              appearance="plain"
+              disabled={!match}
+              accessibilityLabel={t('allo.thread.previous')}
+              onPress={() => find(-1)}
+            />
+            <Button
+              icon={RiArrowDownSLine}
+              appearance="plain"
+              disabled={!match}
+              accessibilityLabel={t('allo.thread.next')}
+              onPress={() => find(1)}
+            />
+            <Button
+              icon={RiCloseLine}
+              appearance="plain"
+              accessibilityLabel={t('actions.cancel')}
+              onPress={closeSearch}
+            />
+          </View>
         </View>
       ) : null}
-      <ChatBackground variant="pattern" style={{ flex: 1 }}>
+      <ChatBackground variant="plain" style={{ flex: 1, minHeight: 0 }}>
         <FlatList
           ref={timeline}
-          data={messages}
+          data={turns}
           inverted
-          keyExtractor={(item) => item.id}
-          initialNumToRender={22}
+          keyExtractor={(turn) => turn.message.id}
+          initialNumToRender={18}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12, gap: 6 }}
-          onScrollToIndexFailed={({ averageItemLength, index }) => {
-            timeline.current?.scrollToOffset({
-              offset: averageItemLength * index,
-              animated: false,
-            });
-            setTimeout(
-              () => timeline.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false }),
-              200,
-            );
+          onLayout={(event) => measure(event.nativeEvent.layout.width)}
+          onScroll={({ nativeEvent }) => {
+            const scrolled = nativeEvent.contentOffset.y > 220;
+            setAway((anchor) => (scrolled ? (anchor ?? latest) : undefined));
           }}
-          renderItem={({ item, index }) => {
-            const mine = item.sender === chat.accountId;
-            const at = new Date(item.at);
-            const day = at.toDateString();
-            const previous = messages[index + 1];
-            const showDate = !previous || new Date(previous.at).toDateString() !== day;
+          scrollEventThrottle={80}
+          onViewableItemsChanged={viewability}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 20 }}
+          onScrollToIndexFailed={onScrollToIndexFailed}
+          renderItem={({ item: turn, index }) => {
+            const item = turn.message;
+            const author =
+              row?.group && item.sender !== account ? people.name(item.sender) : undefined;
             return (
-              <View className="gap-2">
-                {showDate ? (
-                  <DateSeparator
-                    label={at.toLocaleDateString(i18n.language, {
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric',
-                    })}
-                  />
-                ) : null}
-                <MessageBubble
-                  direction={mine ? 'outgoing' : 'incoming'}
-                  text={item.text || callLabel(t, item, chat.accountId)}
-                  pending={item.pending}
-                  selected={item.id === focus || item.id === selected?.id}
-                  senderName={!mine && row?.group ? people.name(item.sender) : undefined}
-                  senderColorSeed={item.sender}
-                  time={at.toLocaleTimeString(i18n.language, {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                  reactions={reactions(state.reactions, item, chat.accountId)}
-                  onToggleReaction={canReply ? (key) => react(item, key) : undefined}
-                  onAddReaction={canReply && !item.pending ? () => select(item) : undefined}
-                  onLongPress={
-                    voice.active
-                      ? undefined
-                      : () => select(item.id === selected?.id ? undefined : item)
-                  }
-                  onDoublePress={() => react(item, '❤️')}
-                  media={
-                    item.attachment ? (
-                      <AttachmentLink file={item.attachment} chat={chat} />
-                    ) : undefined
-                  }
-                />
-              </View>
+              <ChatTurn
+                chat={chat}
+                turn={turn}
+                arrivals={arrivals}
+                author={author}
+                portrait={author ? people.person(item.sender)?.avatar : undefined}
+                stamp={!index && item.at > 0 ? clock.time(item.at) : undefined}
+                album={album}
+                width={width}
+                visible={active && visible.has(item.id)}
+                unread={firstUnread === item.id}
+                selected={selected.has(item.id)}
+                selecting={selecting}
+                highlighted={item.id === highlightId}
+                menu={menu === item.id}
+                pinned={item.id === pin}
+                replies={replies}
+                writable={Boolean(target)}
+                disabled={busy || voice.active || !active}
+                perform={perform}
+              />
             );
           }}
         />
-        {!messages.length ? (
-          <View className="absolute inset-0 items-center justify-center" pointerEvents="none">
-            <EmptyState title={t(looking ? 'allo.inbox.noMatches' : 'allo.inbox.empty')} />
+        {!turns.length ? (
+          <View className="absolute inset-0 items-center justify-center px-6" pointerEvents="none">
+            <SystemMessage
+              text={
+                row?.group ? [title, row.members.map(people.name).join(', ')].join('\n') : title
+              }
+            />
           </View>
         ) : null}
+        {away ? (
+          <ScrollToBottomButton
+            onPress={latestMessage}
+            unreadCount={newCount}
+            accessibilityLabel={t(newCount ? 'allo.thread.newMessages' : 'allo.thread.latest')}
+            style={{ position: 'absolute', right: 16, bottom: 14 }}
+          />
+        ) : null}
       </ChatBackground>
-      <Notice message={error || files.error || voice.error} />
-      {selected ? (
-        <View className="flex-row flex-wrap items-center justify-center gap-1 p-2">
-          {canReply && !selected.pending
-            ? emoji.map((key) => (
-                <Button key={key} appearance="plain" onPress={() => react(selected, key)}>
-                  {key}
-                </Button>
-              ))
-            : null}
-          {!selected.pending && !request ? (
-            <Button
-              appearance="plain"
-              onPress={() => {
-                update({ type: 'message', id: selected.conversationId, event: selected.id });
-                select(undefined);
-              }}
-            >
-              {t(pinned?.id === selected.id ? 'allo.inbox.unpinMessage' : 'allo.inbox.pinMessage')}
-            </Button>
-          ) : null}
-          {selected.text ? (
-            <Button
-              appearance="plain"
-              onPress={() =>
-                void run(async () => {
-                  await setStringAsync(selected.text);
-                  select(undefined);
-                })
-              }
-            >
-              {t('allo.inbox.copySelection')}
-            </Button>
-          ) : null}
-          {selected.text && !request && !voice.active ? (
-            <Button appearance="plain" onPress={() => showForward(true)}>
-              {t('allo.inbox.forward')}
-            </Button>
-          ) : null}
-          <Button appearance="plain" onPress={() => select(undefined)}>
-            {t('allo.inbox.cancelSelection')}
-          </Button>
-        </View>
-      ) : null}
+      <Notice message={error} />
       {row?.request ? (
         <View className="items-center gap-2 p-4">
           <Notice message="allo.requests.barHint" />
           <View className="flex-row gap-2">
-            <Button appearance="plain" onPress={() => details(true)}>
+            <Button appearance="plain" onPress={inspect}>
               {t('allo.requests.block')}
             </Button>
             <Button
@@ -331,30 +531,33 @@ export function Thread({ row, title, avatar, peer, focus, initial }: Props) {
             </Button>
           </View>
         </View>
-      ) : canReply ? (
-        <ChatComposer
-          value={text}
-          onValueChange={(value) => {
-            setError('');
-            edit(value);
-          }}
-          disabled={busy || files.busy}
-          placeholder={t('allo.send.message')}
-          onSend={send}
-          recorder={voice.controls}
-          onMicPress={
-            !calls.active && row?.groupId && !files.items.length ? voice.start : undefined
-          }
-          onAttachPress={row?.groupId ? files.pick : undefined}
-          attachments={files.items}
-          onRemoveAttachment={files.remove}
-          canSend={Boolean(text.trim() || files.items.length)}
-          labels={{
-            mic: t('allo.voice.record'),
-            send: t('allo.send.send'),
-            attach: t('allo.inbox.attach'),
-          }}
+      ) : replies ? (
+        <View style={{ display: selecting || looking ? 'none' : 'flex' }}>
+          <ThreadComposer
+            chat={chat}
+            row={row}
+            peer={peer}
+            initial={initial}
+            draft={draft}
+            input={input}
+            files={files}
+            voice={voice}
+            canRecord={!calls.active}
+            active={active && !back}
+            onSent={latestMessage}
+          />
+        </View>
+      ) : null}
+      {openPicker && target && active ? (
+        <EmojiPanel
+          reaction
+          recent={recent}
+          select={(glyph) => perform(openPicker, 'react', glyph)}
+          close={() => reactTo(undefined)}
         />
+      ) : null}
+      {forward && active ? (
+        <ForwardPicker people={people} words={forward} open={open} close={() => forwardText('')} />
       ) : null}
     </KeyboardAvoidingView>
   );
