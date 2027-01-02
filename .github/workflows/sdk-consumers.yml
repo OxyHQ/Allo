@@ -1,7 +1,7 @@
 name: SDK consumers
 
-# The SDK exposes typed npm contracts for server consumers. Mention opens
-# canonical app links. Verify both surfaces against the locked dependencies.
+# Mention embeds the Expo screens in addition to using the canonical app links.
+# Check the compiled React entry here. The release job packs the worker separately.
 on:
   pull_request:
   merge_group:
@@ -27,5 +27,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Verify the SDK packages and server entry
         run: bun run typecheck:sdk && bun run test:sdk
+      - name: Verify the React screens used by Mention
+        run: bun run --cwd packages/sdk build:react
       - name: Verify the app routes used by consumers
         run: bun test --no-env-file ./packages/frontend/__tests__/links.test.ts
