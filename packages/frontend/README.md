@@ -94,9 +94,12 @@ Install Playwright Chromium or set `ALLO_BROWSER_CHANNEL=chrome` for local
 Chrome. The smoke test intercepts remote requests and exercises the exported
 bundle, Worker headers, storage, Commons dialog, discovery and links.
 The web deploy requires a green main commit and the existing `BLOOM_WEB_DEPLOY`
-switch. Android CI checks compilation. Manual dispatch builds a development
-APK only. Verify the upgrade with test data on an authorized device before
-any store rollout.
+switch. Android CI merges the app manifest and compiles Kotlin. Expo's
+`android.allowBackup` stays off even when the audio encoder declares a
+different default. To verify the packaged app, run `:app:assembleDebug`
+after prebuild and check the APK manifest. Manual dispatch builds a
+development APK only. Verify the upgrade with test data on an authorized
+device before any store rollout.
 
 ## Media and chat organization
 
