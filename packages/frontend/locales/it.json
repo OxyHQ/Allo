@@ -1,4 +1,32 @@
 {
+  "profileUI": {
+    "closeInfo": "Chiudi informazioni",
+    "closeDetails": "Chiudi dettagli della chiamata",
+    "backTo": "Torna a {name}",
+    "viewPhoto": "Vedi la foto di {name}",
+    "viewInChat": "Mostra {name} nella chat",
+    "copy": "Copia {handle}",
+    "addFavorite": "Aggiungi {name} ai preferiti",
+    "removeFavorite": "Rimuovi {name} dai preferiti",
+    "more": "Mostra altro",
+    "missed": "Perse",
+    "recent": "Recenti",
+    "contacts": "Contatti",
+    "contact": "Contatto",
+    "details": "Dettagli della chiamata",
+    "noMissed": "Nessuna chiamata persa",
+    "noCalls": "Nessuna chiamata recente",
+    "noContacts": "Ancora nessun contatto",
+    "searchCalls": "Cerca chiamate",
+    "searchContacts": "Cerca contatti",
+    "videoMode": "Usa videochiamate",
+    "audioMode": "Usa chiamate vocali",
+    "viewContact": "Vedi contatto di {name}",
+    "chooseCall": "Seleziona una chiamata per vedere i dettagli",
+    "chooseContact": "Seleziona un contatto",
+    "slide": "Scorri per rispondere",
+    "resume": "Torna alla chiamata con {name}"
+  },
   "auth": {
     "description": "Accedi con il tuo account Oxy. Le tue chat sono crittografate end-to-end su ogni dispositivo che usi.",
     "signIn": "Accedi con Oxy",
@@ -447,7 +475,7 @@
     "soon": "Prossimamente"
   },
   "calls": {
-    "callBack": "Richiama {{name}}",
+    "callBack": "Richiama {name}",
     "control": {
       "accept": "Rispondi",
       "add": "Aggiungi qualcuno",
@@ -466,18 +494,18 @@
       "voice": "Chiamata vocale in arrivo"
     },
     "log": {
-      "answered": "{{kind}}",
-      "cancelled": "{{kind}} annullata",
-      "declined": "Hai rifiutato una {{kind}}",
-      "declinedByThem": "{{kind}} rifiutata",
-      "failed": "{{kind}} non riuscita",
-      "missed": "Persa: {{kind}}",
-      "noAnswer": "{{kind}} senza risposta",
+      "answered": "{kind}",
+      "cancelled": "{kind} annullata",
+      "declined": "Hai rifiutato una {kind}",
+      "declinedByThem": "{kind} rifiutata",
+      "failed": "{kind} non riuscita",
+      "missed": "Persa: {kind}",
+      "noAnswer": "{kind} senza risposta",
       "video": "videochiamata",
       "voice": "chiamata vocale"
     },
     "minimise": "Riduci a icona",
-    "more": "+{{count}} altri",
+    "more": "+{count} altri",
     "movePip": "Sposta il riquadro piccolo",
     "someone": "Qualcuno",
     "status": {

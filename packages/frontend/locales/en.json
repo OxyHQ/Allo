@@ -1,4 +1,32 @@
 {
+  "profileUI": {
+    "closeInfo": "Close information",
+    "closeDetails": "Close call details",
+    "backTo": "Back to {name}",
+    "viewPhoto": "View photo of {name}",
+    "viewInChat": "Show {name} in chat",
+    "copy": "Copy {handle}",
+    "addFavorite": "Add {name} to favorites",
+    "removeFavorite": "Remove {name} from favorites",
+    "more": "Show more",
+    "missed": "Missed",
+    "recent": "Recent",
+    "contacts": "Contacts",
+    "contact": "Contact",
+    "details": "Call details",
+    "noMissed": "No missed calls",
+    "noCalls": "No recent calls",
+    "noContacts": "No contacts yet",
+    "searchCalls": "Search calls",
+    "searchContacts": "Search contacts",
+    "videoMode": "Use video calls",
+    "audioMode": "Use voice calls",
+    "viewContact": "View contact {name}",
+    "chooseCall": "Select a call to see its details",
+    "chooseContact": "Select a contact",
+    "slide": "Slide to answer",
+    "resume": "Return to call with {name}"
+  },
   "auth": {
     "description": "Sign in with your Oxy account. Your chats are end-to-end encrypted on every device you use.",
     "signIn": "Sign in with Oxy",
@@ -447,7 +475,7 @@
     "soon": "Coming soon"
   },
   "calls": {
-    "callBack": "Call {{name}} back",
+    "callBack": "Call {name} back",
     "control": {
       "accept": "Accept",
       "add": "Add someone",
@@ -466,18 +494,18 @@
       "voice": "Incoming voice call"
     },
     "log": {
-      "answered": "{{kind}}",
-      "cancelled": "{{kind}}, cancelled",
-      "declined": "You declined a {{kind}}",
-      "declinedByThem": "{{kind}} declined",
-      "failed": "{{kind}} failed",
-      "missed": "Missed {{kind}}",
-      "noAnswer": "{{kind}}, no answer",
+      "answered": "{kind}",
+      "cancelled": "{kind}, cancelled",
+      "declined": "You declined a {kind}",
+      "declinedByThem": "{kind} declined",
+      "failed": "{kind} failed",
+      "missed": "Missed {kind}",
+      "noAnswer": "{kind}, no answer",
       "video": "video call",
       "voice": "voice call"
     },
     "minimise": "Minimise",
-    "more": "+{{count}} more",
+    "more": "+{count} more",
     "movePip": "Move the small frame",
     "someone": "Someone",
     "status": {

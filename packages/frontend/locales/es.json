@@ -1,4 +1,32 @@
 {
+  "profileUI": {
+    "closeInfo": "Cerrar información",
+    "closeDetails": "Cerrar detalles de la llamada",
+    "backTo": "Volver a {name}",
+    "viewPhoto": "Ver foto de {name}",
+    "viewInChat": "Ver {name} en el chat",
+    "copy": "Copiar {handle}",
+    "addFavorite": "Añadir a {name} a favoritos",
+    "removeFavorite": "Quitar a {name} de favoritos",
+    "more": "Mostrar más",
+    "missed": "Perdidas",
+    "recent": "Recientes",
+    "contacts": "Contactos",
+    "contact": "Contacto",
+    "details": "Detalles de la llamada",
+    "noMissed": "No hay llamadas perdidas",
+    "noCalls": "Sin llamadas recientes",
+    "noContacts": "Sin contactos todavía",
+    "searchCalls": "Buscar llamadas",
+    "searchContacts": "Buscar contactos",
+    "videoMode": "Usar videollamadas",
+    "audioMode": "Usar llamadas de audio",
+    "viewContact": "Ver contacto de {name}",
+    "chooseCall": "Elige una llamada para ver los detalles",
+    "chooseContact": "Elige un contacto",
+    "slide": "Desliza para responder",
+    "resume": "Volver a la llamada con {name}"
+  },
   "auth": {
     "description": "Inicia sesión con tu cuenta de Oxy. Tus chats están cifrados de extremo a extremo en cada dispositivo que uses.",
     "signIn": "Iniciar sesión con Oxy",
@@ -447,7 +475,7 @@
     "soon": "Próximamente"
   },
   "calls": {
-    "callBack": "Devolver la llamada a {{name}}",
+    "callBack": "Devolver la llamada a {name}",
     "control": {
       "accept": "Responder",
       "add": "Añadir a alguien",
@@ -466,18 +494,18 @@
       "voice": "Llamada de voz entrante"
     },
     "log": {
-      "answered": "{{kind}}",
-      "cancelled": "{{kind}} cancelada",
-      "declined": "Rechazaste una {{kind}}",
-      "declinedByThem": "{{kind}} rechazada",
-      "failed": "{{kind}} fallida",
-      "missed": "Perdida: {{kind}}",
-      "noAnswer": "{{kind}} sin respuesta",
+      "answered": "{kind}",
+      "cancelled": "{kind} cancelada",
+      "declined": "Rechazaste una {kind}",
+      "declinedByThem": "{kind} rechazada",
+      "failed": "{kind} fallida",
+      "missed": "Perdida: {kind}",
+      "noAnswer": "{kind} sin respuesta",
       "video": "videollamada",
       "voice": "llamada de voz"
     },
     "minimise": "Minimizar",
-    "more": "+{{count}} más",
+    "more": "+{count} más",
     "movePip": "Mover la ventana pequeña",
     "someone": "Alguien",
     "status": {

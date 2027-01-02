@@ -7,10 +7,13 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
-import { BackHandler, Platform, View, useWindowDimensions } from 'react-native';
+import { View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@oxy.so/bloom/theme';
+import { TOAST_LAYER_Z } from '@oxy.so/bloom/overlay';
+import { Avatar } from '@oxy.so/bloom/avatar';
+import { AvatarGroup } from '@oxy.so/bloom/avatar-group';
 import {
   CallMinimisedPill,
   CallScreen,
@@ -20,6 +23,7 @@ import {
   type CallPipCorner,
 } from '@oxy.so/bloom/call-ui';
 import type { AlloChat } from '@/lib/chat/chat';
+import { groupTitle } from '@/lib/chat/mailbox';
 import { CallRuntime } from '@/lib/calls/runtime';
 import type { CallView } from '@/lib/calls/service';
 import { createCallMedia, type WebRtcCallMedia } from '@/lib/calls/webrtc';
@@ -29,6 +33,7 @@ import { chatPath } from '@/lib/links';
 import { Notice } from '../State';
 import { CallAudio } from './CallAudio';
 import { CallVideo } from './CallVideo';
+import { CallStage } from './CallStage';
 
 type Client = { chat: AlloChat; runtime: CallRuntime; media: WebRtcCallMedia };
 type Actions = { active: boolean; start?: (id: string, mode: CallMode) => void };
@@ -88,14 +93,14 @@ export function Calls({ chat, children }: { chat: AlloChat | null; children: Rea
       : undefined;
   return (
     <Context.Provider value={{ start, active: active || starting }}>
-      {children}
       {current && view && active ? (
         <Stage key={view.id} client={current} view={view} fail={fail} />
       ) : null}
+      {children}
       {error ? (
         <View
-          className="absolute left-3 right-3 top-2 z-50 mx-auto max-w-lg rounded-xl"
-          style={{ backgroundColor: theme.colors.background }}
+          className="absolute left-3 right-3 top-2 mx-auto max-w-lg rounded-xl"
+          style={{ backgroundColor: theme.colors.background, zIndex: TOAST_LAYER_Z }}
         >
           <Notice message={error} />
         </View>
@@ -138,39 +143,48 @@ function Stage({ client, view, fail }: { client: Client; view: CallView; fail: (
   const people = usePeople([...(row?.members ?? []), ...view.withAccountIds]);
   const other = view.withAccountIds[0] ?? '';
   const name = view.group
-    ? row?.name || t('allo.group.untitled')
-    : people.name(other) || t('calls.someone');
+    ? row
+      ? groupTitle(row, chat.accountId, people.name, t('allo.group.untitled'))
+      : t('allo.group.untitled')
+    : people.person(other)?.displayName || t('calls.someone');
   const avatar = view.group ? undefined : people.person(other)?.avatar;
   const incoming = !view.outgoing && view.phase === 'ringing';
   const toggle = (muted: boolean) => void runtime.service.setMuted(muted).catch(fail);
-  const end = () => void runtime.end().catch(fail);
-  const statusText = t('calls.status.' + view.phase);
-  useEffect(() => {
-    if (small || Platform.OS !== 'android') return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!incoming) minimise(true);
-      return true;
-    });
-    return () => back.remove();
-  }, [incoming, small]);
+  const answer = useCallback(() => {
+    const current = runtime.current();
+    if (current?.id === view.id && !current.outgoing && current.phase === 'ringing') {
+      void runtime.answer().catch(fail);
+    }
+  }, [runtime, view.id, fail]);
+  const end = useCallback(() => {
+    const current = runtime.current();
+    if (current?.id === view.id && (!incoming || current.phase === 'ringing'))
+      void runtime.end().catch(fail);
+  }, [runtime, view.id, incoming, fail]);
+  const collapse = useCallback(() => minimise(true), []);
+  const statusText = t(`calls.status.${view.phase}`);
   if (incoming)
     return (
-      <View className="absolute inset-0 z-40" accessibilityViewIsModal>
+      <CallStage title={name} onBack={end}>
         <IncomingCallScreen
+          testID="allo-call-incoming"
+          style={{ borderRadius: 0 }}
           name={name}
           mode={view.mode}
           avatar={avatar}
-          onAccept={() => void runtime.answer().catch(fail)}
+          poster={avatar}
+          onAccept={answer}
           onDecline={end}
-          answerMode="buttons"
+          answerMode="slide"
           labels={{
             accept: t('calls.control.accept'),
             decline: t('calls.control.decline'),
+            slideToAnswer: t('profileUI.slide'),
             voice: t('calls.incoming.voice'),
             video: t('calls.incoming.video'),
           }}
         />
-      </View>
+      </CallStage>
     );
   const hasVideo = (stream?: MediaStream | null) =>
     stream?.getVideoTracks().some((track) => track.readyState === 'live' && !track.muted);
@@ -180,7 +194,7 @@ function Stage({ client, view, fail }: { client: Client; view: CallView; fail: (
     .filter((person) => person.instanceId !== runtime.context.instanceId)
     .map((person) => {
       const stream = remote.find((item) => item.id === person.instanceId)?.stream;
-      const label = people.name(person.accountId);
+      const label = people.person(person.accountId)?.displayName || t('calls.someone');
       return {
         id: person.instanceId,
         name: label,
@@ -202,6 +216,23 @@ function Stage({ client, view, fail }: { client: Client; view: CallView; fail: (
         />
       </View>
     ) : undefined;
+  // The shared call screen scrolls its identity on short stages. In a
+  // landscape phone keep the active speaker and elapsed time visible together.
+  const short = height < 420;
+  const compactFace =
+    short && (!video || !grid) ? (
+      grid ? (
+        <AvatarGroup
+          items={participants.map((p) => ({ id: p.id, name: p.name, uri: p.avatar }))}
+          size={36}
+          max={4}
+          showInitials
+          accessibilityLabel={name}
+        />
+      ) : (
+        <Avatar source={avatar} name={name} size={height < 350 ? 36 : 64} />
+      )
+    ) : undefined;
   const labels = {
     endCall: t('calls.control.end'),
     mute: t('calls.control.mute'),
@@ -212,8 +243,10 @@ function Stage({ client, view, fail }: { client: Client; view: CallView; fail: (
   return (
     <>
       {small ? (
-        <View className="absolute left-2 right-2 top-2 z-40 items-center">
+        <View className="items-center px-2 py-1" pointerEvents="box-none">
           <CallMinimisedPill
+            testID="allo-call-mini"
+            style={{ alignSelf: 'center', maxWidth: '100%' }}
             name={name}
             duration={duration}
             statusText={duration ? undefined : statusText}
@@ -222,19 +255,22 @@ function Stage({ client, view, fail }: { client: Client; view: CallView; fail: (
             onMutedChange={toggle}
             onExpand={() => minimise(false)}
             onEndCall={end}
-            labels={{ ...labels, expand: t('calls.expand') }}
+            labels={{ ...labels, expand: t('profileUI.resume', { name }) }}
           />
         </View>
       ) : (
-        <View className="absolute inset-0 z-40" accessibilityViewIsModal>
+        <CallStage title={name} onBack={collapse}>
           <CallScreen
+            testID="allo-call-active"
+            style={{ borderRadius: 0 }}
             name={name}
+            subtitle={short ? undefined : t(`calls.${view.mode}`)}
             avatar={avatar}
             mode={view.mode}
             status={view.phase}
             duration={duration}
             statusText={duration ? undefined : statusText}
-            onMinimise={() => minimise(true)}
+            onMinimise={collapse}
             onOpenChat={() => {
               minimise(true);
               router.push(chatPath(view.conversationId));
@@ -253,13 +289,14 @@ function Stage({ client, view, fail }: { client: Client; view: CallView; fail: (
                 ) : undefined
               ) : undefined
             }
-            avatarSlot={!video ? grid : undefined}
+            avatarSlot={compactFace ?? (!video ? grid : undefined)}
             localVideo={
               video && view.cameraOn && local && hasVideo(local) ? (
                 <CallVideo stream={local} mirror label={t('calls.yourCamera')} />
               ) : undefined
             }
             localVideoCorner={corner}
+            localVideoWidth={height < 460 ? 64 : 96}
             onMoveLocal={move}
             controls={{
               muted: view.muted,
@@ -271,9 +308,15 @@ function Stage({ client, view, fail }: { client: Client; view: CallView; fail: (
               labels,
             }}
           />
-        </View>
+        </CallStage>
       )}
-      <View className="absolute left-2 right-2 top-20 z-50 items-center" pointerEvents="box-none">
+      {/* Keep one audio player per peer mounted across both layouts. The
+          browser's playback permission action must remain above the stage. */}
+      <View
+        className="absolute left-2 right-2 top-20 items-center"
+        style={{ zIndex: TOAST_LAYER_Z }}
+        pointerEvents="box-none"
+      >
         <CallAudio remote={remote} />
       </View>
     </>
