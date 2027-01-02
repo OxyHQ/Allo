@@ -26,6 +26,7 @@ import { turnText, type Turn, type TurnArrivals } from '@/lib/chat/timeline';
 import { quickReactions } from '@/lib/chat/emoji';
 import { isPhoto } from '@/lib/files/photos';
 import { AttachmentLink } from './Attachments';
+import { messageLinksRenderer } from './MessageLinks';
 
 const portraitWidth = Platform.OS === 'web' ? 40 : 48;
 
@@ -151,6 +152,7 @@ export const ChatTurn = memo(function ChatTurn({
         <View style={{ flex: 1, minWidth: 0 }}>
           <MessageContextMenu
             trigger="manual"
+            align={mine ? 'end' : 'start'}
             open={available && menu}
             onOpenChange={(next) => perform(message, next ? 'menu' : 'close')}
             items={options}
@@ -172,6 +174,7 @@ export const ChatTurn = memo(function ChatTurn({
               rowInsets={false}
               pending={message.pending}
               text={text}
+              renderEntity={replies && available ? messageLinksRenderer(text) : undefined}
               selected={selecting ? selected : undefined}
               highlighted={highlighted}
               senderName={first ? author : undefined}

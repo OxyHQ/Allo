@@ -2,6 +2,7 @@ import type { Attachment, Conversation, Message } from './record';
 import { validId } from '../links';
 import { isPhoto } from '../files/photos';
 import { turnText } from './timeline';
+import { messageURL } from './messageLinks';
 
 export type ProfileTarget = { kind: 'person' | 'group'; id: string };
 
@@ -67,15 +68,8 @@ export function sharedLinks(captions: readonly { event: string; text: string }[]
     for (const match of text.matchAll(/(?:^|[\s([<{"'“])(https?:\/\/[^\s<>"“”]+)/gi)) {
       let value = match[1].replace(/[.,;:!?\]}'»。！？、]+$/u, '');
       if (value.endsWith(')') && !value.includes('(')) value = value.slice(0, -1);
-      if (/\\|^https?:\/\/[/?#]|^https?:\/\/[^/?#]*@/i.test(value)) continue;
-      try {
-        const url = new URL(value);
-        if (url.hostname && !url.username && !url.password && !seen.has(url.href)) {
-          seen.set(url.href, { url, event });
-        }
-      } catch {
-        // Incomplete links are ordinary chat text.
-      }
+      const url = messageURL(value);
+      if (url && !seen.has(url.href)) seen.set(url.href, { url, event });
     }
   }
   return [...seen.values()];

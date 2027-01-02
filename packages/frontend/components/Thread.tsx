@@ -450,7 +450,7 @@ export function Thread({
           </View>
         </View>
       ) : null}
-      <ChatBackground variant="plain" style={{ flex: 1, minHeight: 0 }}>
+      <ChatBackground variant="plain" edgeFade="both" style={{ flex: 1, minHeight: 0 }}>
         <FlatList
           ref={timeline}
           data={turns}
