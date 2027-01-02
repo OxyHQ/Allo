@@ -1,6 +1,6 @@
 import { expect, it } from 'bun:test';
 import type { Attachment } from '../lib/chat/record';
-import { PhotoPool, isPhoto, photoAspect, canPreviewPhoto } from '../lib/files/photos';
+import { PhotoPool, photoPolicy, isPhoto, photoAspect, canPreviewPhoto } from '../lib/files/photos';
 
 const file = (id: string): Attachment => ({
   id,
@@ -114,4 +114,16 @@ it('does not keep a failed download in the next view', async () => {
   first.release();
   expect((await retry.ready)?.uri).toBe('private');
   retry.release();
+});
+
+it('reserves row size during visibility checks without opening a request or large image', () => {
+  const source = file('photo');
+  expect(photoPolicy(source)).toEqual({ reserve: false, automatic: false });
+  expect(photoPolicy(source, false)).toEqual({ reserve: true, automatic: false });
+  expect(photoPolicy(source, true)).toEqual({ reserve: true, automatic: true });
+  expect(photoPolicy(source, undefined, true)).toEqual({ reserve: true, automatic: true });
+  expect(photoPolicy({ ...source, plain: 9 * 1024 * 1024 }, true)).toEqual({
+    reserve: false,
+    automatic: false,
+  });
 });

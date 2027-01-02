@@ -195,7 +195,7 @@ export const ChatTurn = memo(function ChatTurn({
                       file={file}
                       chat={chat}
                       album={album}
-                      auto={visible && replies && !message.pending}
+                      auto={replies && !message.pending ? visible : undefined}
                       maxWidth={mediaWidth}
                     />
                   </View>

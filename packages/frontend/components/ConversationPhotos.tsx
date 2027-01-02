@@ -24,7 +24,7 @@ import { downloadEncrypted } from '@/lib/files/assets';
 import { createPreview } from '@/lib/files/preview';
 import { medium, type Preview } from '@/lib/files/media';
 import { assertCurrent } from '@/lib/files/quality';
-import { canPreviewPhoto, PhotoPool, photoAspect } from '@/lib/files/photos';
+import { photoPolicy, PhotoPool, photoAspect } from '@/lib/files/photos';
 import { Notice } from './State';
 
 type Album = NonNullable<ReturnType<PhotoPool['album']>>;
@@ -160,12 +160,13 @@ export function PhotoTile({ file, album, auto, compact, maxWidth = 262 }: TilePr
   const [failed, fail] = useState(false);
   const [loaded, display] = useState<{ pool: PhotoPool; file: Attachment; preview: Preview }>();
   const pool = photos?.pool;
-  const preview = loaded?.pool === pool && loaded?.file === file ? loaded.preview : undefined;
   const waiting = useRef<Photos | undefined>(undefined);
   const available = Boolean(pool && file.id);
-  const automatic = (auto ?? compact) && canPreviewPhoto(file);
+  const { reserve, automatic } = photoPolicy(file, auto, compact);
   const requested = attempt?.photos === photos && attempt?.file === file ? attempt : undefined;
   const enabled = available && (requested || automatic);
+  const preview =
+    enabled && loaded?.pool === pool && loaded?.file === file ? loaded.preview : undefined;
   useEffect(() => {
     if (!enabled || !pool) {
       waiting.current = undefined;
@@ -218,12 +219,12 @@ export function PhotoTile({ file, album, auto, compact, maxWidth = 262 }: TilePr
         accessibilityLabel={label}
       />
     );
-  if (enabled && !failed)
+  if ((enabled || reserve) && !failed)
     return (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
-        accessibilityState={{ busy: true }}
+        accessibilityState={{ busy: Boolean(enabled) }}
         onPress={press}
       >
         <Box width={width} height={height} borderRadius={compact ? 10 : 0} />

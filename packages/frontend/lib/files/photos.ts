@@ -9,6 +9,13 @@ export function isPhoto(file: Attachment) {
 export function canPreviewPhoto(file: Attachment) {
   return isPhoto(file) && Boolean(file.id) && file.plain > 0 && file.plain <= autoLimit;
 }
+// Keep the same bounds before and after viewability measurement. Collapsing
+// offscreen rows to a button makes the list download more photos than fit and
+// repeatedly revoke sources while the browser is still decoding them.
+export function photoPolicy(file: Attachment, visible?: boolean, compact = false) {
+  const reserve = (visible !== undefined || compact) && canPreviewPhoto(file);
+  return { reserve, automatic: reserve && (visible ?? compact) };
+}
 export function photoAspect(file: Attachment) {
   const { width, height } = file;
   if (!width || !height || width < 0 || height < 0 || !Number.isFinite(width / height)) return;
